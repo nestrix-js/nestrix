@@ -31,12 +31,13 @@ import {
   createExportAgents,
   type ResponseStatusTracker,
 } from "../otel/export-agent.js";
+import { createExportGate, settle } from "../otel/export-gate.js";
 import { observeExports } from "../otel/observe-export.js";
 import {
+  batchExportTimeout,
   createDropCountingMeterProvider,
   LOG_PROCESSED_METRIC,
 } from "../otel/pipeline.js";
-import { settle } from "../otel/redacting-exporter.js";
 import { buildResource } from "../otel/resource.js";
 import type { TelemetryDiagnostics } from "../otel/types.js";
 import { buildRedactedQueryKeys, scrubSpanAttributes } from "../privacy.js";
@@ -171,7 +172,7 @@ export function setupLogExport(
         // status of each answer, and every export's result feeds getExportStatus().logs.
         const tracker: ResponseStatusTracker = { lastStatus: undefined };
         const agents = createExportAgents(tracker);
-        const exporter = observeExports(
+        const observed = observeExports(
           new modules.OTLPLogExporter({
             url: otlp.url,
             headers: { ...otlp.headers },
@@ -179,14 +180,15 @@ export function setupLogExport(
             httpAgentOptions: (protocol: string) => agents.factory(protocol),
           }),
           { signal: "logs", tracker },
-        ) as ConstructorParameters<
-          typeof BatchLogRecordProcessor
-        >[0]["exporter"];
+        );
+        // Several exports at a time while they succeed, one after a failure (D-125), as for spans.
+        const exporter = createExportGate(observed, { diagnostics });
         const provider = new modules.LoggerProvider({
           resource: buildResource(options),
           processors: [
             new modules.BatchLogRecordProcessor({
               exporter,
+              exportTimeoutMillis: batchExportTimeout(otlp.timeoutMillis),
               // Queue-full drops, counted as for spans (pipeline.ts).
               selfObsMeterProvider: createDropCountingMeterProvider(
                 (count) => recordQueueFull("logs", count),

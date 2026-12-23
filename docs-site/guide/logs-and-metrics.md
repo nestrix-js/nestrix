@@ -187,10 +187,13 @@ With Nestrix disabled, export off, or your own OpenTelemetry SDK owning the sign
 
 ### Sizing the export queue
 
-Spans wait in a queue of `export.queue.maxQueueSize` (2,048) and leave one batch at a time, so at most `export.queue.maxExportBatchSize` (512) per round trip: at 300 ms, about 1,700 spans a second. What does not fit is dropped, and the traces that lose spans are not marked. Your app makes requests per second × spans per request, and each method is a span: 2,048 spans is about 35 requests of 60.
+Spans leave in batches of `export.queue.maxExportBatchSize` (512), up to four at a time while exports succeed, so at most four batches per round trip: about 6,800 spans a second at 300 ms, 40,000 at 50 ms. What comes faster waits in a queue of `export.queue.maxQueueSize` (2,048), and what does not fit is dropped. Compare that with requests per second × spans per request, where each method is a span. The traces that lose spans are not marked.
 
-- **Higher only in bursts:** set `maxQueueSize` to at least the difference × the length of the burst in seconds, plus one `maxExportBatchSize`. Queued spans are held in memory.
-- **Higher all the time:** no queue is large enough. Raise `maxExportBatchSize`, or record less with `sampleRate`, `methods.minDurationMs` or `methods.exclude`.
+- **Higher all the time:** raise `maxExportBatchSize`, which raises the rate, and `maxQueueSize` to at least four times it. Or record less, with `sampleRate`, `methods.minDurationMs` or `methods.exclude`.
+- **Higher only in bursts:** raise `maxQueueSize` alone, to the difference × the length of the burst in seconds, plus one batch. Queued spans are held in memory.
+- **The endpoint is far away, or must not lose anything while it is down:** put an OpenTelemetry Collector next to the app. It is close, so it answers fast, and it can keep a queue on disk ([how](/guide/production#a-collector-next-to-the-app)).
+
+After an export fails, one batch is sent at a time until one succeeds, so an outage costs the app a bounded amount of memory: the queue and the batches already on the network. Log records are sent the same way, with the same default sizes; `export.queue` does not change theirs.
 
 ### In a readiness check: degraded, not down
 

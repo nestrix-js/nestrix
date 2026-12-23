@@ -132,6 +132,7 @@ export function observeExports<T, E extends ObservableExporter<T>>(
 ): ObservableExporter<T> {
   const { signal, tracker, onNotSupported } = options;
   let stopped = false;
+  let inFlight = 0;
   const observe = (result: ExportResult): void => {
     try {
       if (result.code === ExportResultCode.SUCCESS) {
@@ -157,14 +158,28 @@ export function observeExports<T, E extends ObservableExporter<T>>(
         return;
       }
       try {
-        if (tracker !== undefined) tracker.lastStatus = undefined;
+        // Only when nothing else is in flight: another export may be about to need it.
+        if (tracker !== undefined && inFlight === 0)
+          tracker.lastStatus = undefined;
       } catch {
         // Best effort.
       }
-      inner.export(items, (result) => {
-        observe(result);
-        resultCallback(result);
-      });
+      let answered = false;
+      const settled = (): void => {
+        if (!answered) inFlight--;
+        answered = true;
+      };
+      inFlight++;
+      try {
+        inner.export(items, (result) => {
+          settled();
+          observe(result);
+          resultCallback(result);
+        });
+      } catch (error) {
+        settled();
+        throw error;
+      }
     },
     shutdown: () => inner.shutdown(),
     forceFlush: () => inner.forceFlush?.() ?? Promise.resolve(),

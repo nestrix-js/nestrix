@@ -58,11 +58,11 @@ export interface NestrixOtlpOptions {
 
 export interface NestrixQueueOptions {
   /**
-   * Spans buffered before new ones are dropped (counted, and logged once). Default 2048. Raise it
-   * when `getExportStatus().traces.dropping` is `true`.
+   * Spans buffered before new ones are dropped (counted, and logged once). Default 2048. See
+   * `getExportStatus().traces.dropping`.
    */
   maxQueueSize?: number;
-  /** Default 512. */
+  /** Spans per export request; up to 4 requests are on the network at once. Default 512. */
   maxExportBatchSize?: number;
   /** Default 5000. */
   scheduledDelayMillis?: number;

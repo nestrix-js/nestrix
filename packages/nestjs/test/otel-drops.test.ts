@@ -37,10 +37,12 @@ describe("unreachable endpoint, small queue", () => {
     // "exporting" until it settles. The next 4 fill the queue; the other 44 are dropped.
     expect(handle.counters.droppedSpans).toBe(44);
 
-    // More spans while the first export retries: still bounded by the queue.
+    // More spans while the first export retries. No export has failed yet, so more of them start
+    // (D-125): the 4 queued spans went out in two batches, the first 2 of these fill the fourth
+    // and last place, the next 4 the queue. Still bounded.
     await new Promise((r) => setTimeout(r, 50));
     for (let i = 0; i < 1000; i++) tracer.startSpan(`late-${i}`).end();
-    expect(handle.counters.droppedSpans).toBe(44 + 1000);
+    expect(handle.counters.droppedSpans).toBe(44 + 1000 - 2 - 4);
     expect(handle.counters.exportFailedSpans).toBe(0);
 
     const started = Date.now();
@@ -48,8 +50,8 @@ describe("unreachable endpoint, small queue", () => {
     const took = Date.now() - started;
     expect(took).toBeGreaterThanOrEqual(550);
     expect(took).toBeLessThan(600 + 400);
-    // The retrying batch (2) and the queue flushed at shutdown (4) were failed by abort().
-    expect(handle.counters.exportFailedSpans).toBe(6);
+    // The 4 retrying batches (8) and the queue flushed at shutdown (4) were failed by abort().
+    expect(handle.counters.exportFailedSpans).toBe(12);
     expect(handle.counters.exportedSpans).toBe(0);
     expect(diagnostics.logs.has("otel.shutdown-timeout")).toBe(true);
     expect(diagnostics.failures).toEqual([]);

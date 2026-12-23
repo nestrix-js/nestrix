@@ -11,7 +11,8 @@
 // after a forced GC (the app runs with --expose-gc), and everything is measured from minute 1
 // (`--settle`, default 60 s; duration/10 for short runs) to the end of the run:
 //   1. Heap plateau: median heap-after-GC <= the control's median + allowance, where
-//        allowance = (maxQueueSize + 2 * maxExportBatchSize) * B_span + maxExportBatchSize * B_wire + 5 MB
+//        allowance = (maxQueueSize + 5 * maxExportBatchSize) * B_span + 4 * maxExportBatchSize * B_wire + 5 MB
+//      (up to 4 exports in flight and one waiting, D-125)
 //      B_span = 865 B (retained heap per queued span) and B_wire = 355 B (OTLP/JSON bytes per span),
 //      measured once by this benchmark before HTTP spans existed; `--calibrate` re-measures both
 //      (B_wire at the control sink) and uses the new values.
@@ -48,7 +49,8 @@ const BATCH_SIZE = 512; // NestrixQueueOptions.maxExportBatchSize default
 const B_SPAN = 865; // bytes of retained heap per queued span, measured by `calibrate()`
 const B_WIRE = 355; // OTLP/JSON bytes per span at the sink, measured before HTTP server spans existed
 const MARGIN_MB = 5;
-const MAX_CONNECTIONS = 2;
+const PARALLEL = 4; // export-gate.ts PARALLEL_EXPORTS
+const MAX_CONNECTIONS = PARALLEL + 1; // one more may be closing
 // A mix: two plain routes and the span-producing route twice.
 const PATHS = ["/hello", "/users/42", "/spans", "/spans"];
 
@@ -276,7 +278,8 @@ ${mdTable(
   // wire size per span is the control's own.
   const bWire = calibration ? measuredWire : B_WIRE;
   const allowanceBytes =
-    (QUEUE_SIZE + 2 * BATCH_SIZE) * bSpan + BATCH_SIZE * bWire;
+    (QUEUE_SIZE + (PARALLEL + 1) * BATCH_SIZE) * bSpan +
+    PARALLEL * BATCH_SIZE * bWire;
   const allowanceMb = round(allowanceBytes / 1048576 + MARGIN_MB, 2);
   const controlHeapMedian = control.medians.heapAfterGcMb;
   const controlRssSlope = control.trend.rss?.slopeMbPerMin ?? Number.NaN;
@@ -323,7 +326,7 @@ ${mdTable(
 
   const allowance = {
     formula:
-      "(maxQueueSize + 2 * maxExportBatchSize) * B_span + maxExportBatchSize * B_wire + 5 MB",
+      "(maxQueueSize + 5 * maxExportBatchSize) * B_span + 4 * maxExportBatchSize * B_wire + 5 MB",
     maxQueueSize: QUEUE_SIZE,
     maxExportBatchSize: BATCH_SIZE,
     bSpan,

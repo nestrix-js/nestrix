@@ -133,6 +133,10 @@ New export: `getExportStatus()`, a read-only snapshot per signal (state, last su
 
 New in 0.14 (#109, D-123). `getExportStatus().degraded` used to stay `false` when the full queue lost spans but the exports themselves succeeded. It is now `true` for a minute after each such drop, the signal's new `dropping` field says why, and one warning is logged. If a check of yours fails on `degraded`, report it as a detail instead, or, when it is `traces` that drops, raise `export.queue.maxQueueSize` (it does not apply to logs).
 
+### Up to four exports at a time
+
+New in 0.14 (#109, D-125). While exports succeed, Nestrix sends up to four batches of spans, and four of log records, at the same time; before, it was one of each. A receiver or proxy that limits connections or concurrent requests per client sees more of them. After a failed export it is one at a time again until one succeeds. `forceFlush()` waits for the exports already on the network, up to the exporter's timeout.
+
 ### Standard OpenTelemetry sampler and protocol variables are not read
 
 `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG`, `OTEL_SDK_DISABLED` and `OTEL_EXPORTER_OTLP_PROTOCOL` have no effect in 1.x. Use the `sampleRate` option, and `enabled: false` or `NESTRIX_ENABLED=false` to switch Nestrix off. Export is OTLP/HTTP with protobuf only. A new 1.0 install is not affected, but a config copied from another OpenTelemetry setup will not behave as it did there.

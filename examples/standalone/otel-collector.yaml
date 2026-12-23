@@ -1,0 +1,33 @@
+# An OpenTelemetry Collector between the services and the Nestrix server. It answers the services at
+# once, keeps what it took in a queue on disk, and retries until the server takes it.
+extensions:
+  file_storage:
+    directory: /var/lib/otelcol
+
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+
+exporters:
+  otlp_http:
+    endpoint: http://nestrix-server:4318
+    # With ingest keys: headers: { authorization: "Bearer ${env:NESTRIX_INGEST_KEY}" }
+    retry_on_failure:
+      max_elapsed_time: 0 # never give up; the default drops a batch after 5 minutes
+    sending_queue:
+      storage: file_storage # on disk, so a Collector restart loses nothing
+      sizer: bytes
+      queue_size: 1000000000 # 1 GB; when it is full, new telemetry is refused
+
+# With NESTRIX_METRICS=on on the server, add a metrics pipeline like the two below.
+service:
+  extensions: [file_storage]
+  pipelines:
+    traces:
+      receivers: [otlp]
+      exporters: [otlp_http]
+    logs:
+      receivers: [otlp]
+      exporters: [otlp_http]

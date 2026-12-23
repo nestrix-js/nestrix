@@ -53,6 +53,24 @@ peer dependencies of it; see [Exporting metrics](../../docs-site/guide/logs-and-
 What the server stores, retention, series limits and backpressure are in
 [`apps/server/README.md`](../../apps/server/README.md#historical-metrics-optional).
 
+## A Collector with a queue on disk
+
+`docker-compose.collector.yml` puts an OpenTelemetry Collector between the services and the server.
+It keeps telemetry on disk while the server is down and sends it when the server is back
+([when you need it](../../docs-site/guide/production.md#a-collector-next-to-the-app)):
+
+```bash
+export NESTRIX_ADMIN_PASSWORD=...   # at least 12 characters
+export COMPOSE_FILE=examples/standalone/docker-compose.yml:examples/standalone/docker-compose.collector.yml
+docker compose up --build -d
+docker compose stop nestrix-server
+for i in 1 2 3 4 5 6; do curl -s localhost:3001/call/$i; done
+docker compose start nestrix-server
+```
+
+The six requests appear in the dashboard once the server is ready. The configuration is
+`otel-collector.yaml`.
+
 ## Add the server to an existing compose project
 
 Add the server next to your services and point it at a PostgreSQL database (the one in your project

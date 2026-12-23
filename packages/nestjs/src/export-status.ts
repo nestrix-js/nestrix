@@ -430,7 +430,7 @@ function reportDropping(
   s.queueWarned = true;
   const advice =
     signal === "traces"
-      ? " Traces can arrive incomplete. Raise export.queue.maxQueueSize, or record fewer spans."
+      ? " Traces can arrive incomplete. Raise export.queue.maxExportBatchSize and maxQueueSize, or record fewer spans."
       : "";
   safeLog(
     "warn",

@@ -22,6 +22,7 @@ import {
   type NestrixExportFailureEvent,
   resetExportStatusForTests,
 } from "../../src/export-status.js";
+import { emitLog } from "../../src/logs/emit.js";
 import { NestrixLogger } from "../../src/logs/logger.js";
 import {
   hasGlobalMeterProvider,
@@ -331,6 +332,27 @@ describe("export status with Nestrix's own pipeline", () => {
     expect(warnings("log records")).toHaveLength(1);
     expect(getExportStatus().traces.state).not.toBe("failing");
     expect(getExportStatus().metrics.state).toBe("inactive");
+  });
+
+  it("#109: a burst of log records larger than the queue is sent in parallel, not dropped", async () => {
+    sink.delay["/v1/logs"] = 200;
+    await boot({ logs: { export: true }, metrics: false });
+    await expect
+      .poll(() => getExportStatus().logs.state, { timeout: 5000 })
+      .toBe("pending");
+    // 6 batches of 512; the queue holds 4, and one at a time only one more would have left it.
+    for (let i = 0; i < 6; i++) {
+      for (let j = 0; j < 512; j++) emitLog({ level: "log", message: "x" });
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    await expect
+      .poll(() => sink.count("/v1/logs"), { timeout: 5000 })
+      .toBeGreaterThanOrEqual(6);
+    expect(getExportStatus().logs).toMatchObject({
+      state: "ok",
+      dropped: 0,
+      dropping: false,
+    });
   });
 
   describe("export.onFailure (D-110)", () => {

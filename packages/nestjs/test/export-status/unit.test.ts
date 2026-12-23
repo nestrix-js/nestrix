@@ -449,6 +449,34 @@ describe("observeExports", () => {
     });
   });
 
+  it("parallel exports: one that starts or succeeds does not lose the status another failed with", () => {
+    activateExport("traces");
+    const tracker = { lastStatus: undefined as number | undefined };
+    const callbacks: ((r: { code: number; error?: Error }) => void)[] = [];
+    const wrapped = observeExports(
+      {
+        export: (_: unknown, cb: (typeof callbacks)[number]) =>
+          void callbacks.push(cb),
+        shutdown: async () => {},
+      },
+      { signal: "traces", tracker },
+    );
+    wrapped.export("a", () => {});
+    tracker.lastStatus = 503;
+    wrapped.export("b", () => {});
+    callbacks[1]?.({ code: ExportResultCode.SUCCESS });
+    callbacks[0]?.({
+      code: ExportResultCode.FAILED,
+      error: new OTLPExporterError("Export failed with retryable status"),
+    });
+    expect(getExportStatus().traces.lastFailure).toEqual({
+      reason: "server_error",
+      httpStatus: 503,
+    });
+    wrapped.export("c", () => {});
+    expect(tracker.lastStatus).toBeUndefined();
+  });
+
   it("with onNotSupported: calls it once on 404 and sends nothing after", () => {
     activateExport("metrics");
     const inner = scripted([

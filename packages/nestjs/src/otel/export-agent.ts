@@ -20,7 +20,7 @@ import type { Duplex } from "node:stream";
 export const SHUTDOWN_ERROR_CODE = "ERR_NESTRIX_TELEMETRY_SHUTDOWN";
 
 /**
- * The HTTP status of the last answer an exporter got through these agents (D-82). The OTLP
+ * The HTTP status of the last failed answer (400 or above) an exporter got through these agents (D-82). The OTLP
  * exporter drops it for the statuses it retries (429, 502, 503, 504: its final error is a bare
  * "Export failed with retryable status"; otlp-exporter-base 0.301.1 `http-transport-utils.mjs`,
  * `otlp-export-delegate.mjs`), so it is read here, from Node's public
@@ -50,7 +50,9 @@ function onResponseFinish(message: unknown): void {
     const tracker = trackedAgents.get(agent);
     if (tracker === undefined) return;
     const status = m?.response?.statusCode;
-    if (typeof status === "number") tracker.lastStatus = status;
+    // Exports run in parallel: the success of one must not hide the status another failed with.
+    if (typeof status === "number" && status >= 400)
+      tracker.lastStatus = status;
   } catch {
     // Never throws into Node's HTTP client.
   }
