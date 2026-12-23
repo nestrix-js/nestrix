@@ -15,8 +15,8 @@ The owner chose option F from six mockups on 2026-12-23: today's black and white
 |---|---|---|
 | P16-01 | Shared contract: protocol fields, the kit's `TimeStrip` and `TimeLegend` | done |
 | P16-02 | Both backends fill the new fields | done |
-| P16-03 | Sidebar in the app shell | in progress |
-| P16-04 | Overview: what to fix, two charts, routes with time bars, healthy state | in progress |
+| P16-03 | Sidebar in the app shell | done |
+| P16-04 | Overview: what to fix, two charts, routes with time bars, healthy state | done |
 | P16-05 | Requests: search and list first, everything else behind "More filters" | done |
 | P16-06 | One request: what is wrong, then the waterfall, then the rest | done |
 
@@ -38,3 +38,11 @@ Built in the UI (`views/overview/fix-list.ts`, pure and tested) from answers the
 4. **Slow**: a route whose typical request (p50) is over the Apdex target (300 ms), with at least 5 requests.
 
 The heading counts them ("One route is failing. Two could be faster."). With none: "Nothing needs fixing", and no list.
+
+## As built
+
+- When errors, queries or routes could not be read, the page says so and never says "Nothing needs fixing". The heading waits for every check before it gives a verdict.
+- Without the error list the API's own error insights are used.
+- A route whose requests succeed while something inside fails (a job, a handled error) is listed as "works, but something inside it fails", not as failing.
+- The errors and queries behind the list are read every 10 seconds, the number beside Errors every 30: both come from stored traces, which cost more than the counters.
+- The profiler's instance table lost two columns to the menu's width: the version is under the service, "last seen" under the instance.

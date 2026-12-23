@@ -109,10 +109,10 @@ describe("linePath, areaPath and cumulativeSeries", () => {
   });
   it("marks a value alone between gaps, inside the chart", () => {
     expect(linePath([null, 3, null], 3)).toBe(
-      `M${CHART_W / 2 - 5}.0 8.0 L${CHART_W / 2 + 5}.0 8.0`,
+      `M${CHART_W / 2 - 12}.0 8.0 L${CHART_W / 2 + 12}.0 8.0`,
     );
     expect(linePath([null, null, 3], 3)).toBe(
-      `M${CHART_W - 5}.0 8.0 L${CHART_W}.0 8.0`,
+      `M${CHART_W - 12}.0 8.0 L${CHART_W}.0 8.0`,
     );
   });
   it("closes an area down to the baseline, one shape per run", () => {

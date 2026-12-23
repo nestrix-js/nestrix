@@ -205,7 +205,7 @@ const point = (
 };
 
 /** Half the width of the mark for a value with a gap on both sides, which has no line to be on. */
-const LONE = 5;
+const LONE = 12;
 
 /**
  * `values` as `M`/`L` path commands in chart space; a `null` ends the segment (a gap). A value
