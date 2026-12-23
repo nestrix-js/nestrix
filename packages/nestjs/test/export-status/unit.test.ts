@@ -115,6 +115,13 @@ describe("classifyExportError", () => {
       "timeout",
       null,
     ],
+    // Its own code, so the observed status is another export's.
+    [
+      Object.assign(new Error("expired"), { code: "CERT_HAS_EXPIRED" }),
+      503,
+      "other",
+      null,
+    ],
     [new Error("Request timed out"), 503, "timeout", null],
     [new Error("Timeout"), undefined, "timeout", null],
     [undefined, undefined, "other", null],

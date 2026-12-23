@@ -135,7 +135,7 @@ New in 0.14 (#109, D-123). `getExportStatus().degraded` used to stay `false` whe
 
 ### Up to four exports at a time
 
-New in 0.14 (#109, D-125). While exports succeed, Nestrix sends up to four batches of spans, and four of log records, at the same time; before, it was one of each. A receiver or proxy that limits connections or concurrent requests per client sees more of them. After a failed export it is one at a time again until one succeeds. `forceFlush()` waits for the exports already on the network, up to the exporter's timeout.
+New in 0.14 (#109, D-125). While exports succeed, Nestrix sends up to four batches of spans, and four of log records, at the same time; before, it was one of each. A receiver or proxy that limits connections or concurrent requests per client sees more of them. After a failed export it is one at a time again until one succeeds. `forceFlush()` waits for the exports already on the network, up to the exporter's timeout. So does a process that ends without `app.close()`: with `export.otlp.timeoutMillis` above 30 seconds and an endpoint that never answers, it can take that long to exit, where the limit was 30 seconds before. `app.close()` stays bounded at 5 seconds, and now also cuts off log exports that are still waiting then.
 
 ### Standard OpenTelemetry sampler and protocol variables are not read
 

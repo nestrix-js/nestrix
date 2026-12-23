@@ -94,20 +94,22 @@ interface Active {
   /** Resolves when loading and registration are over, whatever the outcome. */
   ready: Promise<void>;
   provider: LoggerProvider | undefined;
+  /** Fails what is still on the network, so that it does not hold the process. */
+  abort: (() => void) | undefined;
   sink: LogSink | undefined;
 }
 
 let active: Active | undefined;
 
-/** Resolves after `work` settles or `ms` pass. Never rejects. */
-async function bounded(work: () => unknown, ms: number): Promise<void> {
+/** Resolves after `work` settles (`true`) or `ms` pass (`false`). Never rejects. */
+async function bounded(work: () => unknown, ms: number): Promise<boolean> {
   let timer: NodeJS.Timeout | undefined;
-  const timeout = new Promise<void>((resolve) => {
-    timer = setTimeout(resolve, ms);
+  const timeout = new Promise<boolean>((resolve) => {
+    timer = setTimeout(() => resolve(false), ms);
     timer.unref?.();
   });
   try {
-    await Promise.race([settle(work), timeout]);
+    return await Promise.race([settle(work).then(() => true), timeout]);
   } finally {
     clearTimeout(timer);
   }
@@ -152,6 +154,7 @@ export function setupLogExport(
       refs: 1,
       ready: Promise.resolve(),
       provider: undefined,
+      abort: undefined,
       sink: undefined,
     };
     active = state;
@@ -183,23 +186,37 @@ export function setupLogExport(
         );
         // Several exports at a time while they succeed, one after a failure (D-125), as for spans.
         const exporter = createExportGate(observed, { diagnostics });
+        const batch = new modules.BatchLogRecordProcessor({
+          exporter,
+          exportTimeoutMillis: batchExportTimeout(otlp.timeoutMillis),
+          // Queue-full drops, counted as for spans (pipeline.ts).
+          selfObsMeterProvider: createDropCountingMeterProvider(
+            (count) => recordQueueFull("logs", count),
+            LOG_PROCESSED_METRIC,
+          ),
+        });
         const provider = new modules.LoggerProvider({
           resource: buildResource(options),
           processors: [
-            new modules.BatchLogRecordProcessor({
-              exporter,
-              exportTimeoutMillis: batchExportTimeout(otlp.timeoutMillis),
-              // Queue-full drops, counted as for spans (pipeline.ts).
-              selfObsMeterProvider: createDropCountingMeterProvider(
-                (count) => recordQueueFull("logs", count),
-                LOG_PROCESSED_METRIC,
-              ),
-            }),
+            {
+              onEmit: (record) => batch.onEmit(record),
+              // Also waits for the exports already on the network (export-gate.ts).
+              async forceFlush() {
+                const before = exporter.drained();
+                await batch.forceFlush();
+                await before;
+              },
+              shutdown: () => batch.shutdown(),
+            },
           ],
         });
         // False when a host provider holds the slot: use it, drop ours.
         if (logs.setGlobalLoggerProvider(provider)) {
           state.provider = provider;
+          state.abort = () => {
+            exporter.abort();
+            agents.abort();
+          };
           activateExport("logs", {
             onFailure: options.export.onFailure,
             diagnostics,
@@ -303,8 +320,13 @@ function handle(state: Active): LogExportHandle {
         await bounded(() => state.ready, SHUTDOWN_TIMEOUT_MILLIS);
         const { provider } = state;
         if (provider) {
-          await bounded(() => provider.shutdown(), SHUTDOWN_TIMEOUT_MILLIS);
+          const flushed = await bounded(
+            () => provider.shutdown(),
+            SHUTDOWN_TIMEOUT_MILLIS,
+          );
+          // Before abort(): exports it cuts off are not failures of the endpoint.
           deactivateExport("logs");
+          if (!flushed) state.abort?.();
           try {
             logs.disable();
           } catch {

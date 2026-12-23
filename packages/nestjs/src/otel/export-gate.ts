@@ -28,10 +28,12 @@
  *
  * Every method catches everything; an `export` callback is called exactly once.
  */
+import { context } from "@opentelemetry/api";
 import {
   type ExportResult,
   ExportResultCode,
   globalErrorHandler,
+  suppressTracing,
 } from "@opentelemetry/core";
 import type { ObservableExporter } from "./observe-export.js";
 import type { TelemetryDiagnostics } from "./types.js";
@@ -147,7 +149,10 @@ export function createExportGate<T>(
     if (waiting === undefined || !(force || placeFree())) return;
     const job = waiting;
     waiting = undefined;
-    if (pending.has(job)) start(job);
+    if (!pending.has(job)) return;
+    // The processor suppresses tracing around `export`; a flush or a late answer runs elsewhere,
+    // and Nestrix must not trace its own request.
+    context.with(suppressTracing(context.active()), () => start(job));
   };
 
   /** Lets the processor hand over its next batch while this one is still on the network. */

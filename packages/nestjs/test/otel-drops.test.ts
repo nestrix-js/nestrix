@@ -40,7 +40,7 @@ describe("unreachable endpoint, small queue", () => {
     // More spans while the first export retries. No export has failed yet, so more of them start
     // (D-125): the 4 queued spans went out in two batches, the first 2 of these fill the fourth
     // and last place, the next 4 the queue. Still bounded.
-    await new Promise((r) => setTimeout(r, 50));
+    for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
     for (let i = 0; i < 1000; i++) tracer.startSpan(`late-${i}`).end();
     expect(handle.counters.droppedSpans).toBe(44 + 1000 - 2 - 4);
     expect(handle.counters.exportFailedSpans).toBe(0);

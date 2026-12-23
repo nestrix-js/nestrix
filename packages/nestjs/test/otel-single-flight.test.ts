@@ -3,11 +3,15 @@
 // BatchSpanProcessor (sdk-trace 3.1.1) drives a scripted exporter that stands where the
 // OTLP exporter goes, so concurrency is counted exactly. Registers no OpenTelemetry global;
 // sets OpenTelemetry's global error handler and restores it after each test.
+import { context } from "@opentelemetry/api";
+import { AsyncLocalStorageContextManager } from "@opentelemetry/context-async-hooks";
 import {
   type ExportResult,
   ExportResultCode,
+  isTracingSuppressed,
   loggingErrorHandler,
   setGlobalErrorHandler,
+  suppressTracing,
 } from "@opentelemetry/core";
 import {
   BatchSpanProcessor,
@@ -168,8 +172,8 @@ describe("processor chain: parallel while exports succeed", () => {
       for (let j = 0; j < 16; j++) processor.onEnd(span);
       await new Promise((r) => setTimeout(r, 50));
     }
+    expect(state.maxInFlight).toBe(PARALLEL_EXPORTS); // before the flush, which is not limited
     await processor.forceFlush();
-    expect(state.maxInFlight).toBe(PARALLEL_EXPORTS);
     expect(c.droppedSpans).toBe(0);
     // forceFlush waited for the exports the processor had already let go of.
     expect(c.exportedSpans).toBe(80);
@@ -177,18 +181,28 @@ describe("processor chain: parallel while exports succeed", () => {
   });
 
   it("goes down to one after a failure and up again after a success", async () => {
-    const { state, exporter } = scriptedExporter("ok", 10);
+    const { state, exporter } = scriptedExporter("ok", 60);
     const { processor, c } = chain(exporter);
-    await load(processor, 60);
-    expect(state.maxInFlight).toBe(PARALLEL_EXPORTS);
+    const batches = (n: number) => {
+      for (let i = 0; i < n * QUEUE.maxExportBatchSize; i++)
+        processor.onEnd(span);
+    };
+    batches(6);
+    await expect.poll(() => state.maxInFlight).toBe(PARALLEL_EXPORTS);
     state.mode = "fail";
-    await load(processor, 80); // the exports in flight at the switch end meanwhile
+    batches(6);
+    await expect.poll(() => state.failed).toBeGreaterThan(0);
+    await expect.poll(() => state.inFlight).toBeLessThanOrEqual(1);
     state.maxInFlight = 0;
-    await load(processor, 100);
+    batches(6);
+    const failed = state.failed;
+    await expect.poll(() => state.failed).toBeGreaterThan(failed + 2);
     expect(state.maxInFlight).toBe(1);
     state.mode = "ok";
-    await load(processor, 100);
-    expect(state.maxInFlight).toBe(PARALLEL_EXPORTS);
+    batches(8);
+    await expect
+      .poll(() => state.maxInFlight, { timeout: 3000 })
+      .toBe(PARALLEL_EXPORTS);
     await processor.shutdown();
     expect(state.inFlight).toBe(0); // shutdown waited for all of them
     expect(c.exportFailedSpans).toBeGreaterThan(0);
@@ -278,6 +292,7 @@ describe("processor chain: flush and shutdown are not limited", () => {
     const { state, exporter } = scriptedExporter("hang");
     const { processor, c } = chain(exporter, 20);
     for (let i = 0; i < 4 * PARALLEL_EXPORTS; i++) processor.onEnd(span); // all hang
+    await expect.poll(() => state.calls).toBe(PARALLEL_EXPORTS);
     await new Promise((r) => setTimeout(r, 60)); // processor timeout clears its flag
     for (let i = 0; i < 4; i++) processor.onEnd(span); // waits in the wrapper
     await new Promise((r) => setTimeout(r, 5));
@@ -422,6 +437,33 @@ describe("export gate (fault injection)", () => {
     ]);
     expect(answers).toBe(PARALLEL_EXPORTS);
     expect(errors).toHaveLength(1);
+  });
+
+  it("a waiting batch that a flush starts is sent with tracing suppressed", () => {
+    const manager = new AsyncLocalStorageContextManager().enable();
+    context.setGlobalContextManager(manager);
+    try {
+      const suppressed: boolean[] = [];
+      const gate = createExportGate<number>(
+        {
+          export: () =>
+            void suppressed.push(isTracingSuppressed(context.active())),
+          shutdown: () => Promise.resolve(),
+        },
+        { diagnostics: recordingDiagnostics() },
+      );
+      // Every place is taken without letting the event loop turn, so the last one waits.
+      for (let i = 0; i <= PARALLEL_EXPORTS; i++)
+        context.with(suppressTracing(context.active()), () =>
+          gate.export([i], () => {}),
+        );
+      expect(suppressed).toHaveLength(PARALLEL_EXPORTS);
+      gate.duringFlush(() => {});
+      expect(suppressed).toEqual(Array(PARALLEL_EXPORTS + 1).fill(true));
+      gate.abort();
+    } finally {
+      context.disable();
+    }
   });
 
   it("duringFlush restores the limit even when the flush throws", () => {

@@ -92,7 +92,8 @@ export function classifyExportError(
     if (typeof message === "string" && /\btime(?:d)? ?out\b/i.test(message)) {
       return { reason: "timeout", httpStatus: null };
     }
-    if (isHttpStatus(observedStatus)) {
+    // An error with a code of its own is not about a status, which may be another export's.
+    if (typeof code !== "string" && isHttpStatus(observedStatus)) {
       return { reason: byStatus(observedStatus), httpStatus: observedStatus };
     }
   } catch {
