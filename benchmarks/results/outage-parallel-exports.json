@@ -1,0 +1,3543 @@
+{
+  "environment": {
+    "node": "v26.13.0",
+    "platform": "darwin-arm64",
+    "cpus": "10 logical",
+    "date": "2026-12-23T16:07:46.213Z"
+  },
+  "settings": {
+    "duration": 600,
+    "sample": 5,
+    "settle": 60,
+    "rate": 3000,
+    "connections": 64,
+    "variants": [
+      "unreachable",
+      "blackhole"
+    ],
+    "paths": [
+      "/hello",
+      "/users/42",
+      "/spans",
+      "/spans"
+    ],
+    "maxQueueSize": 2048,
+    "maxExportBatchSize": 512
+  },
+  "allowance": {
+    "formula": "(maxQueueSize + 5 * maxExportBatchSize) * B_span + 4 * maxExportBatchSize * B_wire + 5 MB",
+    "maxQueueSize": 2048,
+    "maxExportBatchSize": 512,
+    "bSpan": 865,
+    "bSpanSource": "measured earlier (865 B)",
+    "bWire": 355,
+    "measuredWireBytesPerSpanInControl": 635.8,
+    "marginMb": 5,
+    "allowanceMb": 9.49
+  },
+  "control": {
+    "config": "sink",
+    "result": {
+      "requests": 1800002,
+      "requestsPerSec": 2994.9,
+      "seconds": 601.02,
+      "latencyMs": {
+        "mean": 4.726,
+        "p50": 4.25,
+        "p90": 6.5,
+        "p99": 15.18,
+        "p999": 29.52,
+        "max": 225.983
+      },
+      "errors": 0,
+      "timeouts": 0,
+      "non2xx": 0
+    },
+    "counters": {
+      "droppedSpans": 0,
+      "tailDroppedSpans": 0,
+      "exportedSpans": 4499968,
+      "exportFailedSpans": 0,
+      "redactDroppedSpans": 0,
+      "redactFailedSpans": 0
+    },
+    "clientConnections": {
+      "created": 13,
+      "inFlight": 2,
+      "maxInFlight": 2
+    },
+    "sinkReceived": {
+      "type": "stats",
+      "posts": 8801,
+      "bytes": 2860938139,
+      "spans": 4500070,
+      "open": 0,
+      "connections": 13,
+      "maxOpen": 2
+    },
+    "rss": {
+      "settleSeconds": 60,
+      "atSettleMb": 230.7,
+      "peakAfterSettleMb": 272,
+      "finalMb": 229.3,
+      "peakGrowthMb": 41.3,
+      "finalGrowthMb": -1.4,
+      "maxOverallMb": 272
+    },
+    "trend": {
+      "rss": {
+        "slopeMbPerMin": -2.27,
+        "lastThirdMinusFirstThirdMb": -12.6
+      },
+      "heapUsed": {
+        "slopeMbPerMin": -0.08,
+        "lastThirdMinusFirstThirdMb": -0.6
+      },
+      "external": {
+        "slopeMbPerMin": -0.03,
+        "lastThirdMinusFirstThirdMb": -0.2
+      },
+      "heapAfterGc": true
+    },
+    "medians": {
+      "heapAfterGcMb": 38.2,
+      "rssMb": 240
+    },
+    "samples": [
+      {
+        "t": 0,
+        "rssMb": 140.7,
+        "heapUsedMb": 25.2,
+        "externalMb": 6.2,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 0
+      },
+      {
+        "t": 5,
+        "rssMb": 235.9,
+        "heapUsedMb": 38.5,
+        "externalMb": 6.5,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 37376
+      },
+      {
+        "t": 10.1,
+        "rssMb": 260.1,
+        "heapUsedMb": 36.6,
+        "externalMb": 6.5,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 74752
+      },
+      {
+        "t": 15.1,
+        "rssMb": 254.2,
+        "heapUsedMb": 36.8,
+        "externalMb": 7.2,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 113664
+      },
+      {
+        "t": 20.1,
+        "rssMb": 253.8,
+        "heapUsedMb": 36.6,
+        "externalMb": 6.5,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 150016
+      },
+      {
+        "t": 25.1,
+        "rssMb": 250.6,
+        "heapUsedMb": 37.1,
+        "externalMb": 7.1,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 187904
+      },
+      {
+        "t": 30.2,
+        "rssMb": 254.2,
+        "heapUsedMb": 37,
+        "externalMb": 6.8,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 226304
+      },
+      {
+        "t": 35.2,
+        "rssMb": 254.1,
+        "heapUsedMb": 37.7,
+        "externalMb": 7.4,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 264192
+      },
+      {
+        "t": 40.2,
+        "rssMb": 246.9,
+        "heapUsedMb": 37.4,
+        "externalMb": 7.2,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 301568
+      },
+      {
+        "t": 45.2,
+        "rssMb": 248,
+        "heapUsedMb": 37.9,
+        "externalMb": 6.9,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 339968
+      },
+      {
+        "t": 50.2,
+        "rssMb": 236,
+        "heapUsedMb": 37.4,
+        "externalMb": 6.2,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 377344
+      },
+      {
+        "t": 55.2,
+        "rssMb": 237,
+        "heapUsedMb": 37.5,
+        "externalMb": 7.1,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 415232
+      },
+      {
+        "t": 60.2,
+        "rssMb": 230.7,
+        "heapUsedMb": 38,
+        "externalMb": 6.5,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 452608
+      },
+      {
+        "t": 65.3,
+        "rssMb": 233.5,
+        "heapUsedMb": 38.1,
+        "externalMb": 6.8,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 490496
+      },
+      {
+        "t": 70.3,
+        "rssMb": 236.6,
+        "heapUsedMb": 37.9,
+        "externalMb": 6.8,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 528896
+      },
+      {
+        "t": 75.3,
+        "rssMb": 238.9,
+        "heapUsedMb": 38.2,
+        "externalMb": 7,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 566272
+      },
+      {
+        "t": 80.3,
+        "rssMb": 253.8,
+        "heapUsedMb": 38.2,
+        "externalMb": 6.9,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 605184
+      },
+      {
+        "t": 85.3,
+        "rssMb": 241.1,
+        "heapUsedMb": 38.3,
+        "externalMb": 6.9,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 642048
+      },
+      {
+        "t": 90.3,
+        "rssMb": 254.9,
+        "heapUsedMb": 37.9,
+        "externalMb": 6.8,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 680448
+      },
+      {
+        "t": 95.4,
+        "rssMb": 254.6,
+        "heapUsedMb": 38.4,
+        "externalMb": 7.2,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 717824
+      },
+      {
+        "t": 100.4,
+        "rssMb": 241.6,
+        "heapUsedMb": 38.6,
+        "externalMb": 7.1,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 755712
+      },
+      {
+        "t": 105.4,
+        "rssMb": 243,
+        "heapUsedMb": 38.4,
+        "externalMb": 6.1,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 794112
+      },
+      {
+        "t": 110.4,
+        "rssMb": 271.6,
+        "heapUsedMb": 38.4,
+        "externalMb": 6.3,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 831488
+      },
+      {
+        "t": 115.4,
+        "rssMb": 272,
+        "heapUsedMb": 38.2,
+        "externalMb": 6.5,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 869888
+      },
+      {
+        "t": 120.4,
+        "rssMb": 241,
+        "heapUsedMb": 38.2,
+        "externalMb": 6.9,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 907264
+      },
+      {
+        "t": 125.4,
+        "rssMb": 244,
+        "heapUsedMb": 38.2,
+        "externalMb": 5.8,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 944640
+      },
+      {
+        "t": 130.5,
+        "rssMb": 244.3,
+        "heapUsedMb": 37.7,
+        "externalMb": 6.8,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 979456
+      },
+      {
+        "t": 135.5,
+        "rssMb": 232.8,
+        "heapUsedMb": 38.3,
+        "externalMb": 6.5,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 1019904
+      },
+      {
+        "t": 140.5,
+        "rssMb": 232.4,
+        "heapUsedMb": 38.2,
+        "externalMb": 6.5,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 1057280
+      },
+      {
+        "t": 145.5,
+        "rssMb": 246.9,
+        "heapUsedMb": 38.3,
+        "externalMb": 6.5,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 1094656
+      },
+      {
+        "t": 150.5,
+        "rssMb": 257.2,
+        "heapUsedMb": 38.4,
+        "externalMb": 6,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 1132032
+      },
+      {
+        "t": 155.5,
+        "rssMb": 256.7,
+        "heapUsedMb": 38.3,
+        "externalMb": 7,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 1169920
+      },
+      {
+        "t": 160.5,
+        "rssMb": 232.4,
+        "heapUsedMb": 38.2,
+        "externalMb": 6.5,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 1207296
+      },
+      {
+        "t": 165.6,
+        "rssMb": 249.7,
+        "heapUsedMb": 38.3,
+        "externalMb": 6.8,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 1244672
+      },
+      {
+        "t": 170.6,
+        "rssMb": 237.7,
+        "heapUsedMb": 38.4,
+        "externalMb": 6.5,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 1282048
+      },
+      {
+        "t": 175.6,
+        "rssMb": 253.2,
+        "heapUsedMb": 38.2,
+        "externalMb": 6.8,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 1319936
+      },
+      {
+        "t": 180.6,
+        "rssMb": 239.2,
+        "heapUsedMb": 38.3,
+        "externalMb": 7.2,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 1357312
+      },
+      {
+        "t": 185.6,
+        "rssMb": 241.1,
+        "heapUsedMb": 38.3,
+        "externalMb": 6.5,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 1394688
+      },
+      {
+        "t": 190.6,
+        "rssMb": 241.6,
+        "heapUsedMb": 38.4,
+        "externalMb": 6.5,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 1432064
+      },
+      {
+        "t": 195.6,
+        "rssMb": 234,
+        "heapUsedMb": 38.3,
+        "externalMb": 6.7,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 1469952
+      },
+      {
+        "t": 200.7,
+        "rssMb": 235.2,
+        "heapUsedMb": 38.3,
+        "externalMb": 6.8,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 1507328
+      },
+      {
+        "t": 205.7,
+        "rssMb": 229.8,
+        "heapUsedMb": 38.2,
+        "externalMb": 7.1,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 1544704
+      },
+      {
+        "t": 210.7,
+        "rssMb": 238.5,
+        "heapUsedMb": 38.4,
+        "externalMb": 6.2,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 1582080
+      },
+      {
+        "t": 215.7,
+        "rssMb": 238.9,
+        "heapUsedMb": 38.3,
+        "externalMb": 6.5,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 1619968
+      },
+      {
+        "t": 220.7,
+        "rssMb": 232.1,
+        "heapUsedMb": 38.3,
+        "externalMb": 6.8,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 1657344
+      },
+      {
+        "t": 225.8,
+        "rssMb": 235.7,
+        "heapUsedMb": 38.3,
+        "externalMb": 6.8,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 1694720
+      },
+      {
+        "t": 230.8,
+        "rssMb": 240.1,
+        "heapUsedMb": 38.4,
+        "externalMb": 6.2,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 1732096
+      },
+      {
+        "t": 235.8,
+        "rssMb": 240.1,
+        "heapUsedMb": 38.2,
+        "externalMb": 6.5,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 1769984
+      },
+      {
+        "t": 240.8,
+        "rssMb": 237.1,
+        "heapUsedMb": 38.3,
+        "externalMb": 7.1,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 1807360
+      },
+      {
+        "t": 245.8,
+        "rssMb": 249.5,
+        "heapUsedMb": 38.3,
+        "externalMb": 6.8,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 1844736
+      },
+      {
+        "t": 250.9,
+        "rssMb": 249.6,
+        "heapUsedMb": 38.4,
+        "externalMb": 6.2,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 1882112
+      },
+      {
+        "t": 255.9,
+        "rssMb": 246.4,
+        "heapUsedMb": 38.3,
+        "externalMb": 7.1,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 1920000
+      },
+      {
+        "t": 261,
+        "rssMb": 249.8,
+        "heapUsedMb": 38.2,
+        "externalMb": 7.2,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 1957376
+      },
+      {
+        "t": 266,
+        "rssMb": 256.4,
+        "heapUsedMb": 38.2,
+        "externalMb": 6.5,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 1994752
+      },
+      {
+        "t": 271.1,
+        "rssMb": 260.4,
+        "heapUsedMb": 38.4,
+        "externalMb": 6.5,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 2032128
+      },
+      {
+        "t": 276.1,
+        "rssMb": 261.8,
+        "heapUsedMb": 38.6,
+        "externalMb": 6.2,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 2069504
+      },
+      {
+        "t": 281.1,
+        "rssMb": 259,
+        "heapUsedMb": 38.2,
+        "externalMb": 6.9,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 2107392
+      },
+      {
+        "t": 286.2,
+        "rssMb": 259.8,
+        "heapUsedMb": 38.2,
+        "externalMb": 6.6,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 2144768
+      },
+      {
+        "t": 291.2,
+        "rssMb": 257.8,
+        "heapUsedMb": 38.4,
+        "externalMb": 6.6,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 2182144
+      },
+      {
+        "t": 296.3,
+        "rssMb": 258.7,
+        "heapUsedMb": 38.6,
+        "externalMb": 6.3,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 2219520
+      },
+      {
+        "t": 301.3,
+        "rssMb": 254.4,
+        "heapUsedMb": 38.7,
+        "externalMb": 6.3,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 2256896
+      },
+      {
+        "t": 306.3,
+        "rssMb": 255.5,
+        "heapUsedMb": 38.2,
+        "externalMb": 6.6,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 2294784
+      },
+      {
+        "t": 311.4,
+        "rssMb": 255.5,
+        "heapUsedMb": 38.5,
+        "externalMb": 6.9,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 2332160
+      },
+      {
+        "t": 316.4,
+        "rssMb": 251.6,
+        "heapUsedMb": 38.6,
+        "externalMb": 6.3,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 2369536
+      },
+      {
+        "t": 321.4,
+        "rssMb": 267.4,
+        "heapUsedMb": 38.6,
+        "externalMb": 6.3,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 2406912
+      },
+      {
+        "t": 326.4,
+        "rssMb": 266.5,
+        "heapUsedMb": 38.2,
+        "externalMb": 6.5,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 2444800
+      },
+      {
+        "t": 331.5,
+        "rssMb": 267.5,
+        "heapUsedMb": 38.4,
+        "externalMb": 6.9,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 2482176
+      },
+      {
+        "t": 336.5,
+        "rssMb": 267.9,
+        "heapUsedMb": 38.6,
+        "externalMb": 6.3,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 2519552
+      },
+      {
+        "t": 341.5,
+        "rssMb": 263.3,
+        "heapUsedMb": 38.6,
+        "externalMb": 6.6,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 2557440
+      },
+      {
+        "t": 346.6,
+        "rssMb": 264.6,
+        "heapUsedMb": 38.9,
+        "externalMb": 7.2,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 2594816
+      },
+      {
+        "t": 351.6,
+        "rssMb": 266.9,
+        "heapUsedMb": 38.7,
+        "externalMb": 6.6,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 2633728
+      },
+      {
+        "t": 356.6,
+        "rssMb": 267.5,
+        "heapUsedMb": 38.8,
+        "externalMb": 6.5,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 2671616
+      },
+      {
+        "t": 361.6,
+        "rssMb": 258.8,
+        "heapUsedMb": 38.7,
+        "externalMb": 6.6,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 2708992
+      },
+      {
+        "t": 366.6,
+        "rssMb": 258.6,
+        "heapUsedMb": 39.4,
+        "externalMb": 6.8,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 2746368
+      },
+      {
+        "t": 371.6,
+        "rssMb": 258.8,
+        "heapUsedMb": 39,
+        "externalMb": 6.4,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 2784256
+      },
+      {
+        "t": 376.7,
+        "rssMb": 270.5,
+        "heapUsedMb": 39,
+        "externalMb": 6.3,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 2822656
+      },
+      {
+        "t": 381.7,
+        "rssMb": 270.5,
+        "heapUsedMb": 39.3,
+        "externalMb": 6.5,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 2860032
+      },
+      {
+        "t": 386.7,
+        "rssMb": 237.3,
+        "heapUsedMb": 39.5,
+        "externalMb": 7.1,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 2899456
+      },
+      {
+        "t": 391.7,
+        "rssMb": 239.9,
+        "heapUsedMb": 39.4,
+        "externalMb": 6.8,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 2935808
+      },
+      {
+        "t": 396.7,
+        "rssMb": 219.5,
+        "heapUsedMb": 39.2,
+        "externalMb": 6.2,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 2974720
+      },
+      {
+        "t": 401.7,
+        "rssMb": 220.6,
+        "heapUsedMb": 37.9,
+        "externalMb": 6.8,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 3013632
+      },
+      {
+        "t": 406.8,
+        "rssMb": 220.2,
+        "heapUsedMb": 38.1,
+        "externalMb": 7.2,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 3051008
+      },
+      {
+        "t": 411.8,
+        "rssMb": 216.4,
+        "heapUsedMb": 37.7,
+        "externalMb": 6.8,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 3088384
+      },
+      {
+        "t": 416.8,
+        "rssMb": 223.5,
+        "heapUsedMb": 37.5,
+        "externalMb": 6.2,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 3126272
+      },
+      {
+        "t": 421.8,
+        "rssMb": 219.7,
+        "heapUsedMb": 37.8,
+        "externalMb": 6.5,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 3162624
+      },
+      {
+        "t": 426.8,
+        "rssMb": 230.5,
+        "heapUsedMb": 37.4,
+        "externalMb": 6.2,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 3200512
+      },
+      {
+        "t": 431.8,
+        "rssMb": 231.6,
+        "heapUsedMb": 37.3,
+        "externalMb": 6.8,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 3237888
+      },
+      {
+        "t": 436.9,
+        "rssMb": 214.9,
+        "heapUsedMb": 37.6,
+        "externalMb": 6.2,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 3276800
+      },
+      {
+        "t": 441.9,
+        "rssMb": 222.7,
+        "heapUsedMb": 39,
+        "externalMb": 7.2,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 3311104
+      },
+      {
+        "t": 446.9,
+        "rssMb": 230.5,
+        "heapUsedMb": 37.8,
+        "externalMb": 6.8,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 3352064
+      },
+      {
+        "t": 451.9,
+        "rssMb": 246.3,
+        "heapUsedMb": 37.5,
+        "externalMb": 6.4,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 3389952
+      },
+      {
+        "t": 457,
+        "rssMb": 244,
+        "heapUsedMb": 37.5,
+        "externalMb": 6.8,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 3427328
+      },
+      {
+        "t": 462,
+        "rssMb": 247.9,
+        "heapUsedMb": 37.6,
+        "externalMb": 6.9,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 3464704
+      },
+      {
+        "t": 467,
+        "rssMb": 247,
+        "heapUsedMb": 37.7,
+        "externalMb": 5.8,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 3502080
+      },
+      {
+        "t": 472,
+        "rssMb": 224.6,
+        "heapUsedMb": 37.5,
+        "externalMb": 6.2,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 3539968
+      },
+      {
+        "t": 477,
+        "rssMb": 224.7,
+        "heapUsedMb": 37.5,
+        "externalMb": 6.2,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 3577344
+      },
+      {
+        "t": 482,
+        "rssMb": 223,
+        "heapUsedMb": 37.6,
+        "externalMb": 6.8,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 3614720
+      },
+      {
+        "t": 487,
+        "rssMb": 236.4,
+        "heapUsedMb": 37.7,
+        "externalMb": 7.1,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 3652096
+      },
+      {
+        "t": 492,
+        "rssMb": 236.5,
+        "heapUsedMb": 37.5,
+        "externalMb": 6.1,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 3689984
+      },
+      {
+        "t": 497,
+        "rssMb": 222.4,
+        "heapUsedMb": 37.5,
+        "externalMb": 6.5,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 3727360
+      },
+      {
+        "t": 502.1,
+        "rssMb": 230.3,
+        "heapUsedMb": 37.5,
+        "externalMb": 6.2,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 3764736
+      },
+      {
+        "t": 507.1,
+        "rssMb": 244,
+        "heapUsedMb": 37.7,
+        "externalMb": 6.1,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 3802112
+      },
+      {
+        "t": 512.1,
+        "rssMb": 245,
+        "heapUsedMb": 37.5,
+        "externalMb": 6.4,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 3840000
+      },
+      {
+        "t": 517.1,
+        "rssMb": 232,
+        "heapUsedMb": 37.5,
+        "externalMb": 6.5,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 3877376
+      },
+      {
+        "t": 522.1,
+        "rssMb": 232,
+        "heapUsedMb": 37.5,
+        "externalMb": 7.1,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 3914752
+      },
+      {
+        "t": 527.1,
+        "rssMb": 232.5,
+        "heapUsedMb": 37.7,
+        "externalMb": 6.2,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 3952128
+      },
+      {
+        "t": 532.1,
+        "rssMb": 216.3,
+        "heapUsedMb": 37.9,
+        "externalMb": 6.2,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 3989504
+      },
+      {
+        "t": 537.2,
+        "rssMb": 217.9,
+        "heapUsedMb": 37.5,
+        "externalMb": 6.5,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 4027392
+      },
+      {
+        "t": 542.2,
+        "rssMb": 229.8,
+        "heapUsedMb": 37.6,
+        "externalMb": 7.1,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 4064768
+      },
+      {
+        "t": 547.2,
+        "rssMb": 230.2,
+        "heapUsedMb": 37.8,
+        "externalMb": 6.8,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 4102144
+      },
+      {
+        "t": 552.2,
+        "rssMb": 230.6,
+        "heapUsedMb": 37.9,
+        "externalMb": 6.5,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 4139520
+      },
+      {
+        "t": 557.2,
+        "rssMb": 224.2,
+        "heapUsedMb": 37.9,
+        "externalMb": 6.8,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 4176896
+      },
+      {
+        "t": 562.2,
+        "rssMb": 224,
+        "heapUsedMb": 37.5,
+        "externalMb": 5.8,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 4214784
+      },
+      {
+        "t": 567.2,
+        "rssMb": 223.4,
+        "heapUsedMb": 37.6,
+        "externalMb": 6.4,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 4252160
+      },
+      {
+        "t": 572.2,
+        "rssMb": 231.3,
+        "heapUsedMb": 37.9,
+        "externalMb": 6.2,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 4289536
+      },
+      {
+        "t": 577.3,
+        "rssMb": 228.7,
+        "heapUsedMb": 37.8,
+        "externalMb": 6.2,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 4326912
+      },
+      {
+        "t": 582.3,
+        "rssMb": 229.6,
+        "heapUsedMb": 37.5,
+        "externalMb": 6.8,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 4364800
+      },
+      {
+        "t": 587.3,
+        "rssMb": 229.5,
+        "heapUsedMb": 37.6,
+        "externalMb": 6.7,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 4402176
+      },
+      {
+        "t": 592.3,
+        "rssMb": 228.7,
+        "heapUsedMb": 37.9,
+        "externalMb": 6.2,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 4439552
+      },
+      {
+        "t": 597.3,
+        "rssMb": 229.3,
+        "heapUsedMb": 37.8,
+        "externalMb": 6.4,
+        "dropped": 0,
+        "exportFailed": 0,
+        "exported": 4476928
+      }
+    ]
+  },
+  "outage": {
+    "unreachable": {
+      "config": "unreachable",
+      "result": {
+        "requests": 1797000,
+        "requestsPerSec": 2993.6,
+        "seconds": 600.29,
+        "latencyMs": {
+          "mean": 4.307,
+          "p50": 3.69,
+          "p90": 5.86,
+          "p99": 14.44,
+          "p999": 25.4,
+          "max": 189.235
+        },
+        "errors": 0,
+        "timeouts": 0,
+        "non2xx": 0
+      },
+      "counters": {
+        "droppedSpans": 4451521,
+        "tailDroppedSpans": 0,
+        "exportedSpans": 0,
+        "exportFailedSpans": 38912,
+        "redactDroppedSpans": 0,
+        "redactFailedSpans": 0
+      },
+      "clientConnections": {
+        "created": 430,
+        "inFlight": 0,
+        "maxInFlight": 2
+      },
+      "rss": {
+        "settleSeconds": 60,
+        "atSettleMb": 255,
+        "peakAfterSettleMb": 275.1,
+        "finalMb": 258.4,
+        "peakGrowthMb": 20.1,
+        "finalGrowthMb": 3.4,
+        "maxOverallMb": 275.1
+      },
+      "trend": {
+        "rss": {
+          "slopeMbPerMin": 0.95,
+          "lastThirdMinusFirstThirdMb": 5.3
+        },
+        "heapUsed": {
+          "slopeMbPerMin": 0.11,
+          "lastThirdMinusFirstThirdMb": 0.6
+        },
+        "external": {
+          "slopeMbPerMin": 0.02,
+          "lastThirdMinusFirstThirdMb": 0.1
+        },
+        "heapAfterGc": true
+      },
+      "medians": {
+        "heapAfterGcMb": 40.5,
+        "rssMb": 255.8
+      },
+      "samples": [
+        {
+          "t": 0,
+          "rssMb": 139.8,
+          "heapUsedMb": 25.2,
+          "externalMb": 6.2,
+          "dropped": 0,
+          "exportFailed": 0,
+          "exported": 0
+        },
+        {
+          "t": 5,
+          "rssMb": 270.8,
+          "heapUsedMb": 42.4,
+          "externalMb": 7.2,
+          "dropped": 33361,
+          "exportFailed": 0,
+          "exported": 0
+        },
+        {
+          "t": 10.1,
+          "rssMb": 273.4,
+          "heapUsedMb": 41.5,
+          "externalMb": 7.1,
+          "dropped": 70616,
+          "exportFailed": 2048,
+          "exported": 0
+        },
+        {
+          "t": 15.1,
+          "rssMb": 256.6,
+          "heapUsedMb": 40.4,
+          "externalMb": 6.2,
+          "dropped": 108367,
+          "exportFailed": 2048,
+          "exported": 0
+        },
+        {
+          "t": 20.1,
+          "rssMb": 262.4,
+          "heapUsedMb": 39.1,
+          "externalMb": 6.2,
+          "dropped": 146239,
+          "exportFailed": 2560,
+          "exported": 0
+        },
+        {
+          "t": 25.1,
+          "rssMb": 244.6,
+          "heapUsedMb": 39.2,
+          "externalMb": 6.2,
+          "dropped": 183689,
+          "exportFailed": 2560,
+          "exported": 0
+        },
+        {
+          "t": 30.2,
+          "rssMb": 259.9,
+          "heapUsedMb": 39.2,
+          "externalMb": 6.2,
+          "dropped": 220737,
+          "exportFailed": 3072,
+          "exported": 0
+        },
+        {
+          "t": 35.2,
+          "rssMb": 260.3,
+          "heapUsedMb": 39.3,
+          "externalMb": 6.5,
+          "dropped": 258053,
+          "exportFailed": 3584,
+          "exported": 0
+        },
+        {
+          "t": 40.2,
+          "rssMb": 244.3,
+          "heapUsedMb": 39.3,
+          "externalMb": 6.2,
+          "dropped": 295666,
+          "exportFailed": 3584,
+          "exported": 0
+        },
+        {
+          "t": 45.2,
+          "rssMb": 234.8,
+          "heapUsedMb": 39.3,
+          "externalMb": 6.1,
+          "dropped": 332669,
+          "exportFailed": 4096,
+          "exported": 0
+        },
+        {
+          "t": 50.2,
+          "rssMb": 248.1,
+          "heapUsedMb": 39.5,
+          "externalMb": 6.2,
+          "dropped": 370821,
+          "exportFailed": 4096,
+          "exported": 0
+        },
+        {
+          "t": 55.2,
+          "rssMb": 248.2,
+          "heapUsedMb": 39.5,
+          "externalMb": 6.2,
+          "dropped": 407658,
+          "exportFailed": 4608,
+          "exported": 0
+        },
+        {
+          "t": 60.2,
+          "rssMb": 255,
+          "heapUsedMb": 39.6,
+          "externalMb": 6.1,
+          "dropped": 444876,
+          "exportFailed": 5120,
+          "exported": 0
+        },
+        {
+          "t": 65.3,
+          "rssMb": 255.3,
+          "heapUsedMb": 39.5,
+          "externalMb": 6.2,
+          "dropped": 482414,
+          "exportFailed": 5120,
+          "exported": 0
+        },
+        {
+          "t": 70.3,
+          "rssMb": 255.1,
+          "heapUsedMb": 39.8,
+          "externalMb": 6.1,
+          "dropped": 520485,
+          "exportFailed": 5632,
+          "exported": 0
+        },
+        {
+          "t": 75.3,
+          "rssMb": 255.8,
+          "heapUsedMb": 39.7,
+          "externalMb": 6.2,
+          "dropped": 558090,
+          "exportFailed": 5632,
+          "exported": 0
+        },
+        {
+          "t": 80.3,
+          "rssMb": 239.3,
+          "heapUsedMb": 39.9,
+          "externalMb": 6.2,
+          "dropped": 595537,
+          "exportFailed": 6144,
+          "exported": 0
+        },
+        {
+          "t": 85.3,
+          "rssMb": 239.8,
+          "heapUsedMb": 39.8,
+          "externalMb": 6.5,
+          "dropped": 632665,
+          "exportFailed": 6656,
+          "exported": 0
+        },
+        {
+          "t": 90.3,
+          "rssMb": 245.7,
+          "heapUsedMb": 40,
+          "externalMb": 6.2,
+          "dropped": 670718,
+          "exportFailed": 6656,
+          "exported": 0
+        },
+        {
+          "t": 95.4,
+          "rssMb": 245.2,
+          "heapUsedMb": 40,
+          "externalMb": 6.1,
+          "dropped": 707881,
+          "exportFailed": 7168,
+          "exported": 0
+        },
+        {
+          "t": 100.4,
+          "rssMb": 244.3,
+          "heapUsedMb": 40.1,
+          "externalMb": 6.2,
+          "dropped": 745667,
+          "exportFailed": 7168,
+          "exported": 0
+        },
+        {
+          "t": 105.4,
+          "rssMb": 257.7,
+          "heapUsedMb": 40.3,
+          "externalMb": 6.2,
+          "dropped": 783777,
+          "exportFailed": 7680,
+          "exported": 0
+        },
+        {
+          "t": 110.4,
+          "rssMb": 257.9,
+          "heapUsedMb": 40.2,
+          "externalMb": 6.4,
+          "dropped": 820295,
+          "exportFailed": 8192,
+          "exported": 0
+        },
+        {
+          "t": 115.4,
+          "rssMb": 257.2,
+          "heapUsedMb": 40.4,
+          "externalMb": 6.2,
+          "dropped": 858619,
+          "exportFailed": 8192,
+          "exported": 0
+        },
+        {
+          "t": 120.4,
+          "rssMb": 255.3,
+          "heapUsedMb": 40,
+          "externalMb": 6.2,
+          "dropped": 895277,
+          "exportFailed": 8704,
+          "exported": 0
+        },
+        {
+          "t": 125.5,
+          "rssMb": 260.5,
+          "heapUsedMb": 40.1,
+          "externalMb": 6.2,
+          "dropped": 931535,
+          "exportFailed": 8704,
+          "exported": 0
+        },
+        {
+          "t": 130.5,
+          "rssMb": 260.6,
+          "heapUsedMb": 40.4,
+          "externalMb": 6.2,
+          "dropped": 970617,
+          "exportFailed": 9216,
+          "exported": 0
+        },
+        {
+          "t": 135.5,
+          "rssMb": 261.5,
+          "heapUsedMb": 40.2,
+          "externalMb": 6.2,
+          "dropped": 1006480,
+          "exportFailed": 9728,
+          "exported": 0
+        },
+        {
+          "t": 140.5,
+          "rssMb": 254.6,
+          "heapUsedMb": 40.2,
+          "externalMb": 6.2,
+          "dropped": 1044199,
+          "exportFailed": 9728,
+          "exported": 0
+        },
+        {
+          "t": 145.5,
+          "rssMb": 254.4,
+          "heapUsedMb": 40.3,
+          "externalMb": 6.2,
+          "dropped": 1081202,
+          "exportFailed": 10240,
+          "exported": 0
+        },
+        {
+          "t": 150.5,
+          "rssMb": 253.9,
+          "heapUsedMb": 40.4,
+          "externalMb": 6.5,
+          "dropped": 1119013,
+          "exportFailed": 10752,
+          "exported": 0
+        },
+        {
+          "t": 155.5,
+          "rssMb": 253.5,
+          "heapUsedMb": 40.4,
+          "externalMb": 6.1,
+          "dropped": 1156160,
+          "exportFailed": 10752,
+          "exported": 0
+        },
+        {
+          "t": 160.6,
+          "rssMb": 251.1,
+          "heapUsedMb": 40.4,
+          "externalMb": 6.1,
+          "dropped": 1193374,
+          "exportFailed": 11264,
+          "exported": 0
+        },
+        {
+          "t": 165.6,
+          "rssMb": 255.4,
+          "heapUsedMb": 39.9,
+          "externalMb": 6.5,
+          "dropped": 1231009,
+          "exportFailed": 11776,
+          "exported": 0
+        },
+        {
+          "t": 170.6,
+          "rssMb": 254.8,
+          "heapUsedMb": 40.4,
+          "externalMb": 6.1,
+          "dropped": 1267384,
+          "exportFailed": 11776,
+          "exported": 0
+        },
+        {
+          "t": 175.6,
+          "rssMb": 255,
+          "heapUsedMb": 40.4,
+          "externalMb": 6.2,
+          "dropped": 1305153,
+          "exportFailed": 12288,
+          "exported": 0
+        },
+        {
+          "t": 180.6,
+          "rssMb": 273,
+          "heapUsedMb": 40.4,
+          "externalMb": 6.4,
+          "dropped": 1342545,
+          "exportFailed": 12288,
+          "exported": 0
+        },
+        {
+          "t": 185.6,
+          "rssMb": 272.9,
+          "heapUsedMb": 40.5,
+          "externalMb": 6.2,
+          "dropped": 1379355,
+          "exportFailed": 12800,
+          "exported": 0
+        },
+        {
+          "t": 190.6,
+          "rssMb": 272.6,
+          "heapUsedMb": 40.4,
+          "externalMb": 6.1,
+          "dropped": 1416521,
+          "exportFailed": 13312,
+          "exported": 0
+        },
+        {
+          "t": 195.7,
+          "rssMb": 272.4,
+          "heapUsedMb": 40.5,
+          "externalMb": 6.1,
+          "dropped": 1454129,
+          "exportFailed": 13312,
+          "exported": 0
+        },
+        {
+          "t": 200.7,
+          "rssMb": 266.5,
+          "heapUsedMb": 40.4,
+          "externalMb": 6.2,
+          "dropped": 1491009,
+          "exportFailed": 13824,
+          "exported": 0
+        },
+        {
+          "t": 205.7,
+          "rssMb": 266,
+          "heapUsedMb": 40.4,
+          "externalMb": 6.1,
+          "dropped": 1527937,
+          "exportFailed": 14336,
+          "exported": 0
+        },
+        {
+          "t": 210.7,
+          "rssMb": 266.2,
+          "heapUsedMb": 40.5,
+          "externalMb": 6.1,
+          "dropped": 1565497,
+          "exportFailed": 14336,
+          "exported": 0
+        },
+        {
+          "t": 215.7,
+          "rssMb": 263.8,
+          "heapUsedMb": 40.5,
+          "externalMb": 6.2,
+          "dropped": 1602593,
+          "exportFailed": 14848,
+          "exported": 0
+        },
+        {
+          "t": 220.7,
+          "rssMb": 254.7,
+          "heapUsedMb": 40.4,
+          "externalMb": 6.2,
+          "dropped": 1639473,
+          "exportFailed": 15360,
+          "exported": 0
+        },
+        {
+          "t": 225.7,
+          "rssMb": 254.6,
+          "heapUsedMb": 40.4,
+          "externalMb": 6.2,
+          "dropped": 1676913,
+          "exportFailed": 15360,
+          "exported": 0
+        },
+        {
+          "t": 230.7,
+          "rssMb": 254.6,
+          "heapUsedMb": 40.5,
+          "externalMb": 6.1,
+          "dropped": 1713961,
+          "exportFailed": 15872,
+          "exported": 0
+        },
+        {
+          "t": 235.8,
+          "rssMb": 253.9,
+          "heapUsedMb": 40.5,
+          "externalMb": 6.2,
+          "dropped": 1751569,
+          "exportFailed": 15872,
+          "exported": 0
+        },
+        {
+          "t": 240.8,
+          "rssMb": 253.4,
+          "heapUsedMb": 40.6,
+          "externalMb": 6.2,
+          "dropped": 1788449,
+          "exportFailed": 16384,
+          "exported": 0
+        },
+        {
+          "t": 245.8,
+          "rssMb": 240.2,
+          "heapUsedMb": 40.4,
+          "externalMb": 6.1,
+          "dropped": 1825377,
+          "exportFailed": 16896,
+          "exported": 0
+        },
+        {
+          "t": 250.8,
+          "rssMb": 245.8,
+          "heapUsedMb": 40.5,
+          "externalMb": 6.2,
+          "dropped": 1862937,
+          "exportFailed": 16896,
+          "exported": 0
+        },
+        {
+          "t": 255.8,
+          "rssMb": 245.9,
+          "heapUsedMb": 40.6,
+          "externalMb": 6.1,
+          "dropped": 1900033,
+          "exportFailed": 17408,
+          "exported": 0
+        },
+        {
+          "t": 260.8,
+          "rssMb": 242.4,
+          "heapUsedMb": 40.5,
+          "externalMb": 6.1,
+          "dropped": 1937425,
+          "exportFailed": 17408,
+          "exported": 0
+        },
+        {
+          "t": 265.8,
+          "rssMb": 242.1,
+          "heapUsedMb": 40.5,
+          "externalMb": 6.2,
+          "dropped": 1974353,
+          "exportFailed": 17920,
+          "exported": 0
+        },
+        {
+          "t": 270.9,
+          "rssMb": 246.2,
+          "heapUsedMb": 40.5,
+          "externalMb": 6.2,
+          "dropped": 2011913,
+          "exportFailed": 17920,
+          "exported": 0
+        },
+        {
+          "t": 275.9,
+          "rssMb": 246.6,
+          "heapUsedMb": 40.5,
+          "externalMb": 6.2,
+          "dropped": 2049009,
+          "exportFailed": 18432,
+          "exported": 0
+        },
+        {
+          "t": 280.9,
+          "rssMb": 246,
+          "heapUsedMb": 40.5,
+          "externalMb": 6.2,
+          "dropped": 2085889,
+          "exportFailed": 18944,
+          "exported": 0
+        },
+        {
+          "t": 285.9,
+          "rssMb": 242,
+          "heapUsedMb": 40.5,
+          "externalMb": 6.2,
+          "dropped": 2123329,
+          "exportFailed": 18944,
+          "exported": 0
+        },
+        {
+          "t": 290.9,
+          "rssMb": 244.8,
+          "heapUsedMb": 40.5,
+          "externalMb": 6.2,
+          "dropped": 2160377,
+          "exportFailed": 19456,
+          "exported": 0
+        },
+        {
+          "t": 295.9,
+          "rssMb": 248.1,
+          "heapUsedMb": 40.6,
+          "externalMb": 6.2,
+          "dropped": 2197985,
+          "exportFailed": 19456,
+          "exported": 0
+        },
+        {
+          "t": 300.9,
+          "rssMb": 250.7,
+          "heapUsedMb": 40.6,
+          "externalMb": 6.2,
+          "dropped": 2234865,
+          "exportFailed": 19968,
+          "exported": 0
+        },
+        {
+          "t": 306,
+          "rssMb": 250.7,
+          "heapUsedMb": 40.5,
+          "externalMb": 6.1,
+          "dropped": 2271793,
+          "exportFailed": 20480,
+          "exported": 0
+        },
+        {
+          "t": 311,
+          "rssMb": 248.8,
+          "heapUsedMb": 40.6,
+          "externalMb": 6.1,
+          "dropped": 2309353,
+          "exportFailed": 20480,
+          "exported": 0
+        },
+        {
+          "t": 316,
+          "rssMb": 248,
+          "heapUsedMb": 40.6,
+          "externalMb": 6.1,
+          "dropped": 2346449,
+          "exportFailed": 20992,
+          "exported": 0
+        },
+        {
+          "t": 321,
+          "rssMb": 248.2,
+          "heapUsedMb": 40.5,
+          "externalMb": 6.2,
+          "dropped": 2383329,
+          "exportFailed": 21504,
+          "exported": 0
+        },
+        {
+          "t": 326,
+          "rssMb": 255.8,
+          "heapUsedMb": 40.5,
+          "externalMb": 6.2,
+          "dropped": 2420769,
+          "exportFailed": 21504,
+          "exported": 0
+        },
+        {
+          "t": 331,
+          "rssMb": 255.1,
+          "heapUsedMb": 40.5,
+          "externalMb": 6.2,
+          "dropped": 2457817,
+          "exportFailed": 22016,
+          "exported": 0
+        },
+        {
+          "t": 336,
+          "rssMb": 266.5,
+          "heapUsedMb": 40.6,
+          "externalMb": 6.3,
+          "dropped": 2495425,
+          "exportFailed": 22016,
+          "exported": 0
+        },
+        {
+          "t": 341.1,
+          "rssMb": 266.4,
+          "heapUsedMb": 40.6,
+          "externalMb": 6.3,
+          "dropped": 2532305,
+          "exportFailed": 22528,
+          "exported": 0
+        },
+        {
+          "t": 346.1,
+          "rssMb": 266.1,
+          "heapUsedMb": 40.5,
+          "externalMb": 6.2,
+          "dropped": 2569233,
+          "exportFailed": 23040,
+          "exported": 0
+        },
+        {
+          "t": 351.1,
+          "rssMb": 242.6,
+          "heapUsedMb": 40.6,
+          "externalMb": 6.2,
+          "dropped": 2606793,
+          "exportFailed": 23040,
+          "exported": 0
+        },
+        {
+          "t": 356.1,
+          "rssMb": 242.7,
+          "heapUsedMb": 40.6,
+          "externalMb": 6.2,
+          "dropped": 2643889,
+          "exportFailed": 23552,
+          "exported": 0
+        },
+        {
+          "t": 361.1,
+          "rssMb": 250.9,
+          "heapUsedMb": 40.5,
+          "externalMb": 6.5,
+          "dropped": 2680769,
+          "exportFailed": 24064,
+          "exported": 0
+        },
+        {
+          "t": 366.2,
+          "rssMb": 250.8,
+          "heapUsedMb": 40.6,
+          "externalMb": 6.2,
+          "dropped": 2718209,
+          "exportFailed": 24064,
+          "exported": 0
+        },
+        {
+          "t": 371.2,
+          "rssMb": 255.4,
+          "heapUsedMb": 40.5,
+          "externalMb": 6.3,
+          "dropped": 2755257,
+          "exportFailed": 24576,
+          "exported": 0
+        },
+        {
+          "t": 376.2,
+          "rssMb": 256.4,
+          "heapUsedMb": 40.5,
+          "externalMb": 6.6,
+          "dropped": 2792353,
+          "exportFailed": 25088,
+          "exported": 0
+        },
+        {
+          "t": 381.2,
+          "rssMb": 256.2,
+          "heapUsedMb": 40.6,
+          "externalMb": 6.2,
+          "dropped": 2829745,
+          "exportFailed": 25088,
+          "exported": 0
+        },
+        {
+          "t": 386.3,
+          "rssMb": 256.7,
+          "heapUsedMb": 40.5,
+          "externalMb": 6.5,
+          "dropped": 2866673,
+          "exportFailed": 25600,
+          "exported": 0
+        },
+        {
+          "t": 391.3,
+          "rssMb": 250.2,
+          "heapUsedMb": 40.6,
+          "externalMb": 6.2,
+          "dropped": 2904233,
+          "exportFailed": 25600,
+          "exported": 0
+        },
+        {
+          "t": 396.3,
+          "rssMb": 248.6,
+          "heapUsedMb": 40.6,
+          "externalMb": 6.2,
+          "dropped": 2941329,
+          "exportFailed": 26112,
+          "exported": 0
+        },
+        {
+          "t": 401.4,
+          "rssMb": 259.2,
+          "heapUsedMb": 40.6,
+          "externalMb": 6.2,
+          "dropped": 2978721,
+          "exportFailed": 26112,
+          "exported": 0
+        },
+        {
+          "t": 406.4,
+          "rssMb": 259.2,
+          "heapUsedMb": 40.4,
+          "externalMb": 6.2,
+          "dropped": 3015649,
+          "exportFailed": 26624,
+          "exported": 0
+        },
+        {
+          "t": 411.4,
+          "rssMb": 260.4,
+          "heapUsedMb": 40.4,
+          "externalMb": 6.6,
+          "dropped": 3052697,
+          "exportFailed": 27136,
+          "exported": 0
+        },
+        {
+          "t": 416.5,
+          "rssMb": 260.6,
+          "heapUsedMb": 40.5,
+          "externalMb": 6.3,
+          "dropped": 3090305,
+          "exportFailed": 27136,
+          "exported": 0
+        },
+        {
+          "t": 421.5,
+          "rssMb": 260.6,
+          "heapUsedMb": 40.6,
+          "externalMb": 6.6,
+          "dropped": 3127185,
+          "exportFailed": 27648,
+          "exported": 0
+        },
+        {
+          "t": 426.5,
+          "rssMb": 260.6,
+          "heapUsedMb": 40.5,
+          "externalMb": 6.3,
+          "dropped": 3164625,
+          "exportFailed": 27648,
+          "exported": 0
+        },
+        {
+          "t": 431.6,
+          "rssMb": 259.9,
+          "heapUsedMb": 40.5,
+          "externalMb": 6.3,
+          "dropped": 3201673,
+          "exportFailed": 28160,
+          "exported": 0
+        },
+        {
+          "t": 436.6,
+          "rssMb": 262.7,
+          "heapUsedMb": 40.6,
+          "externalMb": 6.1,
+          "dropped": 3238769,
+          "exportFailed": 28672,
+          "exported": 0
+        },
+        {
+          "t": 441.6,
+          "rssMb": 264.1,
+          "heapUsedMb": 40.5,
+          "externalMb": 6.3,
+          "dropped": 3276161,
+          "exportFailed": 28672,
+          "exported": 0
+        },
+        {
+          "t": 446.7,
+          "rssMb": 270.3,
+          "heapUsedMb": 40.5,
+          "externalMb": 6.5,
+          "dropped": 3313089,
+          "exportFailed": 29184,
+          "exported": 0
+        },
+        {
+          "t": 451.7,
+          "rssMb": 272.2,
+          "heapUsedMb": 40.1,
+          "externalMb": 6.6,
+          "dropped": 3350649,
+          "exportFailed": 29696,
+          "exported": 0
+        },
+        {
+          "t": 456.7,
+          "rssMb": 273.3,
+          "heapUsedMb": 40.6,
+          "externalMb": 6.2,
+          "dropped": 3387745,
+          "exportFailed": 29696,
+          "exported": 0
+        },
+        {
+          "t": 461.8,
+          "rssMb": 269.3,
+          "heapUsedMb": 40.5,
+          "externalMb": 6.6,
+          "dropped": 3424625,
+          "exportFailed": 30208,
+          "exported": 0
+        },
+        {
+          "t": 466.8,
+          "rssMb": 269.6,
+          "heapUsedMb": 40.5,
+          "externalMb": 6.3,
+          "dropped": 3462065,
+          "exportFailed": 30208,
+          "exported": 0
+        },
+        {
+          "t": 471.8,
+          "rssMb": 269,
+          "heapUsedMb": 40.5,
+          "externalMb": 6.6,
+          "dropped": 3499113,
+          "exportFailed": 30720,
+          "exported": 0
+        },
+        {
+          "t": 476.9,
+          "rssMb": 266.5,
+          "heapUsedMb": 40.1,
+          "externalMb": 6.6,
+          "dropped": 3536721,
+          "exportFailed": 31232,
+          "exported": 0
+        },
+        {
+          "t": 481.9,
+          "rssMb": 267.2,
+          "heapUsedMb": 40.5,
+          "externalMb": 6.3,
+          "dropped": 3573601,
+          "exportFailed": 31232,
+          "exported": 0
+        },
+        {
+          "t": 487,
+          "rssMb": 266.7,
+          "heapUsedMb": 40.5,
+          "externalMb": 6.6,
+          "dropped": 3610529,
+          "exportFailed": 31744,
+          "exported": 0
+        },
+        {
+          "t": 492,
+          "rssMb": 266.7,
+          "heapUsedMb": 40.6,
+          "externalMb": 6.2,
+          "dropped": 3648089,
+          "exportFailed": 31744,
+          "exported": 0
+        },
+        {
+          "t": 497.1,
+          "rssMb": 262.8,
+          "heapUsedMb": 40.6,
+          "externalMb": 6.6,
+          "dropped": 3685185,
+          "exportFailed": 32256,
+          "exported": 0
+        },
+        {
+          "t": 502.1,
+          "rssMb": 262.3,
+          "heapUsedMb": 40.6,
+          "externalMb": 6.3,
+          "dropped": 3722577,
+          "exportFailed": 32256,
+          "exported": 0
+        },
+        {
+          "t": 507.1,
+          "rssMb": 262.3,
+          "heapUsedMb": 40.6,
+          "externalMb": 6.6,
+          "dropped": 3759560,
+          "exportFailed": 32768,
+          "exported": 0
+        },
+        {
+          "t": 512.1,
+          "rssMb": 261.9,
+          "heapUsedMb": 40.7,
+          "externalMb": 6.6,
+          "dropped": 3797180,
+          "exportFailed": 33280,
+          "exported": 0
+        },
+        {
+          "t": 517.2,
+          "rssMb": 275,
+          "heapUsedMb": 40.8,
+          "externalMb": 6.3,
+          "dropped": 3834744,
+          "exportFailed": 33280,
+          "exported": 0
+        },
+        {
+          "t": 522.2,
+          "rssMb": 274.8,
+          "heapUsedMb": 41,
+          "externalMb": 6.2,
+          "dropped": 3873627,
+          "exportFailed": 33792,
+          "exported": 0
+        },
+        {
+          "t": 527.2,
+          "rssMb": 274.9,
+          "heapUsedMb": 40.8,
+          "externalMb": 6.2,
+          "dropped": 3909608,
+          "exportFailed": 33792,
+          "exported": 0
+        },
+        {
+          "t": 532.2,
+          "rssMb": 275.1,
+          "heapUsedMb": 40.9,
+          "externalMb": 6.3,
+          "dropped": 3947109,
+          "exportFailed": 34304,
+          "exported": 0
+        },
+        {
+          "t": 537.2,
+          "rssMb": 264.4,
+          "heapUsedMb": 40.9,
+          "externalMb": 6.5,
+          "dropped": 3984784,
+          "exportFailed": 34816,
+          "exported": 0
+        },
+        {
+          "t": 542.3,
+          "rssMb": 259.6,
+          "heapUsedMb": 41,
+          "externalMb": 6.2,
+          "dropped": 4022245,
+          "exportFailed": 34816,
+          "exported": 0
+        },
+        {
+          "t": 547.3,
+          "rssMb": 260,
+          "heapUsedMb": 41.1,
+          "externalMb": 6.2,
+          "dropped": 4059281,
+          "exportFailed": 35328,
+          "exported": 0
+        },
+        {
+          "t": 552.3,
+          "rssMb": 248.7,
+          "heapUsedMb": 40.9,
+          "externalMb": 6.4,
+          "dropped": 4097111,
+          "exportFailed": 35840,
+          "exported": 0
+        },
+        {
+          "t": 557.3,
+          "rssMb": 239.3,
+          "heapUsedMb": 41.1,
+          "externalMb": 6.1,
+          "dropped": 4134178,
+          "exportFailed": 35840,
+          "exported": 0
+        },
+        {
+          "t": 562.3,
+          "rssMb": 245.7,
+          "heapUsedMb": 41.1,
+          "externalMb": 6.5,
+          "dropped": 4171978,
+          "exportFailed": 36352,
+          "exported": 0
+        },
+        {
+          "t": 567.3,
+          "rssMb": 247.3,
+          "heapUsedMb": 41.1,
+          "externalMb": 6.1,
+          "dropped": 4209017,
+          "exportFailed": 36352,
+          "exported": 0
+        },
+        {
+          "t": 572.4,
+          "rssMb": 247.4,
+          "heapUsedMb": 41.1,
+          "externalMb": 6.1,
+          "dropped": 4245537,
+          "exportFailed": 36864,
+          "exported": 0
+        },
+        {
+          "t": 577.4,
+          "rssMb": 244,
+          "heapUsedMb": 41.3,
+          "externalMb": 6.2,
+          "dropped": 4284044,
+          "exportFailed": 37376,
+          "exported": 0
+        },
+        {
+          "t": 582.4,
+          "rssMb": 243.1,
+          "heapUsedMb": 41.4,
+          "externalMb": 6.2,
+          "dropped": 4321591,
+          "exportFailed": 37376,
+          "exported": 0
+        },
+        {
+          "t": 587.4,
+          "rssMb": 267.6,
+          "heapUsedMb": 41.5,
+          "externalMb": 6.1,
+          "dropped": 4359041,
+          "exportFailed": 37888,
+          "exported": 0
+        },
+        {
+          "t": 592.4,
+          "rssMb": 267.5,
+          "heapUsedMb": 41.4,
+          "externalMb": 6.2,
+          "dropped": 4395843,
+          "exportFailed": 38400,
+          "exported": 0
+        },
+        {
+          "t": 597.4,
+          "rssMb": 258.4,
+          "heapUsedMb": 41.5,
+          "externalMb": 6.2,
+          "dropped": 4434257,
+          "exportFailed": 38400,
+          "exported": 0
+        }
+      ],
+      "criteria": {
+        "heapPlateau": {
+          "excessMb": 2.3,
+          "allowanceMb": 9.49,
+          "pass": true
+        },
+        "heapSlope": {
+          "mbPerMin": 0.11,
+          "limit": 0.5,
+          "pass": true
+        },
+        "rssSlope": {
+          "mbPerMin": 0.95,
+          "controlMbPerMin": -2.27,
+          "limit": -1.27,
+          "pass": false
+        },
+        "connections": {
+          "maxOpenClientSideBeforeShutdown": 2,
+          "created": 430,
+          "limit": 5,
+          "pass": true
+        },
+        "p99": {
+          "ratioToControl": 0.951,
+          "pass": true
+        },
+        "pass": false
+      }
+    },
+    "blackhole": {
+      "config": "blackhole",
+      "result": {
+        "requests": 1797002,
+        "requestsPerSec": 2994.1,
+        "seconds": 600.19,
+        "latencyMs": {
+          "mean": 4.379,
+          "p50": 3.68,
+          "p90": 5.97,
+          "p99": 15.86,
+          "p999": 26.66,
+          "max": 199.177
+        },
+        "errors": 0,
+        "timeouts": 0,
+        "non2xx": 0
+      },
+      "counters": {
+        "droppedSpans": 4458185,
+        "tailDroppedSpans": 0,
+        "exportedSpans": 0,
+        "exportFailedSpans": 32256,
+        "redactDroppedSpans": 0,
+        "redactFailedSpans": 0
+      },
+      "clientConnections": {
+        "created": 74,
+        "inFlight": 2,
+        "maxInFlight": 4
+      },
+      "sinkReceived": {
+        "type": "stats",
+        "posts": 77,
+        "bytes": 21831157,
+        "spans": 0,
+        "open": 0,
+        "connections": 77,
+        "maxOpen": 5
+      },
+      "rss": {
+        "settleSeconds": 60,
+        "atSettleMb": 238.2,
+        "peakAfterSettleMb": 276.3,
+        "finalMb": 245.3,
+        "peakGrowthMb": 38.1,
+        "finalGrowthMb": 7.1,
+        "maxOverallMb": 276.3
+      },
+      "trend": {
+        "rss": {
+          "slopeMbPerMin": 1.42,
+          "lastThirdMinusFirstThirdMb": 5.9
+        },
+        "heapUsed": {
+          "slopeMbPerMin": 0.02,
+          "lastThirdMinusFirstThirdMb": 0.2
+        },
+        "external": {
+          "slopeMbPerMin": 0,
+          "lastThirdMinusFirstThirdMb": 0
+        },
+        "heapAfterGc": true
+      },
+      "medians": {
+        "heapAfterGcMb": 40.4,
+        "rssMb": 256.7
+      },
+      "samples": [
+        {
+          "t": 0,
+          "rssMb": 141.5,
+          "heapUsedMb": 25.2,
+          "externalMb": 6.2,
+          "dropped": 0,
+          "exportFailed": 0,
+          "exported": 0
+        },
+        {
+          "t": 5,
+          "rssMb": 239.1,
+          "heapUsedMb": 42.2,
+          "externalMb": 7.2,
+          "dropped": 33407,
+          "exportFailed": 0,
+          "exported": 0
+        },
+        {
+          "t": 10.1,
+          "rssMb": 250.5,
+          "heapUsedMb": 40.2,
+          "externalMb": 7.1,
+          "dropped": 71212,
+          "exportFailed": 0,
+          "exported": 0
+        },
+        {
+          "t": 15.1,
+          "rssMb": 255.3,
+          "heapUsedMb": 38.9,
+          "externalMb": 6.2,
+          "dropped": 108521,
+          "exportFailed": 2048,
+          "exported": 0
+        },
+        {
+          "t": 20.1,
+          "rssMb": 254.9,
+          "heapUsedMb": 39,
+          "externalMb": 6.2,
+          "dropped": 146739,
+          "exportFailed": 2048,
+          "exported": 0
+        },
+        {
+          "t": 25.1,
+          "rssMb": 255.3,
+          "heapUsedMb": 38.9,
+          "externalMb": 6.2,
+          "dropped": 183524,
+          "exportFailed": 2560,
+          "exported": 0
+        },
+        {
+          "t": 30.2,
+          "rssMb": 255.9,
+          "heapUsedMb": 39,
+          "externalMb": 6.2,
+          "dropped": 221509,
+          "exportFailed": 2560,
+          "exported": 0
+        },
+        {
+          "t": 35.2,
+          "rssMb": 256.3,
+          "heapUsedMb": 39.2,
+          "externalMb": 6.2,
+          "dropped": 259156,
+          "exportFailed": 3072,
+          "exported": 0
+        },
+        {
+          "t": 40.2,
+          "rssMb": 247.3,
+          "heapUsedMb": 38.8,
+          "externalMb": 6.5,
+          "dropped": 297466,
+          "exportFailed": 3584,
+          "exported": 0
+        },
+        {
+          "t": 45.2,
+          "rssMb": 247.4,
+          "heapUsedMb": 39.3,
+          "externalMb": 6.2,
+          "dropped": 334174,
+          "exportFailed": 3584,
+          "exported": 0
+        },
+        {
+          "t": 50.2,
+          "rssMb": 233.1,
+          "heapUsedMb": 38.9,
+          "externalMb": 6.5,
+          "dropped": 370625,
+          "exportFailed": 4096,
+          "exported": 0
+        },
+        {
+          "t": 55.2,
+          "rssMb": 234.4,
+          "heapUsedMb": 39.2,
+          "externalMb": 6.1,
+          "dropped": 408324,
+          "exportFailed": 4096,
+          "exported": 0
+        },
+        {
+          "t": 60.2,
+          "rssMb": 238.2,
+          "heapUsedMb": 39.7,
+          "externalMb": 6.4,
+          "dropped": 447324,
+          "exportFailed": 4608,
+          "exported": 0
+        },
+        {
+          "t": 65.3,
+          "rssMb": 240.4,
+          "heapUsedMb": 39.5,
+          "externalMb": 6.1,
+          "dropped": 483096,
+          "exportFailed": 4608,
+          "exported": 0
+        },
+        {
+          "t": 70.3,
+          "rssMb": 250,
+          "heapUsedMb": 39.6,
+          "externalMb": 6.1,
+          "dropped": 520880,
+          "exportFailed": 5120,
+          "exported": 0
+        },
+        {
+          "t": 75.3,
+          "rssMb": 238.4,
+          "heapUsedMb": 39.9,
+          "externalMb": 6.1,
+          "dropped": 559869,
+          "exportFailed": 5120,
+          "exported": 0
+        },
+        {
+          "t": 80.3,
+          "rssMb": 254.5,
+          "heapUsedMb": 39.7,
+          "externalMb": 6.5,
+          "dropped": 596398,
+          "exportFailed": 5632,
+          "exported": 0
+        },
+        {
+          "t": 85.3,
+          "rssMb": 255.7,
+          "heapUsedMb": 39.9,
+          "externalMb": 6.2,
+          "dropped": 634597,
+          "exportFailed": 5632,
+          "exported": 0
+        },
+        {
+          "t": 90.3,
+          "rssMb": 257,
+          "heapUsedMb": 39.7,
+          "externalMb": 6.5,
+          "dropped": 670990,
+          "exportFailed": 6144,
+          "exported": 0
+        },
+        {
+          "t": 95.4,
+          "rssMb": 256.6,
+          "heapUsedMb": 39.9,
+          "externalMb": 6.1,
+          "dropped": 708893,
+          "exportFailed": 6144,
+          "exported": 0
+        },
+        {
+          "t": 100.4,
+          "rssMb": 239.7,
+          "heapUsedMb": 39.9,
+          "externalMb": 6.5,
+          "dropped": 745943,
+          "exportFailed": 6656,
+          "exported": 0
+        },
+        {
+          "t": 105.4,
+          "rssMb": 245.1,
+          "heapUsedMb": 40.1,
+          "externalMb": 6.2,
+          "dropped": 784211,
+          "exportFailed": 6656,
+          "exported": 0
+        },
+        {
+          "t": 110.4,
+          "rssMb": 250.7,
+          "heapUsedMb": 40.1,
+          "externalMb": 6.1,
+          "dropped": 821767,
+          "exportFailed": 7168,
+          "exported": 0
+        },
+        {
+          "t": 115.4,
+          "rssMb": 250.9,
+          "heapUsedMb": 40,
+          "externalMb": 6.2,
+          "dropped": 859103,
+          "exportFailed": 7168,
+          "exported": 0
+        },
+        {
+          "t": 120.4,
+          "rssMb": 240,
+          "heapUsedMb": 40.1,
+          "externalMb": 6.5,
+          "dropped": 896163,
+          "exportFailed": 7680,
+          "exported": 0
+        },
+        {
+          "t": 125.4,
+          "rssMb": 242,
+          "heapUsedMb": 40.1,
+          "externalMb": 6.2,
+          "dropped": 933783,
+          "exportFailed": 7680,
+          "exported": 0
+        },
+        {
+          "t": 130.5,
+          "rssMb": 244.7,
+          "heapUsedMb": 40.2,
+          "externalMb": 6.5,
+          "dropped": 971062,
+          "exportFailed": 8192,
+          "exported": 0
+        },
+        {
+          "t": 135.5,
+          "rssMb": 246.1,
+          "heapUsedMb": 40.1,
+          "externalMb": 6.2,
+          "dropped": 1008373,
+          "exportFailed": 8192,
+          "exported": 0
+        },
+        {
+          "t": 140.5,
+          "rssMb": 248.4,
+          "heapUsedMb": 40.2,
+          "externalMb": 6.1,
+          "dropped": 1045816,
+          "exportFailed": 8704,
+          "exported": 0
+        },
+        {
+          "t": 145.5,
+          "rssMb": 255.8,
+          "heapUsedMb": 40.2,
+          "externalMb": 6.1,
+          "dropped": 1083569,
+          "exportFailed": 8704,
+          "exported": 0
+        },
+        {
+          "t": 150.5,
+          "rssMb": 255.9,
+          "heapUsedMb": 40.1,
+          "externalMb": 6.2,
+          "dropped": 1120617,
+          "exportFailed": 9216,
+          "exported": 0
+        },
+        {
+          "t": 155.5,
+          "rssMb": 276.3,
+          "heapUsedMb": 40.2,
+          "externalMb": 6.3,
+          "dropped": 1158225,
+          "exportFailed": 9216,
+          "exported": 0
+        },
+        {
+          "t": 160.5,
+          "rssMb": 257.3,
+          "heapUsedMb": 40.2,
+          "externalMb": 6.5,
+          "dropped": 1194997,
+          "exportFailed": 9728,
+          "exported": 0
+        },
+        {
+          "t": 165.6,
+          "rssMb": 257.7,
+          "heapUsedMb": 40.2,
+          "externalMb": 6.2,
+          "dropped": 1232515,
+          "exportFailed": 9728,
+          "exported": 0
+        },
+        {
+          "t": 170.6,
+          "rssMb": 276.2,
+          "heapUsedMb": 40.3,
+          "externalMb": 6.6,
+          "dropped": 1269593,
+          "exportFailed": 10240,
+          "exported": 0
+        },
+        {
+          "t": 175.6,
+          "rssMb": 275.8,
+          "heapUsedMb": 40.4,
+          "externalMb": 6.2,
+          "dropped": 1307201,
+          "exportFailed": 10240,
+          "exported": 0
+        },
+        {
+          "t": 180.6,
+          "rssMb": 248.8,
+          "heapUsedMb": 40.3,
+          "externalMb": 6.2,
+          "dropped": 1344081,
+          "exportFailed": 10752,
+          "exported": 0
+        },
+        {
+          "t": 185.6,
+          "rssMb": 270.1,
+          "heapUsedMb": 40.4,
+          "externalMb": 6.1,
+          "dropped": 1381521,
+          "exportFailed": 10752,
+          "exported": 0
+        },
+        {
+          "t": 190.6,
+          "rssMb": 271,
+          "heapUsedMb": 40.4,
+          "externalMb": 6.1,
+          "dropped": 1418569,
+          "exportFailed": 11264,
+          "exported": 0
+        },
+        {
+          "t": 195.6,
+          "rssMb": 256.3,
+          "heapUsedMb": 40.5,
+          "externalMb": 6.1,
+          "dropped": 1456177,
+          "exportFailed": 11264,
+          "exported": 0
+        },
+        {
+          "t": 200.7,
+          "rssMb": 256.4,
+          "heapUsedMb": 40.4,
+          "externalMb": 6.2,
+          "dropped": 1493057,
+          "exportFailed": 11776,
+          "exported": 0
+        },
+        {
+          "t": 205.7,
+          "rssMb": 268.4,
+          "heapUsedMb": 40.4,
+          "externalMb": 6.3,
+          "dropped": 1530497,
+          "exportFailed": 11776,
+          "exported": 0
+        },
+        {
+          "t": 210.7,
+          "rssMb": 268,
+          "heapUsedMb": 40.4,
+          "externalMb": 6.1,
+          "dropped": 1567545,
+          "exportFailed": 12288,
+          "exported": 0
+        },
+        {
+          "t": 215.7,
+          "rssMb": 269.3,
+          "heapUsedMb": 40.5,
+          "externalMb": 6.3,
+          "dropped": 1605153,
+          "exportFailed": 12288,
+          "exported": 0
+        },
+        {
+          "t": 220.7,
+          "rssMb": 253,
+          "heapUsedMb": 40.4,
+          "externalMb": 6.2,
+          "dropped": 1642033,
+          "exportFailed": 12800,
+          "exported": 0
+        },
+        {
+          "t": 225.7,
+          "rssMb": 253.1,
+          "heapUsedMb": 40.4,
+          "externalMb": 6.2,
+          "dropped": 1679473,
+          "exportFailed": 12800,
+          "exported": 0
+        },
+        {
+          "t": 230.7,
+          "rssMb": 249.3,
+          "heapUsedMb": 40.4,
+          "externalMb": 6.2,
+          "dropped": 1716521,
+          "exportFailed": 13312,
+          "exported": 0
+        },
+        {
+          "t": 235.8,
+          "rssMb": 262,
+          "heapUsedMb": 40.5,
+          "externalMb": 6.2,
+          "dropped": 1754129,
+          "exportFailed": 13312,
+          "exported": 0
+        },
+        {
+          "t": 240.8,
+          "rssMb": 249.9,
+          "heapUsedMb": 40.4,
+          "externalMb": 6.5,
+          "dropped": 1791009,
+          "exportFailed": 13824,
+          "exported": 0
+        },
+        {
+          "t": 245.8,
+          "rssMb": 251,
+          "heapUsedMb": 40.5,
+          "externalMb": 6.1,
+          "dropped": 1828449,
+          "exportFailed": 13824,
+          "exported": 0
+        },
+        {
+          "t": 250.8,
+          "rssMb": 250.8,
+          "heapUsedMb": 40.5,
+          "externalMb": 6.5,
+          "dropped": 1865497,
+          "exportFailed": 14336,
+          "exported": 0
+        },
+        {
+          "t": 255.8,
+          "rssMb": 245.8,
+          "heapUsedMb": 40.5,
+          "externalMb": 6.2,
+          "dropped": 1903105,
+          "exportFailed": 14336,
+          "exported": 0
+        },
+        {
+          "t": 260.8,
+          "rssMb": 248.8,
+          "heapUsedMb": 40.4,
+          "externalMb": 6.5,
+          "dropped": 1939985,
+          "exportFailed": 14848,
+          "exported": 0
+        },
+        {
+          "t": 265.9,
+          "rssMb": 240.7,
+          "heapUsedMb": 40.4,
+          "externalMb": 6.1,
+          "dropped": 1977425,
+          "exportFailed": 14848,
+          "exported": 0
+        },
+        {
+          "t": 270.9,
+          "rssMb": 241.6,
+          "heapUsedMb": 40.4,
+          "externalMb": 6.5,
+          "dropped": 2014473,
+          "exportFailed": 15360,
+          "exported": 0
+        },
+        {
+          "t": 275.9,
+          "rssMb": 243.7,
+          "heapUsedMb": 40.5,
+          "externalMb": 6.2,
+          "dropped": 2052081,
+          "exportFailed": 15360,
+          "exported": 0
+        },
+        {
+          "t": 280.9,
+          "rssMb": 248.3,
+          "heapUsedMb": 40.4,
+          "externalMb": 6.1,
+          "dropped": 2088961,
+          "exportFailed": 15872,
+          "exported": 0
+        },
+        {
+          "t": 285.9,
+          "rssMb": 248.2,
+          "heapUsedMb": 40.4,
+          "externalMb": 6.2,
+          "dropped": 2126401,
+          "exportFailed": 15872,
+          "exported": 0
+        },
+        {
+          "t": 290.9,
+          "rssMb": 244.3,
+          "heapUsedMb": 40.4,
+          "externalMb": 6.2,
+          "dropped": 2163449,
+          "exportFailed": 16384,
+          "exported": 0
+        },
+        {
+          "t": 296,
+          "rssMb": 257.1,
+          "heapUsedMb": 40.5,
+          "externalMb": 6.2,
+          "dropped": 2201057,
+          "exportFailed": 16384,
+          "exported": 0
+        },
+        {
+          "t": 301,
+          "rssMb": 246.1,
+          "heapUsedMb": 40.4,
+          "externalMb": 6.1,
+          "dropped": 2237937,
+          "exportFailed": 16896,
+          "exported": 0
+        },
+        {
+          "t": 306,
+          "rssMb": 246.2,
+          "heapUsedMb": 40.4,
+          "externalMb": 6.2,
+          "dropped": 2275377,
+          "exportFailed": 16896,
+          "exported": 0
+        },
+        {
+          "t": 311,
+          "rssMb": 248,
+          "heapUsedMb": 40.4,
+          "externalMb": 6.5,
+          "dropped": 2312425,
+          "exportFailed": 17408,
+          "exported": 0
+        },
+        {
+          "t": 316.1,
+          "rssMb": 256.8,
+          "heapUsedMb": 40.5,
+          "externalMb": 6.1,
+          "dropped": 2350033,
+          "exportFailed": 17408,
+          "exported": 0
+        },
+        {
+          "t": 321.1,
+          "rssMb": 267.7,
+          "heapUsedMb": 40.4,
+          "externalMb": 6.2,
+          "dropped": 2386913,
+          "exportFailed": 17920,
+          "exported": 0
+        },
+        {
+          "t": 326.2,
+          "rssMb": 250.2,
+          "heapUsedMb": 40.5,
+          "externalMb": 6.2,
+          "dropped": 2424353,
+          "exportFailed": 17920,
+          "exported": 0
+        },
+        {
+          "t": 331.2,
+          "rssMb": 262,
+          "heapUsedMb": 40.4,
+          "externalMb": 6.5,
+          "dropped": 2461401,
+          "exportFailed": 18432,
+          "exported": 0
+        },
+        {
+          "t": 336.2,
+          "rssMb": 267.2,
+          "heapUsedMb": 40.5,
+          "externalMb": 6.2,
+          "dropped": 2499009,
+          "exportFailed": 18432,
+          "exported": 0
+        },
+        {
+          "t": 341.3,
+          "rssMb": 266.6,
+          "heapUsedMb": 40.4,
+          "externalMb": 6.6,
+          "dropped": 2535889,
+          "exportFailed": 18944,
+          "exported": 0
+        },
+        {
+          "t": 346.3,
+          "rssMb": 267,
+          "heapUsedMb": 40.5,
+          "externalMb": 6.3,
+          "dropped": 2573329,
+          "exportFailed": 18944,
+          "exported": 0
+        },
+        {
+          "t": 351.4,
+          "rssMb": 262.8,
+          "heapUsedMb": 40.4,
+          "externalMb": 6.5,
+          "dropped": 2610377,
+          "exportFailed": 19456,
+          "exported": 0
+        },
+        {
+          "t": 356.4,
+          "rssMb": 263.5,
+          "heapUsedMb": 40.5,
+          "externalMb": 6.3,
+          "dropped": 2647985,
+          "exportFailed": 19456,
+          "exported": 0
+        },
+        {
+          "t": 361.4,
+          "rssMb": 261.5,
+          "heapUsedMb": 40.4,
+          "externalMb": 6.6,
+          "dropped": 2684865,
+          "exportFailed": 19968,
+          "exported": 0
+        },
+        {
+          "t": 366.5,
+          "rssMb": 261.7,
+          "heapUsedMb": 40.5,
+          "externalMb": 6.3,
+          "dropped": 2722305,
+          "exportFailed": 19968,
+          "exported": 0
+        },
+        {
+          "t": 371.5,
+          "rssMb": 262.7,
+          "heapUsedMb": 40.4,
+          "externalMb": 6.5,
+          "dropped": 2759353,
+          "exportFailed": 20480,
+          "exported": 0
+        },
+        {
+          "t": 376.5,
+          "rssMb": 257.2,
+          "heapUsedMb": 40.5,
+          "externalMb": 6.3,
+          "dropped": 2796961,
+          "exportFailed": 20480,
+          "exported": 0
+        },
+        {
+          "t": 381.6,
+          "rssMb": 258.2,
+          "heapUsedMb": 40.4,
+          "externalMb": 6.6,
+          "dropped": 2833841,
+          "exportFailed": 20992,
+          "exported": 0
+        },
+        {
+          "t": 386.6,
+          "rssMb": 254.9,
+          "heapUsedMb": 40.5,
+          "externalMb": 6.2,
+          "dropped": 2871281,
+          "exportFailed": 20992,
+          "exported": 0
+        },
+        {
+          "t": 391.6,
+          "rssMb": 273.3,
+          "heapUsedMb": 40.4,
+          "externalMb": 6.6,
+          "dropped": 2908329,
+          "exportFailed": 21504,
+          "exported": 0
+        },
+        {
+          "t": 396.7,
+          "rssMb": 273.7,
+          "heapUsedMb": 40.5,
+          "externalMb": 6.3,
+          "dropped": 2945937,
+          "exportFailed": 21504,
+          "exported": 0
+        },
+        {
+          "t": 401.7,
+          "rssMb": 269.2,
+          "heapUsedMb": 40.4,
+          "externalMb": 6.6,
+          "dropped": 2982817,
+          "exportFailed": 22016,
+          "exported": 0
+        },
+        {
+          "t": 406.8,
+          "rssMb": 270.1,
+          "heapUsedMb": 40.5,
+          "externalMb": 6.3,
+          "dropped": 3020257,
+          "exportFailed": 22016,
+          "exported": 0
+        },
+        {
+          "t": 411.8,
+          "rssMb": 269.3,
+          "heapUsedMb": 40.5,
+          "externalMb": 6.6,
+          "dropped": 3057305,
+          "exportFailed": 22528,
+          "exported": 0
+        },
+        {
+          "t": 416.8,
+          "rssMb": 270,
+          "heapUsedMb": 40.5,
+          "externalMb": 6.3,
+          "dropped": 3094913,
+          "exportFailed": 22528,
+          "exported": 0
+        },
+        {
+          "t": 421.9,
+          "rssMb": 267.3,
+          "heapUsedMb": 40.5,
+          "externalMb": 6.6,
+          "dropped": 3131857,
+          "exportFailed": 23040,
+          "exported": 0
+        },
+        {
+          "t": 426.9,
+          "rssMb": 267.5,
+          "heapUsedMb": 40.7,
+          "externalMb": 6.3,
+          "dropped": 3169745,
+          "exportFailed": 23040,
+          "exported": 0
+        },
+        {
+          "t": 431.9,
+          "rssMb": 267.4,
+          "heapUsedMb": 40.7,
+          "externalMb": 6.1,
+          "dropped": 3207176,
+          "exportFailed": 23552,
+          "exported": 0
+        },
+        {
+          "t": 436.9,
+          "rssMb": 242.7,
+          "heapUsedMb": 40.8,
+          "externalMb": 6.1,
+          "dropped": 3244894,
+          "exportFailed": 23552,
+          "exported": 0
+        },
+        {
+          "t": 442,
+          "rssMb": 243,
+          "heapUsedMb": 40.8,
+          "externalMb": 6.2,
+          "dropped": 3282336,
+          "exportFailed": 24064,
+          "exported": 0
+        },
+        {
+          "t": 447,
+          "rssMb": 251.1,
+          "heapUsedMb": 41,
+          "externalMb": 6.2,
+          "dropped": 3320305,
+          "exportFailed": 24064,
+          "exported": 0
+        },
+        {
+          "t": 452,
+          "rssMb": 251.3,
+          "heapUsedMb": 41,
+          "externalMb": 6.2,
+          "dropped": 3357677,
+          "exportFailed": 24576,
+          "exported": 0
+        },
+        {
+          "t": 457,
+          "rssMb": 266.1,
+          "heapUsedMb": 41,
+          "externalMb": 6.3,
+          "dropped": 3395234,
+          "exportFailed": 24576,
+          "exported": 0
+        },
+        {
+          "t": 462,
+          "rssMb": 270.3,
+          "heapUsedMb": 41.2,
+          "externalMb": 6.6,
+          "dropped": 3433471,
+          "exportFailed": 25088,
+          "exported": 0
+        },
+        {
+          "t": 467,
+          "rssMb": 269.9,
+          "heapUsedMb": 41.3,
+          "externalMb": 6.1,
+          "dropped": 3471435,
+          "exportFailed": 25088,
+          "exported": 0
+        },
+        {
+          "t": 472.1,
+          "rssMb": 270.5,
+          "heapUsedMb": 41.1,
+          "externalMb": 6.2,
+          "dropped": 3508032,
+          "exportFailed": 25600,
+          "exported": 0
+        },
+        {
+          "t": 477.1,
+          "rssMb": 272,
+          "heapUsedMb": 41.2,
+          "externalMb": 6.2,
+          "dropped": 3545409,
+          "exportFailed": 25600,
+          "exported": 0
+        },
+        {
+          "t": 482.1,
+          "rssMb": 272.3,
+          "heapUsedMb": 41.3,
+          "externalMb": 6.1,
+          "dropped": 3583229,
+          "exportFailed": 26112,
+          "exported": 0
+        },
+        {
+          "t": 487.1,
+          "rssMb": 272,
+          "heapUsedMb": 41.4,
+          "externalMb": 6.1,
+          "dropped": 3621017,
+          "exportFailed": 26112,
+          "exported": 0
+        },
+        {
+          "t": 492.1,
+          "rssMb": 250.5,
+          "heapUsedMb": 41.3,
+          "externalMb": 6.5,
+          "dropped": 3658334,
+          "exportFailed": 26624,
+          "exported": 0
+        },
+        {
+          "t": 497.1,
+          "rssMb": 248.8,
+          "heapUsedMb": 41.4,
+          "externalMb": 6.2,
+          "dropped": 3695989,
+          "exportFailed": 26624,
+          "exported": 0
+        },
+        {
+          "t": 502.2,
+          "rssMb": 248.4,
+          "heapUsedMb": 41.3,
+          "externalMb": 6.5,
+          "dropped": 3732963,
+          "exportFailed": 27136,
+          "exported": 0
+        },
+        {
+          "t": 507.2,
+          "rssMb": 250.7,
+          "heapUsedMb": 39.7,
+          "externalMb": 6.1,
+          "dropped": 3770903,
+          "exportFailed": 27136,
+          "exported": 0
+        },
+        {
+          "t": 512.2,
+          "rssMb": 268.4,
+          "heapUsedMb": 39.6,
+          "externalMb": 6.1,
+          "dropped": 3808515,
+          "exportFailed": 27648,
+          "exported": 0
+        },
+        {
+          "t": 517.2,
+          "rssMb": 268,
+          "heapUsedMb": 39.6,
+          "externalMb": 6.1,
+          "dropped": 3845953,
+          "exportFailed": 27648,
+          "exported": 0
+        },
+        {
+          "t": 522.2,
+          "rssMb": 266.2,
+          "heapUsedMb": 39.7,
+          "externalMb": 6.2,
+          "dropped": 3883334,
+          "exportFailed": 28160,
+          "exported": 0
+        },
+        {
+          "t": 527.2,
+          "rssMb": 266.5,
+          "heapUsedMb": 39.7,
+          "externalMb": 6.2,
+          "dropped": 3921018,
+          "exportFailed": 28160,
+          "exported": 0
+        },
+        {
+          "t": 532.2,
+          "rssMb": 266.9,
+          "heapUsedMb": 39.8,
+          "externalMb": 6.5,
+          "dropped": 3958624,
+          "exportFailed": 28672,
+          "exported": 0
+        },
+        {
+          "t": 537.3,
+          "rssMb": 250.1,
+          "heapUsedMb": 39.8,
+          "externalMb": 6.2,
+          "dropped": 3995561,
+          "exportFailed": 28672,
+          "exported": 0
+        },
+        {
+          "t": 542.3,
+          "rssMb": 273.7,
+          "heapUsedMb": 39.8,
+          "externalMb": 6.2,
+          "dropped": 4033089,
+          "exportFailed": 29184,
+          "exported": 0
+        },
+        {
+          "t": 547.3,
+          "rssMb": 273.8,
+          "heapUsedMb": 39.9,
+          "externalMb": 6.2,
+          "dropped": 4070561,
+          "exportFailed": 29184,
+          "exported": 0
+        },
+        {
+          "t": 552.3,
+          "rssMb": 274,
+          "heapUsedMb": 39.8,
+          "externalMb": 6.2,
+          "dropped": 4107745,
+          "exportFailed": 29696,
+          "exported": 0
+        },
+        {
+          "t": 557.3,
+          "rssMb": 263.5,
+          "heapUsedMb": 39.7,
+          "externalMb": 6.2,
+          "dropped": 4145137,
+          "exportFailed": 29696,
+          "exported": 0
+        },
+        {
+          "t": 562.3,
+          "rssMb": 266.5,
+          "heapUsedMb": 39.7,
+          "externalMb": 6.1,
+          "dropped": 4182065,
+          "exportFailed": 30208,
+          "exported": 0
+        },
+        {
+          "t": 567.3,
+          "rssMb": 267.5,
+          "heapUsedMb": 39.7,
+          "externalMb": 6.3,
+          "dropped": 4219625,
+          "exportFailed": 30208,
+          "exported": 0
+        },
+        {
+          "t": 572.4,
+          "rssMb": 267.8,
+          "heapUsedMb": 39.8,
+          "externalMb": 6.2,
+          "dropped": 4256721,
+          "exportFailed": 30720,
+          "exported": 0
+        },
+        {
+          "t": 577.4,
+          "rssMb": 246.2,
+          "heapUsedMb": 39.8,
+          "externalMb": 6.2,
+          "dropped": 4294113,
+          "exportFailed": 30720,
+          "exported": 0
+        },
+        {
+          "t": 582.4,
+          "rssMb": 252.1,
+          "heapUsedMb": 39.8,
+          "externalMb": 6.1,
+          "dropped": 4331041,
+          "exportFailed": 31232,
+          "exported": 0
+        },
+        {
+          "t": 587.4,
+          "rssMb": 252.1,
+          "heapUsedMb": 39.7,
+          "externalMb": 6.1,
+          "dropped": 4368601,
+          "exportFailed": 31232,
+          "exported": 0
+        },
+        {
+          "t": 592.4,
+          "rssMb": 241.8,
+          "heapUsedMb": 39.8,
+          "externalMb": 6.2,
+          "dropped": 4405697,
+          "exportFailed": 31744,
+          "exported": 0
+        },
+        {
+          "t": 597.4,
+          "rssMb": 245.3,
+          "heapUsedMb": 39.8,
+          "externalMb": 6.2,
+          "dropped": 4443089,
+          "exportFailed": 31744,
+          "exported": 0
+        }
+      ],
+      "criteria": {
+        "heapPlateau": {
+          "excessMb": 2.2,
+          "allowanceMb": 9.49,
+          "pass": true
+        },
+        "heapSlope": {
+          "mbPerMin": 0.02,
+          "limit": 0.5,
+          "pass": true
+        },
+        "rssSlope": {
+          "mbPerMin": 1.42,
+          "controlMbPerMin": -2.27,
+          "limit": -1.27,
+          "pass": false
+        },
+        "connections": {
+          "maxOpenClientSideBeforeShutdown": 4,
+          "created": 74,
+          "maxOpenAtSink": 5,
+          "limit": 5,
+          "pass": true
+        },
+        "p99": {
+          "ratioToControl": 1.045,
+          "pass": true
+        },
+        "pass": false
+      }
+    }
+  }
+}
