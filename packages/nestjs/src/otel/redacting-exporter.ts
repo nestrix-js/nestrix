@@ -18,6 +18,7 @@ import type {
 } from "@opentelemetry/sdk-trace";
 import type { RedactableSpan, RedactHook } from "../options.js";
 import { createExportGate, type ExportGate } from "./export-gate.js";
+import { copySpan, type QueueLosses } from "./queue-losses.js";
 import {
   copyAttributes,
   isAttributeValue,
@@ -39,6 +40,8 @@ export interface RedactingExporterOptions {
   scrub: ((span: RedactableSpan) => void) | undefined;
   redact: RedactHook | undefined;
   counters: RedactionCounters;
+  /** Marks the traces that lost spans, after redaction so that no hook removes the mark. */
+  losses?: QueueLosses;
   diagnostics: TelemetryDiagnostics;
 }
 
@@ -46,18 +49,22 @@ export function createRedactingExporter(
   inner: SpanExporter,
   options: RedactingExporterOptions,
 ): ExportGate<ReadableSpan> {
-  const { counters, diagnostics, scrub, redact } = options;
+  const { counters, diagnostics, losses, scrub, redact } = options;
   return createExportGate(inner, {
     diagnostics,
-    transform:
-      scrub === undefined && redact === undefined
-        ? undefined
-        : (spans) => applyRedaction(spans, options),
+    transform: (spans) => {
+      const redacted =
+        scrub === undefined && redact === undefined
+          ? spans
+          : applyRedaction(spans, options);
+      return losses === undefined ? redacted : losses.mark(redacted);
+    },
     onExported: (count) => {
       counters.exportedSpans += count;
     },
-    onFailed: (count) => {
-      counters.exportFailedSpans += count;
+    onFailed: (spans) => {
+      counters.exportFailedSpans += spans.length;
+      losses?.carry(spans);
     },
   });
 }
@@ -142,24 +149,11 @@ function toExportedSpan(
     droppedAttributesCount: event.droppedAttributesCount,
     attributes: fields.eventAttributes[i] ?? {},
   }));
-  const spanContext = span.spanContext();
   return {
-    name: span.name,
-    kind: span.kind,
-    spanContext: () => spanContext,
-    parentSpanContext: span.parentSpanContext,
-    startTime: span.startTime,
-    endTime: span.endTime,
+    ...copySpan(span),
     status: fields.status,
     attributes: fields.attributes,
     links: scrubbedLinks(span.links, scrub, diagnostics),
     events,
-    duration: span.duration,
-    ended: span.ended,
-    resource: span.resource,
-    instrumentationScope: span.instrumentationScope,
-    droppedAttributesCount: span.droppedAttributesCount,
-    droppedEventsCount: span.droppedEventsCount,
-    droppedLinksCount: span.droppedLinksCount,
   };
 }

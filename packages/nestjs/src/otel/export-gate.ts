@@ -46,7 +46,8 @@ export interface ExportGateOptions<T> {
   /** Runs on each batch just before it is sent. An empty result is not sent. */
   transform?: ((items: T[]) => T[]) | undefined;
   onExported?: (count: number) => void;
-  onFailed?: (count: number) => void;
+  /** Gets the batch as it was sent. */
+  onFailed?: (items: T[]) => void;
 }
 
 export interface ExportGate<T> extends ObservableExporter<T[]> {
@@ -77,9 +78,8 @@ export interface ExportGate<T> extends ObservableExporter<T[]> {
 
 /** One `export` call. */
 interface Job<T> {
-  readonly items: T[];
-  /** Items to count when it ends: fewer once `transform` left some out. */
-  count: number;
+  /** What `transform` returned, once it ran. */
+  items: T[];
   /** Handed to the inner exporter. */
   started: boolean;
   /** Part of a flush: answered with its result only. */
@@ -130,8 +130,8 @@ export function createExportGate<T>(
   ): void => {
     if (pending.delete(job)) {
       try {
-        if (outcome === "exported") options.onExported?.(job.count);
-        else if (outcome === "failed") options.onFailed?.(job.count);
+        if (outcome === "exported") options.onExported?.(job.items.length);
+        else if (outcome === "failed") options.onFailed?.(job.items);
       } catch {
         // Counting never stops the callback.
       }
@@ -199,13 +199,12 @@ export function createExportGate<T>(
       answerEarly();
     };
     try {
-      const out = transform ? transform(job.items) : job.items;
-      job.count = out.length;
-      if (out.length === 0) {
+      if (transform) job.items = transform(job.items);
+      if (job.items.length === 0) {
         finish("empty");
         return;
       }
-      inner.export(out, (result) => {
+      inner.export(job.items, (result) => {
         if (result.code === ExportResultCode.SUCCESS) finish("exported");
         else
           finish("failed", result.error ?? new Error("Nestrix: export failed"));
@@ -249,7 +248,6 @@ export function createExportGate<T>(
       const flush = flushDepth > 0 || shuttingDown;
       const job: Job<T> = {
         items,
-        count: items.length,
         started: false,
         flush,
         answered: false,

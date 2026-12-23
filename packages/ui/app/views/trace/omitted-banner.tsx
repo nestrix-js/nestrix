@@ -4,11 +4,15 @@ import {
   bannerHeadline,
   MAX_SPANS_DOCS_URL,
   type OmittedSummary,
+  QUEUE_DOCS_URL,
+  queueLine,
   splitLine,
 } from "@/lib/trace-omitted";
 
 /** Shown above the waterfall when spans of this trace were counted but not recorded. */
 export function OmittedBanner({ summary }: { summary: OmittedSummary }) {
+  const limits = splitLine(summary);
+  const queue = queueLine(summary);
   return (
     <div
       role="status"
@@ -23,9 +27,11 @@ export function OmittedBanner({ summary }: { summary: OmittedSummary }) {
         <p className="font-medium" data-testid="omitted-headline">
           {bannerHeadline(summary.total)}
         </p>
-        <p data-testid="omitted-split" className="text-muted-foreground">
-          {splitLine(summary)}
-        </p>
+        {limits ? (
+          <p data-testid="omitted-split" className="text-muted-foreground">
+            {limits}
+          </p>
+        ) : null}
         {summary.kinds.length > 0 ? (
           <ul
             data-testid="omitted-kinds"
@@ -38,17 +44,32 @@ export function OmittedBanner({ summary }: { summary: OmittedSummary }) {
             ))}
           </ul>
         ) : null}
-        <p>
-          <a
-            href={MAX_SPANS_DOCS_URL}
-            target="_blank"
-            rel="noreferrer"
-            data-testid="omitted-docs-link"
-            className="underline underline-offset-4"
-          >
-            About the maxSpansPerTrace option
-          </a>
-        </p>
+        {limits ? (
+          <p>
+            <a
+              href={MAX_SPANS_DOCS_URL}
+              target="_blank"
+              rel="noreferrer"
+              data-testid="omitted-docs-link"
+              className="underline underline-offset-4"
+            >
+              About the maxSpansPerTrace option
+            </a>
+          </p>
+        ) : null}
+        {queue ? (
+          <p data-testid="omitted-queue" className="text-muted-foreground">
+            {queue}.{" "}
+            <a
+              href={QUEUE_DOCS_URL}
+              target="_blank"
+              rel="noreferrer"
+              className="text-foreground underline underline-offset-4"
+            >
+              About a full export queue
+            </a>
+          </p>
+        ) : null}
       </div>
     </div>
   );

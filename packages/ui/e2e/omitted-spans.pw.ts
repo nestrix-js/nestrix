@@ -39,6 +39,40 @@ async function open(page: Page, dropped: DroppedSpans | undefined) {
   return problems;
 }
 
+test("spans lost to a full export queue: a line and docs of their own, beside the limit's or alone", async ({
+  page,
+}) => {
+  const problems = await open(page, {
+    total: 5,
+    byKind: { db: 2, queue_full: 3 },
+    byServer: 0,
+  });
+  await expect(page.getByTestId("omitted-split")).toHaveText(
+    "2 over the app's span limit",
+  );
+  await expect(page.getByTestId("omitted-kinds").locator("li")).toHaveText([
+    "Database: 2",
+  ]);
+  await expect(page.getByTestId("omitted-docs-link")).toBeVisible();
+  const queue = page.getByTestId("omitted-queue");
+  await expect(queue).toHaveText(
+    "3 lost to the app's full export queue. About a full export queue",
+  );
+  await expect(queue.getByRole("link")).toHaveAttribute(
+    "href",
+    /#export-health-getexportstatus$/,
+  );
+  expect(problems).toEqual([]);
+  expect(await violations(page)).toEqual([]);
+  await page.unrouteAll();
+  await page.goto("about:blank");
+  await open(page, { total: 3, byKind: { queue_full: 3 }, byServer: 0 });
+  await expect(page.getByTestId("omitted-queue")).toBeVisible();
+  await expect(page.getByTestId("omitted-split")).toHaveCount(0);
+  await expect(page.getByTestId("omitted-docs-link")).toHaveCount(0);
+  await expect(page.getByTestId("omitted-row")).toHaveText("(omitted 3 spans)");
+});
+
 test("app-only: banner, kinds and the omitted row right under the root", async ({
   page,
 }) => {

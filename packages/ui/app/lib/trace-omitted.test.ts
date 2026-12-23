@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   bannerHeadline,
   omittedLabel,
+  queueLine,
   splitLine,
   summarizeDropped,
 } from "@/lib/trace-omitted";
@@ -31,6 +32,16 @@ describe("summarizeDropped", () => {
     ]);
   });
 
+  it("keeps spans lost to a full export queue apart from the limit and the kinds", () => {
+    const s = summarizeDropped({
+      total: 9,
+      byKind: { db: 2, queue_full: 4 },
+      byServer: 3,
+    });
+    expect(s).toMatchObject({ app: 2, server: 3, queue: 4 });
+    expect(s?.kinds.map((k) => k.key)).toEqual(["db"]);
+  });
+
   it("clamps a server count above the total", () => {
     expect(summarizeDropped({ total: 3, byKind: {}, byServer: 9 })?.app).toBe(
       0,
@@ -47,7 +58,7 @@ describe("texts", () => {
   });
 
   it("names only the non-zero side", () => {
-    const base = { total: 10, kinds: [] };
+    const base = { total: 10, queue: 0, kinds: [] };
     expect(splitLine({ ...base, app: 10, server: 0 })).toBe(
       "10 over the app's span limit",
     );
@@ -57,5 +68,9 @@ describe("texts", () => {
     expect(splitLine({ ...base, app: 6, server: 4 })).toBe(
       "6 over the app's span limit, 4 over the server's",
     );
+    const queueOnly = { ...base, app: 0, server: 0, queue: 10 };
+    expect(splitLine(queueOnly)).toBe("");
+    expect(queueLine(queueOnly)).toBe("10 lost to the app's full export queue");
+    expect(queueLine({ ...base, app: 10, server: 0 })).toBe("");
   });
 });

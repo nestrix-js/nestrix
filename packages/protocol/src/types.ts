@@ -234,7 +234,8 @@ export interface TraceResponse {
   /**
    * Spans of this trace that were counted but not recorded (D-78): over the app's
    * `maxSpansPerTrace`, read from `nestrix.trace.spans_dropped*` on the trace's spans, plus spans
-   * the standalone server refused over its per-trace cap. Absent when nothing was dropped.
+   * the standalone server refused over its per-trace cap, plus spans the app lost to a full export
+   * queue (D-126). Absent when nothing was dropped.
    */
   droppedSpans?: DroppedSpans;
 }
@@ -243,7 +244,10 @@ export interface TraceResponse {
 export interface DroppedSpans {
   /** Every dropped span, from the app and the server. */
   total: number;
-  /** Dropped in the app, by span kind (`db`, `http-out`, `redis`, `messaging`, `app`, `other`); empty when unknown. */
+  /**
+   * Dropped in the app, by span kind (`db`, `http-out`, `redis`, `messaging`, `app`, `other`); empty
+   * when unknown. `queue_full` counts the spans of any kind lost to a full export queue (D-126).
+   */
   byKind: Record<string, number>;
   /** Dropped by the standalone server over its per-trace cap; 0 in the embedded dashboard. */
   byServer: number;

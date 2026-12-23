@@ -212,7 +212,7 @@ function addToRollup(
 /**
  * Spans the per-trace cap never drops: a span with no parent, and a span carrying the app's own
  * drop counts (`nestrix.trace.spans_dropped*`, set on a local root, which may have a remote
- * parent). A local root ends last, so it arrives after the trace is at the cap; dropping it would
+ * parent, or on any span after a full export queue, D-126). A local root ends last, so it arrives after the trace is at the cap; dropping it would
  * lose the trace's root and the counts. Exempt spans count in `span_count` but not against others.
  */
 function isCapExempt(r: SpanRow): boolean {

@@ -1514,7 +1514,7 @@ LOG  [Nestrix] Exporting spans to the OTLP endpoint works again, after 12 failed
 
 The warning comes when the first export after the outage gives up, which is after the exporter's own retries: within `export.queue.scheduledDelayMillis` (5 s) plus `export.otlp.timeoutMillis` (10 s) for spans, and the metric export interval plus the timeout for metrics.
 
-**A full queue.** Spans can also be lost while every export succeeds: they end faster than the endpoint takes them, and the queue fills. Nestrix then logs one warning, and one line with the count at the first export after a minute without a drop. Traces that lose spans this way are not marked, so they can look complete.
+**A full queue.** Spans can also be lost while every export succeeds: they end faster than the endpoint takes them, and the queue fills. Nestrix then logs one warning, and one line with the count at the first export after a minute without a drop. A trace that loses spans this way is marked on the next of its spans that is exported (`nestrix.trace.spans_dropped` and `nestrix.trace.spans_dropped.queue_full`), and the trace page then says how many are missing. A trace whose other spans had all left already, or that was lost whole, has no span to carry the mark.
 
 ```text
 WARN [Nestrix] The export queue is full and dropping spans (1904 so far): they come faster than the OTLP endpoint takes them. ...
