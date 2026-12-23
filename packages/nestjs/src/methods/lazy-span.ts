@@ -186,7 +186,7 @@ export class LazySpan implements Span, HeldCall {
     const traceId = this.undecidedTrace;
     if (duration >= this.#minDurationMs) {
       if (traceId !== undefined) {
-        this.#reserved ||= reserveSpan(traceId);
+        this.#reserve(traceId);
         this.#held = this.#reserved && holdTailCall(traceId, this) === "held";
       }
       if (!this.#held) {
@@ -199,6 +199,23 @@ export class LazySpan implements Span, HeldCall {
     // Keep the caller's span and not the context, which may hold the app's own values.
     if (this.#parent !== undefined) this.#caller = trace.getSpan(this.#parent);
     this.#parent = undefined;
+  }
+
+  /**
+   * Takes places for this call and the unstarted callers above it that have none, outermost first:
+   * callees finish first, and at the limit would otherwise leave none for their callers.
+   */
+  #reserve(traceId: string): void {
+    const chain: LazySpan[] = [];
+    let up: Span | undefined = this;
+    while (up instanceof LazySpan && up.#span === undefined && !up.#reserved) {
+      chain.push(up);
+      up = up.#callerSpan();
+    }
+    for (let next = chain.pop(); next !== undefined; next = chain.pop()) {
+      if (!reserveSpan(traceId)) return;
+      next.#reserved = true;
+    }
   }
 
   /** What `recordExceptionEvent` reads from an SDK span to follow an error upwards. */

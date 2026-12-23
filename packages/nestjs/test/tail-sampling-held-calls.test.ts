@@ -37,6 +37,11 @@ class Price {
   context(): unknown {
     return context.active();
   }
+  /** Longer than 1 ms. */
+  busy(): void {
+    const end = performance.now() + 1.2;
+    while (performance.now() < end);
+  }
   run(fn: () => Promise<void>): Promise<void> {
     return fn();
   }
@@ -45,6 +50,9 @@ class Cart {
   constructor(private readonly price: Price) {}
   total(calls: number): void {
     for (let i = 0; i < calls; i++) this.price.round(i);
+  }
+  spin(calls: number): void {
+    for (let i = 0; i < calls; i++) this.price.busy();
   }
   query(): void {
     trace.getTracer("db").startSpan("SELECT").end();
@@ -287,6 +295,20 @@ it("calls under suppressed tracing get no span and take no place", async () => {
   expect(
     one("request")?.attributes["nestrix.trace.spans_dropped"],
   ).toBeUndefined();
+});
+
+it("at the limit with minDurationMs, long calls do not take their callers' places", async () => {
+  const { cart } = setup({ maxSpansPerTrace: 100 }, 1);
+  fail(request(() => cart.spin(150)));
+  await handle?.forceFlush();
+  await receiver.waitForSpans(100);
+  await sleep(50);
+  expect(receiver.spans).toHaveLength(100);
+  expect(one("Cart.spin")?.parentSpanId).toBe(one("request")?.spanId);
+  expect(count("Price.busy")).toBe(98);
+  for (const s of receiver.spans.filter((s) => s.name === "Price.busy"))
+    expect(s.parentSpanId).toBe(one("Cart.spin")?.spanId);
+  expect(one("request")?.attributes["nestrix.trace.spans_dropped"]).toBe(52);
 });
 
 it("short calls running at once do not push out a long one", async () => {
