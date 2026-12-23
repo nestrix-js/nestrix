@@ -211,6 +211,58 @@ describe("bullmqTelemetry: spans", () => {
     ]);
   });
 
+  it("BullMQ 6.7.14 and later record the error before 'job failed': one exception, with its stack, never expected (#96)", () => {
+    const t = bullmqTelemetry();
+    for (const message of ["boom", ""]) {
+      const span = t.tracer.startSpan("process q", { kind: SpanKind.CONSUMER });
+      const error = Object.assign(new Error(message), {
+        getStatus: () => 404,
+        getResponse: () => ({}),
+      });
+      span.recordException(error);
+      span.addEvent("job failed", { "bullmq.job.failed.reason": message });
+      span.end();
+    }
+    for (const s of finished()) {
+      expect(s.status.code).toBe(SpanStatusCode.ERROR);
+      expect(s.events.map((e) => e.name)).toEqual(["exception", "job failed"]);
+      expect(s.events[0]?.attributes).toMatchObject({
+        "exception.type": "Error",
+        "exception.stacktrace": expect.stringContaining("Error"),
+      });
+      expect(s.events[0]?.attributes).not.toHaveProperty(
+        "nestrix.exception.expected",
+      );
+    }
+  });
+
+  it.each([["boom"], [{ code: 5 }], [7]])(
+    "a job that throws %j, which has no message: still one exception",
+    (thrown) => {
+      const t = bullmqTelemetry();
+      const span = t.tracer.startSpan("process q", { kind: SpanKind.CONSUMER });
+      span.recordException(thrown);
+      span.addEvent("job failed", { "bullmq.job.failed.reason": undefined });
+      span.end();
+      const [s] = finished();
+      expect(s?.status.code).toBe(SpanStatusCode.ERROR);
+      expect(s?.events.filter((e) => e.name === "exception")).toHaveLength(1);
+    },
+  );
+
+  it("a different error recorded before 'job failed' does not replace the job's own", () => {
+    const t = bullmqTelemetry();
+    const span = t.tracer.startSpan("process q", { kind: SpanKind.CONSUMER });
+    span.recordException("connection lost");
+    span.addEvent("job failed", { "bullmq.job.failed.reason": "boom" });
+    span.end();
+    expect(
+      finished()[0]
+        ?.events.filter((e) => e.name === "exception")
+        .map((e) => e.attributes?.["exception.message"]),
+    ).toEqual(["connection lost", "boom"]);
+  });
+
   it("sets error status on recordException, and records the exception as given", () => {
     const t = bullmqTelemetry();
     const span = t.tracer.startSpan("add q.job", { kind: SpanKind.PRODUCER });

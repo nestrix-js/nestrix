@@ -66,6 +66,11 @@ disk  =  spans per second  x  86 400  x  (NESTRIX_RETENTION_DAYS + 1)  x  bytes 
 
 Worked example (estimate from the formula): 200 spans/s, 7 days: `200 x 86 400 x 8 x 1 000 x 1.3` is about 180 GB. 1 000 spans/s at 7 days is about 900 GB. If that is more than you want, the lever is **head sampling in the apps** (the server stores what it receives) or fewer retention days. Retention is a whole number from 1 to 3650 (from the code).
 
+Two things about those levers, in the apps:
+
+- Sampling with `sampling.keepErrors` (the default) spares the server, not much of the app's CPU: a request the ratio leaves out is still recorded until it ends, in case it fails.
+- Leaving out what is called most and takes microseconds is a lever beside sampling and retention, and lowers both. Find it on the Classes page, sorted by calls; then set `methods.minDurationMs` (`0.05` is a good first value), or name the class in `methods.exclude`. `integrations.pg.transactions: false` does the same for `BEGIN` and `COMMIT`.
+
 Disk grows in daily steps and shrinks at once when a partition is dropped; PostgreSQL returns the space of a dropped partition to the file system, so the size you watch is `pg_database_size`, not what is in use inside a table.
 
 ## PostgreSQL

@@ -457,9 +457,10 @@ NestrixModule.forRoot({
     include: [PaymentsGateway, /Client$/], // added to the own classes (D-58, D-67)
     exclude: ['HealthService'],            // wins over include
     enhancers: ['guard'],                  // default false; true is all four
+    minDurationMs: 0.05,                   // default 0; a shorter call nothing used gets no span (D-119)
   },
   integrations: {
-    pg: true,                              // default; false turns it off; { rootSpans: true } keeps queries outside a trace (D-115)
+    pg: true,                              // default; false turns it off; { rootSpans: true } keeps queries outside a trace (D-115); { transactions: false } drops BEGIN/COMMIT (D-119)
     mysql2: true,                          // default false (D-49); { rootSpans } as for pg (D-115)
     ioredis: { rootSpans: false },         // default false (D-49); rootSpans keeps commands outside a trace (D-60)
   },

@@ -38,7 +38,9 @@
  *   from Redis) gives the active context instead of throwing.
  * - `recordException` also sets the span's status to error, and BullMQ's "job failed" event
  *   records an exception (the failed reason as its message) and error status on the `process`
- *   span; BullMQ's `Span` interface has no `setStatus`, so a failed job was not an error.
+ *   span; BullMQ's `Span` interface has no `setStatus`, so a failed job was not an error. BullMQ
+ *   6.7.14 and later also record the error itself just before that event: then that is the one
+ *   exception, with its type and stack (issue #96).
  * - The "job completed" event drops `bullmq.job.result` (the job's return value, JSON): like a
  *   response body, it is not recorded (AGENTS.md rule 7).
  * - `contextManager.root()` is implemented (BullMQ 6.7 uses it to run the stalled-jobs checker
@@ -189,6 +191,8 @@ class JobSpan implements BullmqSpan {
 
   /** A consumer span: one job attempt; its id keys the attempt's messages (D-93). */
   readonly #attempt: string | undefined;
+  /** The error BullMQ last recorded on this consumer span, by its `message` (6.7.14 on, D-119). */
+  #jobError: { readonly message: unknown } | undefined;
 
   constructor(span: OtelSpan, parent: Context, kind: SpanKind) {
     this.#span = span;
@@ -252,6 +256,10 @@ class JobSpan implements BullmqSpan {
       this.#span.addEvent(name, recorded as Attributes | undefined, time);
       if (name === JOB_FAILED_EVENT) {
         const reason = attributes?.[ATTR_FAILED_REASON];
+        // `recordException` just recorded this error, with its stack, and set the status.
+        // Both read `err.message`, so a thrown value without one matches as `undefined`.
+        if (this.#jobError !== undefined && this.#jobError.message === reason)
+          return;
         // BullMQ passes only `err.message`: when the processor's method span already recorded
         // an unexpected error with that message in this attempt, this event is marked
         // propagated (one occurrence, D-93). A failed attempt is never expected (D-94).
@@ -272,6 +280,10 @@ class JobSpan implements BullmqSpan {
   }
 
   recordException(exception: unknown, time?: TimeInput): void {
+    // On a consumer span this is the job's own failure, just before "job failed": matched by
+    // message inside the attempt and never expected, like that event (D-93, D-94). By identity, an
+    // error object shared by two attempts would count once.
+    const onAttempt = this.#attempt !== undefined;
     try {
       recordExceptionEvent(
         this.#span,
@@ -279,11 +291,16 @@ class JobSpan implements BullmqSpan {
           (typeof exception === "object" && exception !== null)
           ? exception
           : String(exception),
-        typeof exception === "string"
+        onAttempt || typeof exception === "string"
           ? { byMessage: true, expected: false, time }
-          : // A consumer span is the attempt's outermost span: errors below travelled up (D-93).
-            { root: this.#attempt !== undefined, time },
+          : { time },
       );
+      if (onAttempt) {
+        this.#jobError = {
+          message: (exception as { message?: unknown } | null | undefined)
+            ?.message,
+        };
+      }
     } catch (error) {
       fail("span", error);
     }

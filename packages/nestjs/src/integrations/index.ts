@@ -27,10 +27,11 @@ export function installIntegrations(
       waitThresholdMillis: integrations.pg.poolWaitThresholdMillis,
       metrics: options.metrics !== false,
     };
-    const { rootSpans } = integrations.pg;
+    const { rootSpans, transactions } = integrations.pg;
     steps.push([
       "pg",
-      () => enablePg(diagnostics, internals.pg, pool, { rootSpans }),
+      () =>
+        enablePg(diagnostics, internals.pg, pool, { rootSpans, transactions }),
     ]);
   }
   if (integrations.mysql2 !== false) {

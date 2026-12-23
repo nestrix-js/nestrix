@@ -32,6 +32,7 @@ interface MethodsConfig {
   readonly include: readonly ClassMatcher[];
   readonly exclude: readonly ClassMatcher[];
   readonly enhancers: ReadonlySet<string>;
+  readonly minDurationMs: number;
 }
 
 export interface ClassPlan extends PlanSwitch {
@@ -64,16 +65,22 @@ function livePlans(): ClassPlan[] {
   return out;
 }
 
-/** A plan is on when any active configuration decides it on (several apps in one process). */
-function decideAll(plan: ClassPlan): boolean {
-  for (const c of configs) {
-    if (decide(c, plan.ctor, plan.className, plan.kind)) return true;
-  }
-  return false;
+/**
+ * A plan is on when any active configuration decides it on (several apps in one process), with the
+ * smallest `minDurationMs` of those.
+ */
+function decideAll(plan: ClassPlan): void {
+  const on = configs.filter((c) =>
+    decide(c, plan.ctor, plan.className, plan.kind),
+  );
+  plan.on = on.length > 0;
+  plan.minDurationMs = plan.on
+    ? Math.min(...on.map((c) => c.minDurationMs))
+    : 0;
 }
 
 function redecideAll(): void {
-  for (const plan of livePlans()) plan.on = decideAll(plan);
+  for (const plan of livePlans()) decideAll(plan);
 }
 /** Unmarked classes known not to be included under the current config; replaced on configure. */
 let notIncluded = new WeakSet<object>();
@@ -154,6 +161,7 @@ function buildPlan(proto: object, ctor: unknown): ClassPlan | null {
     className: name,
     kind,
     on: false,
+    minDurationMs: 0,
     methods,
   };
   for (const [method, fn] of listMethods(proto)) {
@@ -173,7 +181,7 @@ function buildPlan(proto: object, ctor: unknown): ClassPlan | null {
     }
   }
   if (methods.length === 0) return null;
-  plan.on = decideAll(plan);
+  decideAll(plan);
   allPlans.add(new WeakRef(plan));
   return plan;
 }
@@ -290,6 +298,7 @@ export function configureMethods(
       include: options.include,
       exclude: options.exclude,
       enhancers: new Set(options.enhancers),
+      minDurationMs: options.minDurationMs,
     };
     configs.push(mine);
     config = mine;

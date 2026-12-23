@@ -139,7 +139,13 @@ class Svc {
 
 function wrapped(): Svc {
   configureMethods(
-    { enabled: true, include: [Svc], exclude: [], enhancers: [] },
+    {
+      enabled: true,
+      include: [Svc],
+      exclude: [],
+      enhancers: [],
+      minDurationMs: 0,
+    },
     [],
   );
   const s = NestrixInstrument.instanceDecorator(new Svc()) as Svc;
@@ -208,7 +214,13 @@ describe("faults on Nestrix's side leave the host's calls unchanged", () => {
 
   it("a hostile Proxy instance (getPrototypeOf throws) is returned untouched and counted", () => {
     configureMethods(
-      { enabled: true, include: [], exclude: [], enhancers: [] },
+      {
+        enabled: true,
+        include: [],
+        exclude: [],
+        enhancers: [],
+        minDurationMs: 0,
+      },
       [],
     );
     const hostile = new Proxy(
@@ -236,7 +248,13 @@ describe("faults on Nestrix's side leave the host's calls unchanged", () => {
       },
     });
     configureMethods(
-      { enabled: true, include: [Pure], exclude: [], enhancers: [] },
+      {
+        enabled: true,
+        include: [Pure],
+        exclude: [],
+        enhancers: [],
+        minDurationMs: 0,
+      },
       [],
     );
     expect(NestrixInstrument.instanceDecorator(p)).toBe(p);
@@ -252,7 +270,13 @@ describe("faults on Nestrix's side leave the host's calls unchanged", () => {
       }
     }
     configureMethods(
-      { enabled: true, include: [Swapped], exclude: [], enhancers: [] },
+      {
+        enabled: true,
+        include: [Swapped],
+        exclude: [],
+        enhancers: [],
+        minDurationMs: 0,
+      },
       [],
     );
     const s = NestrixInstrument.instanceDecorator(new Swapped()) as Swapped;
@@ -312,7 +336,13 @@ describe("faults on Nestrix's side leave the host's calls unchanged", () => {
   it("an empty include list and a matcher RegExp with the global flag behave", () => {
     const re = /^Svc$/g;
     configureMethods(
-      { enabled: true, include: [re], exclude: [], enhancers: [] },
+      {
+        enabled: true,
+        include: [re],
+        exclude: [],
+        enhancers: [],
+        minDurationMs: 0,
+      },
       [],
     );
     const a = NestrixInstrument.instanceDecorator(new Svc()) as Svc;

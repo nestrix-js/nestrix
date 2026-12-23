@@ -487,10 +487,10 @@ export function recordExceptionEvent(
   // A span that records nothing (unsampled, or a stand-in past maxSpansPerTrace) must not become a
   // propagation source: its event is dropped, so the next recording is the occurrence.
   if (hasIds(sc.traceId, sc.spanId) && isRecording(span)) {
-    const message = attributes[ATTR_EXCEPTION_MESSAGE];
+    // An error without a message matches as "".
+    const message = String(attributes[ATTR_EXCEPTION_MESSAGE] ?? "");
     if (options?.byMessage === true) {
       propagated =
-        typeof message === "string" &&
         attemptMessages
           .get(sc.spanId)
           ?.includes(message.slice(0, MAX_MESSAGE_LENGTH)) === true;
@@ -506,7 +506,7 @@ export function recordExceptionEvent(
       if (!propagated && options?.followCause === true) {
         propagated = recordedIn(read(error as object, "cause"), sc.traceId);
       }
-      if (!expected && typeof message === "string" && message !== "") {
+      if (!expected) {
         const attempt = attemptOf();
         if (attempt !== undefined) noteMessage(attempt, message);
       }

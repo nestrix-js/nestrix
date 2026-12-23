@@ -14,7 +14,13 @@ class Failing {
 }
 
 configureMethods(
-  { enabled: true, include: [Failing], exclude: [], enhancers: [] },
+  {
+    enabled: true,
+    include: [Failing],
+    exclude: [],
+    enhancers: [],
+    minDurationMs: 0,
+  },
   [],
 );
 

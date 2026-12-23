@@ -8,7 +8,7 @@ import {
 describe("integrations defaults and values", () => {
   it("pg on, mysql2 and ioredis off by default (D-49)", () => {
     expect(resolveOptions({}, {}).integrations).toEqual({
-      pg: { poolWaitThresholdMillis: 5, rootSpans: false },
+      pg: { poolWaitThresholdMillis: 5, rootSpans: false, transactions: true },
       mysql2: false,
       ioredis: false,
     });
@@ -37,20 +37,34 @@ describe("integrations defaults and values", () => {
     expect(resolveIntegrations({ pg: true }).pg).toEqual({
       poolWaitThresholdMillis: 5,
       rootSpans: false,
+      transactions: true,
     });
     expect(resolveIntegrations({ pg: {} }).pg).toEqual({
       poolWaitThresholdMillis: 5,
       rootSpans: false,
+      transactions: true,
     });
     expect(
       resolveIntegrations({ pg: { poolWaitThresholdMillis: 0 } }).pg,
-    ).toEqual({ poolWaitThresholdMillis: 0, rootSpans: false });
+    ).toEqual({
+      poolWaitThresholdMillis: 0,
+      rootSpans: false,
+      transactions: true,
+    });
     expect(
       resolveIntegrations({ pg: { poolWaitThresholdMillis: 12.5 } }).pg,
-    ).toEqual({ poolWaitThresholdMillis: 12.5, rootSpans: false });
+    ).toEqual({
+      poolWaitThresholdMillis: 12.5,
+      rootSpans: false,
+      transactions: true,
+    });
     expect(
       resolveIntegrations({ pg: { poolWaitThresholdMillis: false } }).pg,
-    ).toEqual({ poolWaitThresholdMillis: false, rootSpans: false });
+    ).toEqual({
+      poolWaitThresholdMillis: false,
+      rootSpans: false,
+      transactions: true,
+    });
     expect(Object.isFrozen(resolveIntegrations({}).pg)).toBe(true);
   });
 
@@ -58,12 +72,17 @@ describe("integrations defaults and values", () => {
     expect(resolveIntegrations({ pg: { rootSpans: true } }).pg).toEqual({
       poolWaitThresholdMillis: 5,
       rootSpans: true,
+      transactions: true,
     });
     expect(
       resolveIntegrations({
         pg: { rootSpans: false, poolWaitThresholdMillis: 9 },
       }).pg,
-    ).toEqual({ poolWaitThresholdMillis: 9, rootSpans: false });
+    ).toEqual({
+      poolWaitThresholdMillis: 9,
+      rootSpans: false,
+      transactions: true,
+    });
     expect(resolveIntegrations({ mysql2: { rootSpans: true } }).mysql2).toEqual(
       { rootSpans: true },
     );
@@ -86,7 +105,7 @@ describe("integrations defaults and values", () => {
     [{ pg: "yes" }, "integrations.pg must be a boolean"],
     [
       { pg: null },
-      "integrations.pg must be a boolean or { poolWaitThresholdMillis?: number | false, rootSpans?: boolean }",
+      "integrations.pg must be a boolean or { poolWaitThresholdMillis?: number | false, rootSpans?: boolean, transactions?: boolean }",
     ],
     [
       { pg: { poolWaitThresholdMillis: null } },
@@ -123,6 +142,10 @@ describe("integrations defaults and values", () => {
     [
       { pg: { rootSpans: "true" } },
       "integrations.pg.rootSpans must be a boolean",
+    ],
+    [
+      { pg: { transactions: 0 } },
+      "integrations.pg.transactions must be a boolean",
     ],
     [
       { pg: { rootSpans: null } },

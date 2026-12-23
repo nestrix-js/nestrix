@@ -1,0 +1,172 @@
+// A method span that starts only when something needs it (`methods.minDurationMs`, D-119).
+//
+// It stands in the context as the active span. The first use of it (a child span or a log line
+// reading its context, the app setting an attribute) starts the real span with the call's own start
+// time. A call that ends sooner than the minimum with nothing having used it never starts one, so
+// there is no span to drop: the sampler, the span limit and the processors never see it.
+//
+// Imports `@opentelemetry/api` only (rule 5).
+import {
+  type Attributes,
+  type Context,
+  INVALID_SPAN_CONTEXT,
+  ROOT_CONTEXT,
+  type Span,
+  type SpanContext,
+  SpanKind,
+  trace,
+} from "@opentelemetry/api";
+import { diagnostics } from "../diagnostics.js";
+import { endNestrixSpan, startNestrixSpan } from "../trace-limit.js";
+
+/** Set while a stand-in starts its span: the context of that span's parent. */
+let starting: SpanContext | undefined;
+
+export class LazySpan implements Span {
+  readonly #tracerName: string;
+  readonly #name: string;
+  readonly #attributes: Attributes;
+  #parent: Context;
+  readonly #minDurationMs: number;
+  // As the SDK does: the wall clock at the start, the monotonic clock for the duration.
+  readonly #startTime = Date.now();
+  readonly #t0 = performance.now();
+  #endTime: number | undefined;
+  #span: Span | undefined;
+
+  constructor(
+    tracerName: string,
+    name: string,
+    attributes: Attributes,
+    parent: Context,
+    minDurationMs: number,
+  ) {
+    this.#tracerName = tracerName;
+    this.#name = name;
+    this.#attributes = attributes;
+    this.#parent = parent;
+    this.#minDurationMs = minDurationMs;
+  }
+
+  /**
+   * The call is running and nothing has used the span. Reading this does not start it. False once
+   * the call is over: work it left behind starts it, so each stand-in lets go of the one before
+   * and a method that reschedules itself does not build an endless chain.
+   */
+  get pending(): boolean {
+    return this.#span === undefined && this.#endTime === undefined;
+  }
+
+  /**
+   * The real span, started on first use, after the unstarted callers above it. A loop, outermost
+   * first: letting each start its own parent would recurse as deep as the app's calls. Never throws.
+   */
+  #real(): Span {
+    if (this.#span !== undefined) return this.#span;
+    // Something that runs while a span starts (a processor's onStart, a sampler) asked for the
+    // active one: a span that records nothing, in the right place in the trace.
+    if (starting !== undefined) return trace.wrapSpanContext(starting);
+    try {
+      const chain: LazySpan[] = [];
+      let up: Span | undefined = this;
+      while (up instanceof LazySpan && up.#span === undefined) {
+        chain.push(up);
+        up = trace.getSpan(up.#parent);
+      }
+      starting = up?.spanContext() ?? INVALID_SPAN_CONTEXT;
+      for (let next = chain.pop(); next !== undefined; next = chain.pop()) {
+        starting = next.#start(starting);
+      }
+    } catch (error) {
+      diagnostics.countFailure("methods.start-span", error);
+    } finally {
+      starting = undefined;
+    }
+    return this.#span ?? trace.wrapSpanContext(INVALID_SPAN_CONTEXT);
+  }
+
+  /** Starts this one span, whose parent has started, and returns its context. */
+  #start(parent: SpanContext): SpanContext {
+    try {
+      this.#span = startNestrixSpan(
+        trace.getTracer(this.#tracerName),
+        this.#name,
+        {
+          kind: SpanKind.INTERNAL,
+          attributes: this.#attributes,
+          startTime: this.#startTime,
+        },
+        this.#parent,
+      );
+    } catch (error) {
+      // The app's own stack is full: leave this one unstarted, a caller further up tries again.
+      if (error instanceof RangeError) throw error;
+      // A broken tracer: a span that records nothing, whose children hang from this call's parent.
+      diagnostics.countFailure("methods.start-span", error);
+      this.#span = trace.wrapSpanContext(parent);
+    }
+    this.#parent = ROOT_CONTEXT; // it holds the caller's span
+    if (this.#endTime !== undefined) endNestrixSpan(this.#span, this.#endTime);
+    return this.#span.spanContext();
+  }
+
+  /** The call is over: ends the span, or starts none when it was short and nothing used it. */
+  finish(): void {
+    const duration = performance.now() - this.#t0;
+    this.#endTime = this.#startTime + duration;
+    if (this.#span !== undefined) endNestrixSpan(this.#span, this.#endTime);
+    else if (duration >= this.#minDurationMs) this.#real(); // starts and ends it
+  }
+
+  /** What `recordExceptionEvent` reads from an SDK span to follow an error upwards. */
+  get parentSpanContext(): SpanContext | undefined {
+    return (this.#real() as { parentSpanContext?: SpanContext })
+      .parentSpanContext;
+  }
+
+  /** An SDK span's own field: a host's span processor may copy a parent's attributes to its children. */
+  get attributes(): Attributes | undefined {
+    return (this.#real() as { attributes?: Attributes }).attributes;
+  }
+
+  spanContext(): SpanContext {
+    return this.#real().spanContext();
+  }
+  isRecording(): boolean {
+    return this.#real().isRecording();
+  }
+  setAttribute(...args: Parameters<Span["setAttribute"]>): this {
+    this.#real().setAttribute(...args);
+    return this;
+  }
+  setAttributes(...args: Parameters<Span["setAttributes"]>): this {
+    this.#real().setAttributes(...args);
+    return this;
+  }
+  addEvent(...args: Parameters<Span["addEvent"]>): this {
+    this.#real().addEvent(...args);
+    return this;
+  }
+  addLink(...args: Parameters<Span["addLink"]>): this {
+    this.#real().addLink(...args);
+    return this;
+  }
+  addLinks(...args: Parameters<Span["addLinks"]>): this {
+    this.#real().addLinks(...args);
+    return this;
+  }
+  setStatus(...args: Parameters<Span["setStatus"]>): this {
+    this.#real().setStatus(...args);
+    return this;
+  }
+  updateName(...args: Parameters<Span["updateName"]>): this {
+    this.#real().updateName(...args);
+    return this;
+  }
+  recordException(...args: Parameters<Span["recordException"]>): void {
+    this.#real().recordException(...args);
+  }
+  end(...args: Parameters<Span["end"]>): void {
+    this.#real().end(...args);
+  }
+}

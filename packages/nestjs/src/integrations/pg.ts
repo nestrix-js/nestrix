@@ -41,6 +41,9 @@
  * taken and consumed, so a queued call served from another caller's release is never parented to
  * that caller; a callback is still run in the caller's context, as when it had a span.
  *
+ * Transaction control (D-119): with `transactions: false`, a statement that only controls a
+ * transaction gets a span only when it fails, from its start to the failure.
+ *
  * Pool wait (issue #38, D-98) is measured by a third wrapper, on `Pool.prototype.connect`
  * (pg-pool.ts): a histogram and connection-count metrics, and a `pg.pool.connect` span above a
  * threshold. It never changes the query spans above.
@@ -101,6 +104,17 @@ let references = 0;
 let diagnostics: Diagnostics | undefined;
 /** `integrations.pg.rootSpans` of the first installation (D-115). */
 let rootSpans = false;
+/** `integrations.pg.transactions` of the first installation (D-119). */
+let transactions = true;
+
+/** One statement that only controls a transaction; a second statement after `;` does not match. */
+const TRANSACTION_CONTROL =
+  /^\s*(?:begin|start\s+transaction|set\s+transaction|commit|end|rollback|abort|savepoint|release)\b[^;]*(?:;\s*)?$/i;
+
+function isTransactionControl(config: unknown): boolean {
+  const text = textOf(config);
+  return typeof text === "string" && TRANSACTION_CONTROL.test(text);
+}
 
 /** Whether a query under `parent` gets a span: inside a trace, or anywhere with `rootSpans`. */
 function traced(parent: Context): boolean {
@@ -315,11 +329,35 @@ function planClientQuery(client: unknown, args: unknown[]): Plan | undefined {
   // caller's callback.
   const caller = token === undefined ? parent : context.active();
   if (!traced(parent)) return unspanned(token, args, caller);
-  const span = startDbSpan(pgCall(config, client), parent);
-  const state = { span, ended: false };
-  const settle = (error: unknown) => endOnce(state, error);
+  let state: { span: Span; ended: boolean } | undefined;
+  let settle: (error: unknown) => void;
+  if (!transactions && !submittable && isTransactionControl(config)) {
+    const startedAt = nowMillis();
+    let settled = false;
+    settle = (error) => {
+      if (settled) return;
+      settled = true;
+      if (error === undefined || error === null) return;
+      try {
+        endDbSpan(
+          startDbSpan(pgCall(config, client), parent, startedAt),
+          error,
+          nowMillis(),
+        );
+      } catch (e) {
+        countFailure("integrations.pg.end", e);
+      }
+    };
+  } else {
+    const started = {
+      span: startDbSpan(pgCall(config, client), parent),
+      ended: false,
+    };
+    state = started;
+    settle = (error) => endOnce(started, error);
+  }
   try {
-    if (submittable) {
+    if (submittable && state !== undefined) {
       watchSubmittable(state, config as Record<string, unknown>);
       return { args, promise: false, settle };
     }
@@ -348,7 +386,7 @@ function planClientQuery(client: unknown, args: unknown[]): Plan | undefined {
     }
     return { args, promise: true, settle };
   } catch (error) {
-    endOnce(state);
+    if (state !== undefined) endOnce(state);
     throw error;
   }
 }
@@ -466,7 +504,7 @@ function planPoolQuery(pool: unknown, args: unknown[]): Plan | undefined {
         token.parent,
         token.startedAt,
       );
-      endDbSpan(span, error);
+      endDbSpan(span, error, nowMillis());
     } catch (e) {
       countFailure("integrations.pg.pool.settle", e);
     }
@@ -613,13 +651,16 @@ export function enablePg(
     waitThresholdMillis: DEFAULT_POOL_WAIT_THRESHOLD_MILLIS,
     metrics: true,
   },
-  queries: { readonly rootSpans: boolean } = { rootSpans: false },
+  queries: { readonly rootSpans: boolean; readonly transactions?: boolean } = {
+    rootSpans: false,
+  },
 ): () => void {
   references++;
   if (references === 1) {
     diagnostics = diag;
     // The first installation's settings apply while any is active (like its pool settings).
     rootSpans = queries.rootSpans === true;
+    transactions = queries.transactions !== false;
     try {
       // The first installation's pool settings apply while any is active (like its diagnostics).
       configurePgPool(pool, diag);

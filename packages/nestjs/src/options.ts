@@ -234,6 +234,14 @@ export interface NestrixMethodsOptions {
   exclude?: ClassMatcher[];
   /** Spans for guards, pipes, interceptors and filters. Default `false`; `true` is all four. */
   enhancers?: boolean | NestrixEnhancerKind[];
+  /**
+   * Leaves out the span of a call that took less than this many milliseconds, did not fail and was
+   * not used while it ran: no child span, no log line, no attribute set on it (D-119). For apps
+   * that call many small methods per request; `0.05` is a good first value. Default `0`: every call
+   * gets a span. The Classes page still counts every call. A job's or scheduled tick's method
+   * always gets its span.
+   */
+  minDurationMs?: number;
 }
 
 /** Database and cache integrations (level 3, phase 3). */
@@ -251,10 +259,17 @@ export interface NestrixIntegrationsOptions {
    * request, job or traced method) gets no span by default, so it does not become a trace of its
    * own (D-115). `rootSpans: true` keeps those queries, each as a root span (the behaviour before
    * 0.9.0).
+   *
+   * `transactions: false` leaves out statements that only control a transaction (`BEGIN`, `COMMIT`,
+   * `ROLLBACK`, `SAVEPOINT` and the like) unless they fail (D-119). Default `true`.
    */
   pg?:
     | boolean
-    | { poolWaitThresholdMillis?: number | false; rootSpans?: boolean };
+    | {
+        poolWaitThresholdMillis?: number | false;
+        rootSpans?: boolean;
+        transactions?: boolean;
+      };
   /**
    * `mysql2` query spans. Default `false` (D-49): once on, mysql2 swallows an error from an
    * event-emitter query that has no `'error'` listener, where it would otherwise crash the process.

@@ -32,6 +32,7 @@ import {
   startNestrixSpan,
 } from "../trace-limit.js";
 import type { EntryKind } from "./classify.js";
+import { LazySpan } from "./lazy-span.js";
 import type { MethodClassKind } from "./sink.js";
 import { getMethodCallSink, type MethodCallSink } from "./sink.js";
 
@@ -47,6 +48,8 @@ export interface PlanSwitch {
   readonly kind: MethodClassKind;
   /** Read on every call. `false`: the wrapper calls straight through and reports nothing. */
   on: boolean;
+  /** `methods.minDurationMs`; `0`: every call gets a span. */
+  minDurationMs: number;
 }
 
 /** Names never wrapped: lifecycle hooks and conversions. */
@@ -186,7 +189,8 @@ function isNativePromise(value: unknown): value is Promise<unknown> {
 
 function endSpan(span: Span): void {
   try {
-    endNestrixSpan(span);
+    if (span instanceof LazySpan) span.finish();
+    else endNestrixSpan(span);
   } catch (error) {
     diagnostics.countFailure("methods.span-end", error);
   }
@@ -333,6 +337,11 @@ export function makeWrapper(
       sink = getMethodCallSink();
       if (sink) t0 = performance.now();
       const active = context.active();
+      // `minDurationMs` (D-119): a caller's span that has not started is inside a recorded trace, and
+      // asking for its context would start it.
+      const lazy = plan.minDurationMs > 0 && entry === undefined;
+      const caller = lazy ? trace.getSpan(active) : undefined;
+      const inPending = caller instanceof LazySpan && caller.pending;
       if (scheduled) {
         // A scheduled tick always starts its own trace, linked to whatever was active (D-62): a
         // timer callback can inherit the context of whatever registered it.
@@ -348,9 +357,23 @@ export function makeWrapper(
           },
           active,
         );
-      } else if (underUnsampledParent(active)) {
+      } else if (!inPending && underUnsampledParent(active)) {
         // No span; if the parent was dropped by maxSpansPerTrace, count this one too (D-78).
         noteSkippedSpan(active, SpanKind.INTERNAL, attributes);
+      } else if (
+        inPending ||
+        (lazy &&
+          hasValidSpan(active) &&
+          trace.getSpanContext(active)?.isRemote !== true)
+      ) {
+        // The first span of the trace in this process is never left out, so not under a remote one.
+        span = new LazySpan(
+          TRACER_NAME,
+          spanName,
+          attributes,
+          active,
+          plan.minDurationMs,
+        );
       } else if (entry === "job" || hasValidSpan(active)) {
         // Ordinary methods: a child of the active span; with no valid active span they get none
         // (D-67). BullMQ `process` starts a root when there is none (D-62).
@@ -364,9 +387,9 @@ export function makeWrapper(
       // A job's or scheduled tick's root is where `recordError` writes (D-93).
       if (span) {
         const withSpan = trace.setSpan(active, span);
-        ctx = scheduled
-          ? markLocalRoot(withSpan, span)
-          : withLocalRoot(active, span, withSpan);
+        if (scheduled) ctx = markLocalRoot(withSpan, span);
+        else if (span instanceof LazySpan) ctx = withSpan;
+        else ctx = withLocalRoot(active, span, withSpan);
       }
     } catch (error) {
       diagnostics.countFailure("methods.start-span", error);

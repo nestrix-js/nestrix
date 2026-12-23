@@ -51,12 +51,13 @@ Method spans need `instrument: NestrixInstrument` in `main.ts`; without it these
 | `methods.include` | none | Classes traced in addition to your own controllers, services, repositories and processors: a class, an exact name or a `RegExp`. |
 | `methods.exclude` | none | Classes never traced, in the same forms. Wins over `include`. |
 | `methods.enhancers` | `false` | `true` for guard, pipe, interceptor and filter spans, or an array such as `['guard']` for some. |
+| `methods.minDurationMs` | `0` | Leaves out the span of a call that took less than this many milliseconds, did not fail and whose span nothing used while it ran (no child span, no log line, no attribute). `0.05` drops most trivial methods. The Classes page still counts every call. |
 
 ## `integrations`
 
 | Option | Default | Description |
 |---|---|---|
-| `integrations.pg` | `true` | `pg` query spans and pool-wait metrics; on when `pg` is installed. `{ poolWaitThresholdMillis }`: a pool wait of at least this many milliseconds (default `5`) gets a `pg.pool.connect` span when no client was free; `false` for none, `0` for every acquisition that had to wait. `{ rootSpans: true }` also keeps queries that run outside any trace, as root spans (dropped by default since 0.9.0, D-115). |
+| `integrations.pg` | `true` | `pg` query spans and pool-wait metrics; on when `pg` is installed. `{ poolWaitThresholdMillis }`: a pool wait of at least this many milliseconds (default `5`) gets a `pg.pool.connect` span when no client was free; `false` for none, `0` for every acquisition that had to wait. `{ rootSpans: true }` also keeps queries that run outside any trace, as root spans (dropped by default since 0.9.0, D-115). `{ transactions: false }` leaves out `BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT` and the like unless they fail. |
 | `integrations.mysql2` | `false` | `mysql2` query spans. Opt-in: once on, mysql2 swallows an error from an event-emitter query that has no `'error'` listener. `{ rootSpans: true }` also keeps queries that run outside any trace (dropped by default since 0.9.0, D-115). |
 | `integrations.ioredis` | `false` | `ioredis` command spans. Opt-in: once on, ioredis swallows the rejection of a failing command nobody awaits. `{ rootSpans: true }` also keeps commands that run outside any trace (dropped by default). |
 

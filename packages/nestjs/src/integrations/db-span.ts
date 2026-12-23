@@ -101,10 +101,17 @@ export function startDbSpan(
   );
 }
 
-/** Ends `span`, first recording `error` (exception event, error status, `error.type`) if any. */
-export function endDbSpan(span: Span, error?: unknown): void {
+/**
+ * Ends `span`, first recording `error` (exception event, error status, `error.type`) if any. A span
+ * given a start time needs an `endTime` from the same clock.
+ */
+export function endDbSpan(
+  span: Span,
+  error?: unknown,
+  endTime?: TimeInput,
+): void {
   if (error !== undefined && error !== null) recordClientError(span, error);
-  endNestrixSpan(span);
+  endNestrixSpan(span, endTime);
 }
 
 /** A port number from a string or number, else `undefined`. */

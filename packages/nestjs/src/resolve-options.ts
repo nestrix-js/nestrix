@@ -209,6 +209,7 @@ export interface ResolvedIntegrations {
     | {
         readonly poolWaitThresholdMillis: number | false;
         readonly rootSpans: boolean;
+        readonly transactions: boolean;
       };
   readonly mysql2: false | { readonly rootSpans: boolean };
   readonly ioredis: false | { readonly rootSpans: boolean };
@@ -734,8 +735,8 @@ function checkBoolean(name: string, value: unknown): void {
 
 /**
  * `integrations` (P3-01): `pg` defaults to `true` (on when installed), `mysql2` and `ioredis` to
- * `false` (D-49). `pg` takes `true` or `{ poolWaitThresholdMillis, rootSpans }` (D-98, default 5;
- * D-115), `mysql2` and `ioredis` take `true` or `{ rootSpans }` (D-60, D-115). `rootSpans`
+ * `false` (D-49). `pg` takes `true` or `{ poolWaitThresholdMillis, rootSpans, transactions }` (D-98,
+ * default 5; D-115; D-119, default `true`), `mysql2` and `ioredis` take `true` or `{ rootSpans }` (D-60, D-115). `rootSpans`
  * defaults to `false`: a query or command with no active span gets no span. Anything else throws
  * at `forRoot()`.
  */
@@ -752,9 +753,13 @@ export function resolveIntegrations(
   let pg: ResolvedIntegrations["pg"] = false;
   const p: unknown = i.pg;
   const pgShape =
-    "integrations.pg must be a boolean or { poolWaitThresholdMillis?: number | false, rootSpans?: boolean }";
+    "integrations.pg must be a boolean or { poolWaitThresholdMillis?: number | false, rootSpans?: boolean, transactions?: boolean }";
   if (p === true || p === undefined) {
-    pg = Object.freeze({ poolWaitThresholdMillis: 5, rootSpans: false });
+    pg = Object.freeze({
+      poolWaitThresholdMillis: 5,
+      rootSpans: false,
+      transactions: true,
+    });
   } else if (p !== false) {
     if (p === null || typeof p !== "object" || Array.isArray(p))
       invalid(pgShape);
@@ -773,9 +778,12 @@ export function resolveIntegrations(
     }
     const rootSpans = (p as { rootSpans?: unknown }).rootSpans;
     checkBoolean("integrations.pg.rootSpans", rootSpans);
+    const transactions = (p as { transactions?: unknown }).transactions;
+    checkBoolean("integrations.pg.transactions", transactions);
     pg = Object.freeze({
       poolWaitThresholdMillis: threshold as number | false,
       rootSpans: rootSpans === true,
+      transactions: transactions !== false,
     });
   }
   return Object.freeze({
@@ -1139,6 +1147,7 @@ export function resolveMethods(methods: unknown): ResolvedMethods {
     include?: unknown;
     exclude?: unknown;
     enhancers?: unknown;
+    minDurationMs?: unknown;
   };
   let enhancers: readonly NestrixEnhancerKind[];
   if (m.enhancers === undefined || m.enhancers === false) enhancers = [];
@@ -1157,10 +1166,21 @@ export function resolveMethods(methods: unknown): ResolvedMethods {
       "methods.enhancers must be a boolean or an array of enhancer kinds",
     );
   }
+  const minDurationMs = m.minDurationMs ?? 0;
+  if (
+    typeof minDurationMs !== "number" ||
+    !Number.isFinite(minDurationMs) ||
+    minDurationMs < 0
+  ) {
+    invalid(
+      `methods.minDurationMs must be a finite number of at least 0, got ${String(minDurationMs)}`,
+    );
+  }
   return Object.freeze({
     enabled: true,
     include: resolveClassMatchers("methods.include", m.include),
     exclude: resolveClassMatchers("methods.exclude", m.exclude),
     enhancers: Object.freeze([...enhancers]),
+    minDurationMs,
   });
 }
