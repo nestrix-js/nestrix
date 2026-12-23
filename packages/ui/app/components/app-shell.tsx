@@ -1,7 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useRouterState } from "@tanstack/react-router";
 import {
-  Activity,
   Bell,
   ChartLine,
   Code,
@@ -28,6 +27,7 @@ import type * as React from "react";
 import { Fragment, useEffect, useRef, useState } from "react";
 
 import { Chip } from "@/components/kit/chip";
+import { LogoMark } from "@/components/logo";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import {
@@ -239,7 +239,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             )}
           >
             <span className="flex items-center gap-2 text-base font-semibold">
-              <Activity className="size-4 shrink-0 text-info" aria-hidden />
+              <LogoMark className="size-5 shrink-0" />
               Nestrix
             </span>
             {serviceName && (

@@ -1,4 +1,4 @@
-# @nestrix-js/ui
+# <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nestrix-js/nestrix/main/docs/images/logo-dark.svg"><img src="https://raw.githubusercontent.com/nestrix-js/nestrix/main/docs/images/logo-light.svg" width="30" height="30" alt=""></picture> @nestrix-js/ui
 
 The prebuilt dashboard for [`@nestrix-js/nestjs`](../nestjs/README.md): a static single-page app (React, hash routing) that shows a Nest application's recent requests, trace waterfalls with their log lines, error groups, per-route statistics and latency histograms, classes, the app map, dependencies, slow queries, the process runtime and an on-demand CPU profiler. The same build is served by the standalone server, which adds SLO and API-token pages.
 
@@ -79,7 +79,7 @@ Built from `kit/form.tsx` and `components/ui/` (round 3):
 
 Pure helpers (all unit tested in `format.test.ts`): `barPercent`, `niceMax`, `compactNumber`, `stackHeights`, `heatLevel`, `heatOpacity`, `donutSlices`, `ringDasharray`, `linePath`, `areaPath`, `cumulativeSeries`; the axis helpers in `chart-axis.test.ts` (`hhmm`, `timeAxisLabels`, `yTickLabel`, `gridTicks`, `assignLabelRows`) and `series-colors.test.ts`.
 
-The shell (`app/components/app-shell.tsx`) is the same everywhere: the section menu on the left (brand and service, the pages in groups, the number of error kinds beside Errors; it folds to icons and remembers that in the browser), and a bar with the live state, the sampling chip ("traces sampled at 25%", with a tooltip; hidden on Logs, Runtime, Metrics, SLOs, Alerts and Settings), and "Pause live". `PAGE_COLUMN` is the page width and gutters (`max-w-7xl`); pages render inside `main` and use `space-y-6` between their blocks.
+The shell (`app/components/app-shell.tsx`) is the same everywhere: the section menu on the left (the logo, `components/logo.tsx`, and the service, the pages in groups, the number of error kinds beside Errors; it folds to icons and remembers that in the browser), and a bar with the live state, the sampling chip ("traces sampled at 25%", with a tooltip; hidden on Logs, Runtime, Metrics, SLOs, Alerts and Settings), and "Pause live". `PAGE_COLUMN` is the page width and gutters (`max-w-7xl`); pages render inside `main` and use `space-y-6` between their blocks.
 
 ## Third-party notices
 
