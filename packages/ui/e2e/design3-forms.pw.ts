@@ -4,6 +4,7 @@ import type { Server } from "node:http";
 import type { Slo } from "@nestrix-js/protocol";
 import { expect, test } from "@playwright/test";
 
+import { openMoreFilters } from "./helpers.ts";
 import type { MockApi } from "./mock-api.ts";
 import { BASE_PATH, startServer } from "./serve.ts";
 
@@ -239,6 +240,7 @@ for (const width of [390, 1440]) {
 
 test("Enter in a filter's search takes the first match", async ({ page }) => {
   await page.goto(url("requests"));
+  await openMoreFilters(page);
   await page.getByRole("button", { name: "Method filter" }).click();
   await page.getByLabel("Search Method").fill("pa");
   await page.getByLabel("Search Method").press("Enter");
@@ -250,6 +252,7 @@ test("the saved views menu says why Save is off, and fits a phone", async ({
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(url("requests"));
+  await openMoreFilters(page);
   await page.getByTestId("saved-filters-trigger").click();
   await expect(page.getByTestId("saved-filter-hint")).toBeVisible();
   await expect(page.getByTestId("saved-filter-save")).toBeDisabled();

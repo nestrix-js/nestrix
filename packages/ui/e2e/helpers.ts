@@ -37,6 +37,13 @@ export const violations = (page: Page) =>
 export const requestRows = (page: Page) =>
   page.getByTestId("requests").locator("tbody tr");
 
+/** Unfolds the Requests page's "More filters" panel, unless the URL already did. */
+export async function openMoreFilters(page: Page) {
+  const button = page.getByRole("button", { name: /^More filters/ });
+  if ((await button.getAttribute("aria-expanded")) !== "true")
+    await button.click();
+}
+
 /** Trace ids of the rows, in order (each row's route links to its trace). */
 export const rowTraceIds = (page: Page) =>
   page

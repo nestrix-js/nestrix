@@ -17,8 +17,8 @@ The owner chose option F from six mockups on 2026-12-23: today's black and white
 | P16-02 | Both backends fill the new fields | done |
 | P16-03 | Sidebar in the app shell | in progress |
 | P16-04 | Overview: what to fix, two charts, routes with time bars, healthy state | in progress |
-| P16-05 | Requests: search and list first, everything else behind "More filters" | in progress |
-| P16-06 | One request: what is wrong, then the waterfall, then the rest | in progress |
+| P16-05 | Requests: search and list first, everything else behind "More filters" | done |
+| P16-06 | One request: what is wrong, then the waterfall, then the rest | done |
 
 ## P16-01 / P16-02: the data
 

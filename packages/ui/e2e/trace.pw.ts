@@ -106,7 +106,7 @@ test("rows: names, nesting, kinds and error marks of the protocol fixture", asyn
 
   // Header.
   await expect(page.getByTestId("trace-title")).toHaveText("GET /orders/:id");
-  await expect(page.getByTestId("trace-status")).toHaveText("500");
+  await expect(page.getByTestId("trace-status")).toHaveText("Failed 500");
   await expect(page.getByTestId("trace-duration")).toHaveText("182 ms");
   await expect(page.getByTestId("trace-span-count")).toHaveText("4 spans");
   await expect(page.getByTestId("trace-id")).toHaveText(trace.traceId);

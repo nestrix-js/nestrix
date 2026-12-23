@@ -1,7 +1,7 @@
 import type { Server } from "node:http";
 import { expect, type Page, test } from "@playwright/test";
 
-import { requestRows } from "./helpers.ts";
+import { openMoreFilters, requestRows } from "./helpers.ts";
 import type { MockApi } from "./mock-api.ts";
 import { BASE_PATH, startServer } from "./serve.ts";
 
@@ -34,10 +34,10 @@ test("release and user columns show when some item has them", async ({
   expect(names).toContain("Release");
   expect(names).toContain("User");
   const first = requestRows(page).first(); // seq 6: release 1.4.2, user u-6
-  await expect(first.locator("td").nth(7)).toHaveText("1.4.2");
-  await expect(first.locator("td").nth(8)).toHaveText("u-6");
+  await expect(first.locator("td").nth(6)).toHaveText("1.4.2");
+  await expect(first.locator("td").nth(7)).toHaveText("u-6");
   // seq 5 has a release but no user.
-  await expect(requestRows(page).nth(1).locator("td").nth(8)).toHaveText("-");
+  await expect(requestRows(page).nth(1).locator("td").nth(7)).toHaveText("-");
 });
 
 test("the columns are hidden when no item has a release or a user", async ({
@@ -49,7 +49,7 @@ test("the columns are hidden when no item has a release or a user", async ({
   const names = (await headers(page)).map((h) => h.trim());
   expect(names).not.toContain("Release");
   expect(names).not.toContain("User");
-  expect(names).toContain("Error");
+  expect(names).toContain("Result");
 });
 
 test("only the user column hides when no item has a user", async ({ page }) => {
@@ -70,6 +70,7 @@ test("type filter: All, HTTP, Jobs and Scheduled go to the URL and the request",
   await page.goto(url());
   await expect(requestRows(page)).toHaveCount(6);
 
+  await openMoreFilters(page);
   const select = page.getByTestId("type-filter");
   await select.selectOption("job");
   await expect(requestRows(page)).toHaveCount(2);
@@ -99,6 +100,7 @@ test("job badge, and the Jobs filter matches traces with job processing (any roo
   await expect(requestRows(page)).toHaveCount(4);
   await expect(page.getByTestId("job-badge")).toHaveCount(2);
 
+  await openMoreFilters(page);
   const select = page.getByTestId("type-filter");
   await expect(select.locator("option[value=job]")).toHaveAttribute(
     "title",
@@ -120,6 +122,7 @@ test("release and user filters match exactly and live in the URL", async ({
   await page.goto(url());
   await expect(requestRows(page)).toHaveCount(6);
 
+  await openMoreFilters(page);
   await page.getByLabel("Release", { exact: true }).fill("1.4.2");
   await expect(requestRows(page)).toHaveCount(3);
   await expect
@@ -132,14 +135,13 @@ test("release and user filters match exactly and live in the URL", async ({
   ).toBeVisible();
 
   await page.getByLabel("Release", { exact: true }).fill("");
-  // The list reloads (and its toolbar is rebuilt) before the next input is typed into.
   await expect(requestRows(page)).toHaveCount(6);
   await page.getByLabel("User", { exact: true }).fill("u-3");
   await expect
     .poll(() => page.evaluate(() => location.hash))
     .toContain("user=u-3");
   await expect(requestRows(page)).toHaveCount(1);
-  await expect(requestRows(page).first().locator("td").nth(8)).toHaveText(
+  await expect(requestRows(page).first().locator("td").nth(7)).toHaveText(
     "u-3",
   );
   expect(mock.traceRequests().at(-1)?.get("user")).toBe("u-3");

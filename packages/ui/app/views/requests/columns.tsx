@@ -4,23 +4,23 @@ import { createColumnHelper } from "@tanstack/react-table";
 
 import { DataTableColumnHeader } from "@/components/data-table/data-table-column-header";
 import type { DataTableFeatures } from "@/components/data-table/features";
-import { BarCell } from "@/components/kit/bar-cell";
 import { Chip } from "@/components/kit/chip";
+import { TimeStrip } from "@/components/kit/time-strip";
 import { RelativeTimeCard } from "@/components/relative-time-card";
 import { formatDuration } from "@/lib/format";
-import { statusTone } from "@/views/requests/requests-stats";
+import { resultOf } from "@/lib/result";
+import { cn } from "@/lib/utils";
 
 const helper = createColumnHelper<DataTableFeatures, TraceSummary>();
 
 /** Column labels, for the "View" menu. */
 export const columnLabels: Record<string, string> = {
   time: "Time",
-  method: "Method",
-  route: "Route",
-  status: "Status",
-  duration: "Duration",
+  route: "Request",
+  status: "Result",
+  where: "Where the time went",
+  duration: "Took",
   spans: "Spans",
-  error: "Error",
   release: "Release",
   user: "User",
 };
@@ -32,8 +32,6 @@ const textOrDash = (value: string | undefined) =>
     <span className="text-muted-foreground">-</span>
   );
 
-// Ids `method`, `route` and `status` are the URL parameter names: the table's filter state
-// is keyed by them, and the server does the filtering.
 const buildColumns = (maxDurationMs: number) =>
   helper.columns([
     helper.accessor("startTimeUnixMs", {
@@ -46,83 +44,111 @@ const buildColumns = (maxDurationMs: number) =>
       enableHiding: false,
       cell: (info) => <RelativeTimeCard timeUnixMs={info.getValue()} />,
     }),
-    helper.accessor((row) => row.method, {
-      id: "method",
-      header: ({ column }) => (
-        <DataTableColumnHeader column={column} title="Method" />
-      ),
-      enableSorting: false,
-      cell: (info) => {
-        const method = info.getValue();
-        return method ? (
-          <Chip className="font-mono">{method}</Chip>
-        ) : (
-          <span className="text-muted-foreground">-</span>
-        );
-      },
-    }),
     helper.accessor((row) => row.route ?? row.name, {
       id: "route",
       header: ({ column }) => (
-        <DataTableColumnHeader column={column} title="Route" />
+        <DataTableColumnHeader column={column} title="Request" />
       ),
       enableSorting: false,
       enableHiding: false,
-      cell: (info) => (
-        <span className="inline-flex items-center gap-2">
-          <Link
-            to="/traces/$traceId"
-            params={{ traceId: info.row.original.traceId }}
-            className="max-w-[26rem] truncate font-mono font-medium underline-offset-4 hover:underline"
-            title={info.row.original.traceId}
-          >
-            {info.getValue()}
-          </Link>
-          {info.row.original.hasJob ? (
-            <Chip
-              tone="info"
-              data-testid="job-badge"
-              title="This trace includes job processing"
+      cell: (info) => {
+        const { method, traceId, hasJob } = info.row.original;
+        return (
+          <span className="inline-flex items-center gap-2">
+            <Link
+              to="/traces/$traceId"
+              params={{ traceId }}
+              className="max-w-[22rem] truncate font-mono font-medium underline-offset-4 hover:underline"
+              title={traceId}
             >
-              job
-            </Chip>
-          ) : null}
-        </span>
-      ),
+              {method ? `${method} ${info.getValue()}` : info.getValue()}
+            </Link>
+            {hasJob ? (
+              <Chip
+                tone="info"
+                data-testid="job-badge"
+                title="This trace includes job processing"
+              >
+                job
+              </Chip>
+            ) : null}
+          </span>
+        );
+      },
     }),
     helper.accessor((row) => row.statusCode, {
       id: "status",
       header: ({ column }) => (
-        <DataTableColumnHeader column={column} title="Status" />
+        <DataTableColumnHeader column={column} title="Result" />
       ),
       enableSorting: false,
+      enableColumnFilter: false,
       cell: (info) => {
-        const code = info.getValue();
-        if (code === undefined)
-          return <span className="text-muted-foreground">-</span>;
+        const { error, hasErrors } = info.row.original;
+        const result = resultOf(info.getValue(), error);
         return (
-          <Chip tone={statusTone(code)} className="font-mono">
-            {code}
-          </Chip>
+          <span className="inline-flex items-center gap-2">
+            <span
+              data-testid="result"
+              data-failed={result.failed ? "true" : undefined}
+              className={cn(
+                result.failed && "font-semibold text-destructive-text",
+              )}
+            >
+              {result.word}
+              {result.code !== undefined && (
+                <>
+                  {" "}
+                  <span className="text-xs tabular-nums text-muted-foreground">
+                    {result.code}
+                  </span>
+                </>
+              )}
+            </span>
+            {/* D-94: the request succeeded, but a span inside it failed (a job, a handled error). */}
+            {!error && hasErrors ? (
+              <Chip
+                tone="warn"
+                data-testid="has-errors-badge"
+                title="The request succeeded, but a span in this trace failed (a job, or an error recorded below the root)"
+              >
+                errors inside
+              </Chip>
+            ) : null}
+          </span>
         );
       },
+    }),
+    helper.accessor((row) => row.timeByKind, {
+      id: "where",
+      header: ({ column }) => (
+        <DataTableColumnHeader column={column} title="Where the time went" />
+      ),
+      enableSorting: false,
+      enableColumnFilter: false,
+      cell: (info) => (
+        <span className="block w-full min-w-40">
+          <TimeStrip
+            times={info.getValue()}
+            value={info.row.original.durationMs}
+            max={maxDurationMs}
+          />
+        </span>
+      ),
     }),
     helper.accessor("durationMs", {
       id: "duration",
       header: ({ column }) => (
         <div className="text-right">
-          <DataTableColumnHeader column={column} title="Duration" />
+          <DataTableColumnHeader column={column} title="Took" />
         </div>
       ),
       enableSorting: false,
       enableColumnFilter: false,
       cell: (info) => (
-        <BarCell
-          value={info.getValue()}
-          max={maxDurationMs}
-          label={formatDuration(info.getValue())}
-          testId="duration-bar"
-        />
+        <span className="block text-right tabular-nums">
+          {formatDuration(info.getValue())}
+        </span>
       ),
     }),
     helper.accessor("spanCount", {
@@ -135,33 +161,8 @@ const buildColumns = (maxDurationMs: number) =>
       enableSorting: false,
       enableColumnFilter: false,
       cell: (info) => (
-        <span className="block text-right font-mono tabular-nums">
-          {info.getValue()}
-        </span>
+        <span className="block text-right tabular-nums">{info.getValue()}</span>
       ),
-    }),
-    helper.accessor("error", {
-      id: "error",
-      header: ({ column }) => (
-        <DataTableColumnHeader column={column} title="Error" />
-      ),
-      enableSorting: false,
-      enableColumnFilter: false,
-      cell: (info) =>
-        info.getValue() ? (
-          <Chip tone="worse">error</Chip>
-        ) : info.row.original.hasErrors ? (
-          // D-94: the request succeeded, but a span inside it failed (a job, a handled error).
-          <Chip
-            tone="warn"
-            data-testid="has-errors-badge"
-            title="The request succeeded, but a span in this trace failed (a job, or an error recorded below the root)"
-          >
-            errors inside
-          </Chip>
-        ) : (
-          <span className="text-muted-foreground">-</span>
-        ),
     }),
     helper.accessor((row) => row.release, {
       id: "release",

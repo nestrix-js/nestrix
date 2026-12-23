@@ -2,7 +2,12 @@ import type { Server } from "node:http";
 import type { TraceResponse } from "@nestrix-js/protocol";
 import { expect, type Page, test } from "@playwright/test";
 
-import { recordViolations, requestRows, violations } from "./helpers.ts";
+import {
+  openMoreFilters,
+  recordViolations,
+  requestRows,
+  violations,
+} from "./helpers.ts";
 import type { MockApi } from "./mock-api.ts";
 import { DB_TRACE_ID, dbTrace } from "./mock-db-trace.ts";
 import { BASE_PATH, startServer } from "./serve.ts";
@@ -116,7 +121,7 @@ test("critical path highlights the chain that ends the trace, and clears again",
   await expect(critical).toHaveCount(0);
 });
 
-test("request rows carry a duration bar relative to the slowest row", async ({
+test("request rows carry a time strip relative to the slowest row", async ({
   page,
 }) => {
   await page.goto(`${origin}${BASE_PATH}/#/requests`);
@@ -126,7 +131,7 @@ test("request rows carry a duration bar relative to the slowest row", async ({
       ms: Number.parseFloat(tr.querySelectorAll("td")[4]?.textContent ?? ""),
       pct: Number(
         tr
-          .querySelector('[data-testid="duration-bar"]')
+          .querySelector('[data-testid="time-strip"]')
           ?.getAttribute("data-pct"),
       ),
     })),
@@ -136,7 +141,7 @@ test("request rows carry a duration bar relative to the slowest row", async ({
   expect(Math.max(...rows.map((r) => r.pct))).toBe(100);
   for (const row of rows) expect(row.pct).toBeCloseTo((row.ms / max) * 100, 0);
   // The drawn width follows the percentage.
-  const widest = requestRows(page).getByTestId("duration-bar").first();
+  const widest = requestRows(page).getByTestId("time-strip").first();
   const track = await widest.evaluate(
     (el) => el.parentElement?.getBoundingClientRect().width ?? 0,
   );
@@ -198,6 +203,7 @@ test("saved filters: save, apply, survive a reload, delete; copy link", async ({
   await page.goto(`${origin}${BASE_PATH}/#/requests`);
   await page.reload();
   await expect(requestRows(page).first()).toBeVisible();
+  await openMoreFilters(page);
   await page.getByTestId("saved-filters-trigger").click();
   await expect(page.getByTestId("saved-filter-item")).toHaveCount(1);
   await page.getByRole("button", { name: "Delete slow errors" }).click();

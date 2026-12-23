@@ -23,31 +23,33 @@ test.beforeEach(() => {
   mock.mode = "standalone";
 });
 
-test("the duration bar of a request sits under the Duration header, with its number", async ({
+test("the time strip and the number of a request sit under their headers", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(url("requests"));
   await expect(requestRows(page).first()).toBeVisible();
-  const header = await page
-    .getByRole("columnheader", { name: "Duration" })
-    .boundingBox();
-  const bar = await page.getByTestId("duration-bar").first().boundingBox();
-  const cell = page.getByRole("row").nth(1).getByRole("cell").nth(4);
-  const cellText = await cell.innerText();
-  expect(header).not.toBeNull();
-  expect(bar).not.toBeNull();
-  // The bar's track lies inside the header's horizontal extent and ends at its right edge.
-  const track = await page
-    .getByTestId("duration-bar")
-    .first()
-    .locator("..")
-    .boundingBox();
-  expect(track?.x).toBeGreaterThanOrEqual((header?.x ?? 0) - 1);
-  expect((track?.x ?? 0) + (track?.width ?? 0)).toBeLessThanOrEqual(
-    (header?.x ?? 0) + (header?.width ?? 0) + 1,
-  );
-  expect(cellText).toMatch(/\d+ ms/);
+  for (const [name, content] of [
+    [
+      "Where the time went",
+      page.getByTestId("time-strip").first().locator(".."),
+    ],
+    [
+      "Took",
+      page.getByRole("row").nth(1).getByRole("cell").nth(4).locator("span"),
+    ],
+  ] as const) {
+    const header = await page.getByRole("columnheader", { name }).boundingBox();
+    const box = await content.boundingBox();
+    expect(header).not.toBeNull();
+    expect(box?.x).toBeGreaterThanOrEqual((header?.x ?? 0) - 1);
+    expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(
+      (header?.x ?? 0) + (header?.width ?? 0) + 1,
+    );
+  }
+  await expect(
+    page.getByRole("row").nth(1).getByRole("cell").nth(4),
+  ).toHaveText(/\d+ ms/);
 });
 
 for (const height of [600, 900]) {
