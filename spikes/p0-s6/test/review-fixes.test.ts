@@ -295,47 +295,51 @@ describe("review 7: Observable results", () => {
 });
 
 describe("review 10: @nestjs/testing with instrument passed as createTestingModule's untyped 2nd argument", () => {
-  it("decorates value providers at compile and transients from ModuleRef.resolve, nothing else", async () => {
-    @Injectable()
-    class Svc {
-      m() {}
-    }
-    @Injectable()
-    class Made {
-      m() {}
-    }
-    @Injectable({ scope: Scope.TRANSIENT })
-    class Tr {
-      m() {}
-    }
-    const seen: string[] = [];
-    const instanceDecorator = (i: unknown) => {
-      seen.push(
-        (i as { constructor?: { name?: string } })?.constructor?.name ??
-          typeof i,
+  // Up to 12.6: from 12.7.0 createTestingModule takes `instrument` and decorates everything.
+  it.skipIf(process.env.NEST_LATEST)(
+    "decorates value providers at compile and transients from ModuleRef.resolve, nothing else",
+    async () => {
+      @Injectable()
+      class Svc {
+        m() {}
+      }
+      @Injectable()
+      class Made {
+        m() {}
+      }
+      @Injectable({ scope: Scope.TRANSIENT })
+      class Tr {
+        m() {}
+      }
+      const seen: string[] = [];
+      const instanceDecorator = (i: unknown) => {
+        seen.push(
+          (i as { constructor?: { name?: string } })?.constructor?.name ??
+            typeof i,
+        );
+        return i;
+      };
+      const value = new Svc();
+      const mod = await (
+        Test.createTestingModule as unknown as (
+          m: object,
+          o: object,
+        ) => ReturnType<typeof Test.createTestingModule>
+      )(
+        { providers: [Svc, Tr, { provide: "V", useValue: value }] },
+        { instrument: { instanceDecorator } },
+      ).compile();
+      const atCompile = [...seen];
+      const ref = mod.get(ModuleRef);
+      await ref.create(Made);
+      await ref.resolve(Tr);
+      const later = seen.slice(atCompile.length);
+      console.log(
+        `review 10 testing: ${JSON.stringify({ atCompile, afterCreateAndResolve: later })}`,
       );
-      return i;
-    };
-    const value = new Svc();
-    const mod = await (
-      Test.createTestingModule as unknown as (
-        m: object,
-        o: object,
-      ) => ReturnType<typeof Test.createTestingModule>
-    )(
-      { providers: [Svc, Tr, { provide: "V", useValue: value }] },
-      { instrument: { instanceDecorator } },
-    ).compile();
-    const atCompile = [...seen];
-    const ref = mod.get(ModuleRef);
-    await ref.create(Made);
-    await ref.resolve(Tr);
-    const later = seen.slice(atCompile.length);
-    console.log(
-      `review 10 testing: ${JSON.stringify({ atCompile, afterCreateAndResolve: later })}`,
-    );
-    expect(atCompile).toEqual(["Svc"]); // the value provider instance only, not the Svc class provider
-    expect(later).toEqual(["Tr"]);
-    await mod.close();
-  });
+      expect(atCompile).toEqual(["Svc"]); // the value provider instance only, not the Svc class provider
+      expect(later).toEqual(["Tr"]);
+      await mod.close();
+    },
+  );
 });
