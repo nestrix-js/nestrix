@@ -29,6 +29,7 @@ import { isTailRecording, isTailUndecided } from "../tail-sampling.js";
 import {
   endNestrixSpan,
   noteSkippedSpan,
+  reserveSpan,
   startNestrixSpan,
 } from "../trace-limit.js";
 import type { EntryKind } from "./classify.js";
@@ -373,12 +374,14 @@ export function makeWrapper(
         // No span; if the parent was dropped by maxSpansPerTrace, count this one too (D-78).
         noteSkippedSpan(active, SpanKind.INTERNAL, attributes);
       } else if (
-        inPending ||
-        undecided !== undefined ||
-        (plan.minDurationMs > 0 &&
-          entry === undefined &&
-          hasValidSpan(active) &&
-          trace.getSpanContext(active)?.isRemote !== true)
+        (inPending ||
+          undecided !== undefined ||
+          (plan.minDurationMs > 0 &&
+            entry === undefined &&
+            hasValidSpan(active) &&
+            trace.getSpanContext(active)?.isRemote !== true)) &&
+        // At the limit the call goes to the sampler, which counts it as dropped.
+        (undecided === undefined || reserveSpan(undecided))
       ) {
         // The first span of the trace in this process is never left out, so not under a remote one.
         span = new LazySpan(
@@ -388,6 +391,7 @@ export function makeWrapper(
           active,
           plan.minDurationMs,
           undecided,
+          inPending ? caller : undefined,
         );
       } else if (entry === "job" || hasValidSpan(active)) {
         // Ordinary methods: a child of the active span; with no valid active span they get none

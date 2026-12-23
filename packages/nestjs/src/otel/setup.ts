@@ -291,9 +291,7 @@ function setup(
     }),
   ];
   if (counter) {
-    // After the sampling processor: a kept trace starts its held method spans in the root's
-    // onEnding (D-120), and the limit then writes the counts that include them.
-    processors.push(createSpanLimitProcessor(counter, diagnostics));
+    processors.unshift(createSpanLimitProcessor(counter, diagnostics));
   }
   const provider = new TracerProvider({
     resource,

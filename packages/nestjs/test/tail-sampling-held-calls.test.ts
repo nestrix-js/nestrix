@@ -1,8 +1,11 @@
 // Global state: no host SDK; Nestrix owns the provider. Method calls held without a span while the
 // tail decision is open (issue #98, D-120): a dropped trace starts none, a kept one exports them all.
 import { setTimeout as sleep } from "node:timers/promises";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import {
   context,
+  createContextKey,
   ROOT_CONTEXT,
   type Span,
   SpanStatusCode,
@@ -32,6 +35,9 @@ class Price {
   context(): unknown {
     return context.active();
   }
+  run(fn: () => Promise<void>): Promise<void> {
+    return fn();
+  }
 }
 class Cart {
   constructor(private readonly price: Price) {}
@@ -43,6 +49,16 @@ class Cart {
   }
   wait(until: Promise<void>): Promise<void> {
     return until.then(() => undefined);
+  }
+}
+
+setFlagsFromString("--expose_gc");
+const gc = runInNewContext("gc") as () => void;
+/** WeakRef targets live until the current job ends, so collect in later ones. */
+async function collect(): Promise<void> {
+  for (let i = 0; i < 3; i++) {
+    await sleep(5);
+    gc();
   }
 }
 
@@ -193,7 +209,7 @@ it("held calls count against the 10,000 bound: the oldest trace goes, its calls 
   expect(handle?.counters.tailDroppedSpans).toBe(6_002);
 });
 
-it("over maxSpansPerTrace, held calls are dropped before other spans and counted on the root", async () => {
+it("maxSpansPerTrace keeps the first spans, held or not, and counts the rest on the root", async () => {
   const { cart } = setup({ maxSpansPerTrace: 100 });
   fail(
     request(() => {
@@ -205,9 +221,93 @@ it("over maxSpansPerTrace, held calls are dropped before other spans and counted
   await receiver.waitForSpans(100);
   await sleep(50);
   expect(receiver.spans).toHaveLength(100);
-  expect(count("SELECT")).toBe(1);
+  expect(count("Price.round")).toBe(98);
   // request + 151 + query + SELECT = 154.
   expect(one("request")?.attributes["nestrix.trace.spans_dropped"]).toBe(54);
+});
+
+it("a failed request with more calls than the buffer holds is kept, up to the default limit", async () => {
+  const { cart } = setup();
+  fail(request(() => cart.total(20_000)));
+  await handle?.forceFlush();
+  await receiver.waitForSpans(10_000, 10_000);
+  await sleep(50);
+  expect(receiver.spans).toHaveLength(10_000);
+  expect(one("request")?.attributes["nestrix.trace.spans_dropped"]).toBe(
+    10_002,
+  );
+}, 20_000);
+
+it("a big request under a lower limit leaves the others alone", async () => {
+  const { cart } = setup({ maxSpansPerTrace: 1_000 });
+  const small = request(() => cart.total(3));
+  request(() => cart.total(20_000)).end();
+  fail(small);
+  await handle?.forceFlush();
+  await receiver.waitForSpans(5);
+  expect(receiver.spans).toHaveLength(5);
+  expect(handle?.counters.tailDroppedSpans).toBe(0);
+});
+
+it("calls left out by minDurationMs do not use up maxSpansPerTrace", async () => {
+  const { cart } = setup({ maxSpansPerTrace: 100 }, 1_000);
+  fail(
+    request(() => {
+      cart.total(500);
+      cart.query();
+    }),
+  );
+  await handle?.forceFlush();
+  await receiver.waitForSpans(3);
+  expect(count("SELECT")).toBe(1);
+  expect(
+    one("request")?.attributes["nestrix.trace.spans_dropped"],
+  ).toBeUndefined();
+});
+
+it("a held call does not keep the app's context values", async () => {
+  const { price } = setup();
+  const key = createContextKey("batch");
+  let value: WeakRef<object> | undefined;
+  const root = request(() => {
+    const batch = { rows: [1] };
+    value = new WeakRef(batch);
+    context.with(context.active().setValue(key, batch), () => price.round(1));
+  });
+  await collect();
+  expect(value?.deref()).toBeUndefined();
+  fail(root);
+  await handle?.forceFlush();
+  await receiver.waitForSpans(2);
+  expect(one("Price.round")?.parentSpanId).toBe(one("request")?.spanId);
+});
+
+it("work that calls itself before it ends keeps no chain: in a dropped trace, and with minDurationMs", async () => {
+  for (const [sampleRate, min] of [
+    [0, 0],
+    [1, 1_000],
+  ] as const) {
+    const { price } = setup({ sampleRate }, min);
+    let left = 1_000;
+    let first: WeakRef<object> | undefined;
+    let done = () => {};
+    const finished = new Promise<void>((r) => {
+      done = r;
+    });
+    const loop = async (): Promise<void> => {
+      first ??= new WeakRef(context.active());
+      await null;
+      if (--left === 0) done();
+      else void price.run(loop);
+    };
+    const root = request(() => void price.run(loop));
+    root.end();
+    await finished;
+    await collect();
+    expect(first?.deref()).toBeUndefined();
+    await handle?.shutdown();
+    resetMethodsForTests();
+  }
 });
 
 it("a call still running when a kept request ends is exported; one of a dropped request is not", async () => {
@@ -231,7 +331,6 @@ it("a call still running when a kept request ends is exported; one of a dropped 
     "request",
   ]);
   expect(one("Cart.wait")?.parentSpanId).toBe(one("request")?.spanId);
-  expect(started).toBe(1);
 });
 
 it("a held call that later work uses is exported once, as that work's parent", async () => {

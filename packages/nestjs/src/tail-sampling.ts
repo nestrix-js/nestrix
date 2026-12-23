@@ -173,7 +173,7 @@ export class TailRegistry<S> {
 
   /**
    * The trace is about to be kept: starts and ends the spans of its held calls, which are then held
-   * as spans until {@link rootEnded}. While the root is still open, so `maxSpansPerTrace` counts them.
+   * as spans until {@link rootEnded}.
    */
   startCalls(traceId: string): void {
     const entry = this.pending.get(traceId);
