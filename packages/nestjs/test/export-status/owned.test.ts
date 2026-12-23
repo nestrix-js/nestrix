@@ -2,7 +2,7 @@
 // (where set) logs to a local sink that answers chosen statuses (D-82, #21, #39), through the real
 // OTLP exporters on platform-node.
 import { type INestApplication, Module } from "@nestjs/common";
-import { metrics } from "@opentelemetry/api";
+import { logs, metrics } from "@opentelemetry/api";
 import {
   afterEach,
   beforeEach,
@@ -22,6 +22,7 @@ import {
   type NestrixExportFailureEvent,
   resetExportStatusForTests,
 } from "../../src/export-status.js";
+import { emitLog } from "../../src/logs/emit.js";
 import { NestrixLogger } from "../../src/logs/logger.js";
 import {
   hasGlobalMeterProvider,
@@ -278,6 +279,45 @@ describe("export status with Nestrix's own pipeline", () => {
     await host.provider.shutdown();
   });
 
+  it("#109: a queue that overflows while exports succeed gives one warning and a degraded status", async () => {
+    sink.delay["/v1/traces"] = 100;
+    const baseUrl = await boot({
+      metrics: false,
+      export: {
+        otlp: { endpoint: sink.base, timeoutMillis: 5000 },
+        queue: {
+          maxQueueSize: 2,
+          maxExportBatchSize: 1,
+          scheduledDelayMillis: 20,
+        },
+      },
+    });
+    await sendAll(
+      baseUrl,
+      Array.from({ length: 40 }, () => "/m/ok/1"),
+      8,
+    );
+    await expect
+      .poll(() => warn.mock.calls.length, { timeout: 5000 })
+      .toBeGreaterThan(0);
+    // More exports, no more lines.
+    const exported = sink.count("/v1/traces");
+    await sendAll(baseUrl, ["/m/ok/1", "/m/ok/1"], 1);
+    await expect
+      .poll(() => sink.count("/v1/traces"), { timeout: 5000 })
+      .toBeGreaterThan(exported);
+    expect(warn.mock.calls.map((c) => String(c[0]))).toEqual([
+      expect.stringMatching(/^The export queue is full and dropping spans \(/),
+    ]);
+    const status = getExportStatus();
+    expect(status.degraded).toBe(true);
+    expect(status.traces).toMatchObject({
+      state: "ok",
+      dropping: true,
+      consecutiveFailures: 0,
+    });
+  });
+
   it("#21: log export failures are reported for logs", async () => {
     sink.status["/v1/logs"] = 403;
     await boot({ logs: { export: true }, metrics: false });
@@ -293,6 +333,69 @@ describe("export status with Nestrix's own pipeline", () => {
     expect(getExportStatus().traces.state).not.toBe("failing");
     expect(getExportStatus().metrics.state).toBe("inactive");
   });
+
+  it("#109: a burst of log records larger than the queue is sent in parallel, not dropped", async () => {
+    sink.delay["/v1/logs"] = 200;
+    await boot({ logs: { export: true }, metrics: false });
+    await expect
+      .poll(() => getExportStatus().logs.state, { timeout: 5000 })
+      .toBe("pending");
+    // 6 batches of 512; the queue holds 4, and one at a time only one more would have left it.
+    for (let i = 0; i < 6; i++) {
+      for (let j = 0; j < 512; j++) emitLog({ level: "log", message: "x" });
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    await expect
+      .poll(() => sink.count("/v1/logs"), { timeout: 5000 })
+      .toBeGreaterThanOrEqual(6);
+    expect(getExportStatus().logs).toMatchObject({
+      state: "ok",
+      dropped: 0,
+      dropping: false,
+    });
+  });
+
+  it("forceFlush of the log provider waits for the export already on the network", async () => {
+    sink.delay["/v1/logs"] = 500;
+    await boot({ logs: { export: true }, metrics: false });
+    await expect
+      .poll(() => getExportStatus().logs.state, { timeout: 5000 })
+      .toBe("pending");
+    for (let j = 0; j < 512; j++) emitLog({ level: "log", message: "x" });
+    await expect.poll(() => sink.count("/v1/logs")).toBe(1);
+    expect(getExportStatus().logs.state).toBe("pending");
+    await (
+      logs.getLoggerProvider() as unknown as { forceFlush(): Promise<void> }
+    ).forceFlush();
+    expect(getExportStatus().logs.state).toBe("ok");
+  });
+
+  it("closing with a log endpoint that never answers frees its connection at the shutdown bound", async () => {
+    sink.delay["/v1/logs"] = 60_000;
+    await boot({
+      logs: { export: true },
+      metrics: false,
+      export: {
+        otlp: { endpoint: sink.base, timeoutMillis: 60_000 },
+        queue: { scheduledDelayMillis: 100 },
+      },
+    });
+    await expect
+      .poll(() => getExportStatus().logs.state, { timeout: 5000 })
+      .toBe("pending");
+    for (let j = 0; j < 512; j++) emitLog({ level: "log", message: "x" });
+    await expect.poll(() => sink.count("/v1/logs")).toBe(1);
+    const timers = () =>
+      process.getActiveResourcesInfo().filter((r) => r === "Timeout").length;
+    const during = timers();
+    const closing = Date.now();
+    await app?.close();
+    app = undefined;
+    expect(Date.now() - closing).toBeLessThan(8000);
+    await expect.poll(() => sink.openRequests("/v1/logs")).toBe(0);
+    expect(timers()).toBeLessThan(during);
+    expect(getExportStatus().logs.failures.other).toBe(0); // cut off, not failed
+  }, 20_000);
 
   describe("export.onFailure (D-110)", () => {
     const byKey = (events: NestrixExportFailureEvent[], signal: string) =>

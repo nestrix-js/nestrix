@@ -487,7 +487,7 @@ Method spans need `instrument: NestrixInstrument` in `main.ts`; see [Method span
 | Option | Default | |
 |---|---|---|
 | `integrations` | an object | Database and cache spans. See [Database and cache spans](#database-and-cache-spans-level-3). |
-| `integrations.pg` | `true` | On when `pg` is installed. `false` turns it off. `{ poolWaitThresholdMillis }` sets when a pool wait gets a `pg.pool.connect` span (default `5` ms; `false` for none). `{ rootSpans: true }` also keeps queries that run outside any trace (dropped by default since 0.9.0). `{ transactions: false }` leaves out `BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT` and the like unless they fail. See [Database and cache spans](#database-and-cache-spans-level-3). |
+| `integrations.pg` | `true` | On when `pg` is installed. `false` turns it off. `{ poolWaitThresholdMillis }` sets when a pool wait gets a `pg.pool.connect` span (default `5` ms; `false` for none). `{ rootSpans: true }` also keeps queries that run outside any trace (dropped by default since 0.9.0). `{ transactions: false }` leaves out `BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT` and the like unless they fail. A `BEGIN` sent in one query with only `SET LOCAL` or `SELECT set_config('…', '…', true)` (row-level security) goes too; sent with any other statement it keeps its span. See [Database and cache spans](#database-and-cache-spans-level-3). |
 | `integrations.mysql2` | `false` | Opt-in. Once on, mysql2 swallows an unhandled query error instead of crashing. `true`, or `{ rootSpans: true }` to also keep queries that run outside any trace (dropped by default). |
 | `integrations.ioredis` | `false` | Opt-in, with the same kind of swallowed error. `true`, or `{ rootSpans: true }` to also keep commands that run outside any trace (dropped by default). |
 
@@ -507,8 +507,8 @@ An invalid `methods` or `integrations` value throws, like the other options.
 | Option | Default | |
 |---|---|---|
 | `export.queue` | an object | The buffer between your app and the exporter. |
-| `export.queue.maxQueueSize` | `2048` | Spans buffered before new ones are dropped (and counted). |
-| `export.queue.maxExportBatchSize` | `512` | Spans per export request. Must not exceed `maxQueueSize`. |
+| `export.queue.maxQueueSize` | `2048` | Spans buffered before new ones are dropped (counted, and logged once). See [sizing the export queue](#export-health-getexportstatus). |
+| `export.queue.maxExportBatchSize` | `512` | Spans per export request; up to four requests are on the network at once while exports succeed. Must not exceed `maxQueueSize`. |
 | `export.queue.scheduledDelayMillis` | `5000` | How often a partial batch is exported. A full batch is exported at once. |
 
 All three must be positive integers.
@@ -1514,7 +1514,22 @@ LOG  [Nestrix] Exporting spans to the OTLP endpoint works again, after 12 failed
 
 The warning comes when the first export after the outage gives up, which is after the exporter's own retries: within `export.queue.scheduledDelayMillis` (5 s) plus `export.otlp.timeoutMillis` (10 s) for spans, and the metric export interval plus the timeout for metrics.
 
-**`getExportStatus()`** returns a frozen snapshot, per signal (`traces`, `logs`, `metrics`): `state` (`inactive`, `pending`, `ok`, `failing`, `stopped`), `lastSuccessAt` and `lastFailureAt` (milliseconds since the epoch, or `null`), `lastFailure` (`{ reason, httpStatus }`), `consecutiveFailures`, `failures` (totals by reason) and `dropped` (spans or log records dropped from the full queue), plus `degraded` (`true` when a signal Nestrix exports is `failing` or `stopped`). Reasons: `unreachable`, `unauthorized` (401, 403), `rate_limited` (429), `server_error` (5xx), `timeout`, `not_supported` (404, 405, 501) and `other`. It is cheap (no I/O) and never throws. With Nestrix disabled, export off, or your own OpenTelemetry SDK owning the signal, every signal is `inactive`: Nestrix does not read a host's exporters.
+**A full queue.** Spans can also be lost while every export succeeds: they end faster than the endpoint takes them, and the queue fills. Nestrix then logs one warning, and one line with the count at the first export after a minute without a drop. Traces that lose spans this way are not marked, so they can look complete.
+
+```text
+WARN [Nestrix] The export queue is full and dropping spans (1904 so far): they come faster than the OTLP endpoint takes them. ...
+LOG  [Nestrix] The export queue stopped dropping spans; 1904 were dropped.
+```
+
+**Sizing the export queue.** Spans leave in batches of `export.queue.maxExportBatchSize` (512), up to four at a time while exports succeed, so at most four batches per round trip: about 6,800 spans a second at 300 ms, 40,000 at 50 ms. What comes faster waits in a queue of `export.queue.maxQueueSize` (2,048), and what does not fit is dropped. Compare that with requests per second × spans per request, where each method is a span.
+
+- **Higher all the time:** raise `maxExportBatchSize`, which raises the rate, and `maxQueueSize` to at least four times it. Or record less, with `sampleRate`, `methods.minDurationMs` or `methods.exclude`.
+- **Higher only in bursts:** raise `maxQueueSize` alone, to the difference × the length of the burst in seconds, plus one batch. Queued spans are held in memory.
+- **The endpoint is far away, or must not lose anything while it is down:** put an OpenTelemetry Collector next to the app. It is close, so it answers fast, and it can keep a queue on disk ([how](https://github.com/nestrix-js/nestrix/blob/main/docs-site/guide/production.md#a-collector-next-to-the-app)).
+
+After an export fails, one batch is sent at a time until one succeeds, so an outage costs a bounded amount of memory: the queue and the batches already on the network. Log records are sent the same way, with the same default sizes; `export.queue` does not change theirs.
+
+**`getExportStatus()`** returns a frozen snapshot, per signal (`traces`, `logs`, `metrics`): `state` (`inactive`, `pending`, `ok`, `failing`, `stopped`), `lastSuccessAt` and `lastFailureAt` (milliseconds since the epoch, or `null`), `lastFailure` (`{ reason, httpStatus }`), `consecutiveFailures`, `failures` (totals by reason) `dropped` (spans or log records dropped before export) and `dropping` (`true` when the full queue dropped some within the last minute, also while `state` is `ok`), plus `degraded` (`true` when a signal Nestrix exports is `failing`, `stopped` or `dropping`). Reasons: `unreachable`, `unauthorized` (401, 403), `rate_limited` (429), `server_error` (5xx), `timeout`, `not_supported` (404, 405, 501) and `other`. It is cheap (no I/O) and never throws. With Nestrix disabled, export off, or your own OpenTelemetry SDK owning the signal, every signal is `inactive`: Nestrix does not read a host's exporters.
 
 Use it in a readiness or health endpoint as a detail, **degraded, not down**: an observability outage should never make an orchestrator restart your app or take it out of the load balancer.
 
@@ -1654,7 +1669,7 @@ Measured by the repository's `benchmarks/` workspace on an Apple Silicon Mac (da
 
 - **Install size.** The packed `@nestrix-js/nestjs` tarball is 169 kB (630 kB unpacked in 122 files; `npm pack --dry-run`). The total installed size was measured on 2026-11-11: installed with `npm install --omit=dev` into a fresh directory, a Nest host stack (`@nestjs/common`, `core`, `platform-express`, `reflect-metadata`, `rxjs`) was 21.1 MB, and adding `@nestrix-js/nestjs` brought it to 40.9 MB: **19.8 MB added**. That includes `@opentelemetry/api`, the peer dependency, which a host without OpenTelemetry has to install anyway (1.9 MB). The largest single item is `@opentelemetry/semantic-conventions` at 9.6 MB; the rest is the OpenTelemetry SDK packages. Sizes are disk blocks (`du -sk`). The dashboard adds `@nestrix-js/ui`: a 255 kB tarball, about 760 kB unpacked in 11 files (one 655 kB script, one 26.7 kB stylesheet), with no dependencies of its own.
 - **Startup.** Time from process spawn to the first `200` on `GET /hello`, 15 fresh processes per configuration: 268.8 ms uninstrumented, 318.8 ms with Nestrix exporting to a local OTLP endpoint (**about 50 ms added**), 320.3 ms with Nestrix and no endpoint (51.5 ms added). Export is asynchronous, so a slow or absent collector does not delay startup. Those runs loaded the OTLP exporter at startup; it is now loaded only when export is on. Measured again that way (20 fresh processes, export off, a later run on the same machine): 246.1 ms uninstrumented, 278.8 ms with Nestrix and the dashboard off (**32.7 ms added**; 295.2 ms, 49.1 ms added, when the exporter is loaded eagerly as before), and 282.9 ms with the dashboard on (36.8 ms added). Idle heap is 1.1 MB lower than when the exporter was loaded at startup (export is off in both configurations).
-- **Exporter outage.** Ten minutes at 3,000 requests/s with the OTLP endpoint refusing connections, and again with it accepting requests and never answering: retained heap stayed flat (slope 0.01 and 0.03 MB/min, about 2 MB above a healthy run, which is the queue), and at most two collector connections were open at once. Spans beyond the queue are dropped and counted, not buffered.
+- **Exporter outage.** Ten minutes at 3,000 requests/s with the OTLP endpoint refusing connections, and again with it accepting requests and never answering: retained heap stayed flat (slope 0.01 and 0.03 MB/min, about 2 MB above a healthy run, which is the queue), and at most two collector connections were open at once (measured with one export at a time; since 0.14 up to four run in parallel until the first one fails, and a 100-second probe stayed as flat). Spans beyond the queue are dropped and counted, not buffered.
 
 ## Licence
 

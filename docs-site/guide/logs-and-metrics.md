@@ -177,12 +177,23 @@ An endpoint that answers 404, 405 or 501 on its metrics URL does not accept metr
 When Nestrix owns the pipeline, it tells you when telemetry is not getting through. Requests are never slowed or failed by it.
 
 - **Log lines**, through Nest's `Logger` (context `Nestrix`): one warning when exports of a signal start failing, with the reason (`unreachable`, `unauthorized` for 401/403, `rate_limited` for 429, `server_error` for 5xx, `timeout`, `not_supported` for 404/405/501, `other`), one more if the reason changes during the same outage, and one line when exports work again. Never one per batch. The warning comes when the first export after the outage gives up on its retries: for spans within `export.queue.scheduledDelayMillis` plus `export.otlp.timeoutMillis` (5 s + 10 s by default).
-- **`getExportStatus()`**, exported from `@nestrix-js/nestjs`: a frozen snapshot per signal (`traces`, `logs`, `metrics`) with `state` (`inactive`, `pending`, `ok`, `failing`, `stopped`), `lastSuccessAt`, `lastFailureAt`, `lastFailure` (`{ reason, httpStatus }`), `consecutiveFailures`, `failures` by reason and `dropped` (spans or log records dropped from the full queue), and `degraded`. No I/O; never throws.
+  A queue that overflows while exports succeed gets one warning too, and one line with the count at the first export after a minute without a drop.
+- **`getExportStatus()`**, exported from `@nestrix-js/nestjs`: a frozen snapshot per signal (`traces`, `logs`, `metrics`) with `state` (`inactive`, `pending`, `ok`, `failing`, `stopped`), `lastSuccessAt`, `lastFailureAt`, `lastFailure` (`{ reason, httpStatus }`), `consecutiveFailures`, `failures` by reason, `dropped` (spans or log records dropped before export) and `dropping` (the full queue dropped some within the last minute, also while `state` is `ok`), and `degraded` (a signal is `failing`, `stopped` or `dropping`). No I/O; never throws.
 - **Two observable counters** on the registered `MeterProvider` (Nestrix's or yours): `nestrix.export.failures` (`signal`, `reason`) and `nestrix.export.dropped` (`signal`). A failing metric export reports its own failures in the next export that succeeds, and causes no extra export.
 
 With Nestrix disabled, export off, or your own OpenTelemetry SDK owning the signal, every signal is `inactive`, no counter is added and nothing is logged: Nestrix does not read a host's exporters (D-69).
 
 - **`export.onFailure`**: a synchronous callback, called once per failed export (after the exporter's retries, so exactly as often as `failures` goes up) with a frozen `{ signal, reason, httpStatus, error? }`. Use it to count failed exports in a metrics registry of your own (`prom-client`) without polling. A throw or a rejected promise is counted and logged once; the export and the app carry on. Never called when your own SDK owns the signal.
+
+### Sizing the export queue
+
+Spans leave in batches of `export.queue.maxExportBatchSize` (512), up to four at a time while exports succeed, so at most four batches per round trip: about 6,800 spans a second at 300 ms, 40,000 at 50 ms. What comes faster waits in a queue of `export.queue.maxQueueSize` (2,048), and what does not fit is dropped. Compare that with requests per second × spans per request, where each method is a span. The traces that lose spans are not marked.
+
+- **Higher all the time:** raise `maxExportBatchSize`, which raises the rate, and `maxQueueSize` to at least four times it. Or record less, with `sampleRate`, `methods.minDurationMs` or `methods.exclude`.
+- **Higher only in bursts:** raise `maxQueueSize` alone, to the difference × the length of the burst in seconds, plus one batch. Queued spans are held in memory.
+- **The endpoint is far away, or must not lose anything while it is down:** put an OpenTelemetry Collector next to the app. It is close, so it answers fast, and it can keep a queue on disk ([how](/guide/production#a-collector-next-to-the-app)).
+
+After an export fails, one batch is sent at a time until one succeeds, so an outage costs the app a bounded amount of memory: the queue and the batches already on the network. Log records are sent the same way, with the same default sizes; `export.queue` does not change theirs.
 
 ### In a readiness check: degraded, not down
 

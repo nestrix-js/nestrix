@@ -106,7 +106,7 @@ export interface TelemetryCounters {
   /**
    * Spans handed to the exporter whose export failed (after the exporter's own retries),
    * was cut off at the shutdown bound, or was not attempted because an earlier export
-   * was still in flight past the batch processor's export timeout (redacting-exporter.ts).
+   * was still in flight past the batch processor's export timeout (export-gate.ts).
    */
   readonly exportFailedSpans: number;
   /** Spans the `redact` hook dropped by returning `false`. */

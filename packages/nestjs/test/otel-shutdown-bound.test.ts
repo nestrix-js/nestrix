@@ -78,7 +78,7 @@ describe("shutdown bound", () => {
 });
 
 /** Runs test/fixtures/otel-exit-child.mjs (src/*.ts through Node's type stripping). */
-async function runChild(url: string) {
+async function runChild(url: string, ...extra: string[]) {
   const fixtures = fileURLToPath(new URL("./fixtures/", import.meta.url));
   const strip = (process.features as { typescript?: unknown }).typescript
     ? []
@@ -94,6 +94,7 @@ async function runChild(url: string) {
       url,
       String(EXPORTER_TIMEOUT),
       String(BOUND),
+      ...extra,
     ],
     { stdio: ["ignore", "pipe", "pipe"] },
   );
@@ -126,6 +127,34 @@ describe("a process exits after shutdown", () => {
     expect(run.result.counters.exportFailedSpans).toBe(25);
     // Before the fix this was the exporter's timeout (20 s here).
     expect(run.lingerMs).toBeLessThan(1000);
+  }, 30_000);
+
+  it("collector is slow: a process that ends by itself still waits for every export on the network", async () => {
+    let answered = 0;
+    const slow = createServer((req, res) => {
+      req.resume();
+      setTimeout(() => {
+        answered++;
+        res.writeHead(200, { "content-type": "application/json" }).end("{}");
+      }, 1000);
+    });
+    slow.listen(0, "127.0.0.1");
+    await once(slow, "listening");
+    try {
+      const { port } = slow.address() as AddressInfo;
+      const run = await runChild(
+        `http://127.0.0.1:${port}/v1/traces`,
+        "no-shutdown",
+      );
+      expect(run.stderr).toBe("");
+      expect(run.code).toBe(0);
+      expect(run.result.counters.exportedSpans).toBe(0);
+      expect(answered).toBe(3); // 25 spans in batches of 10
+      expect(run.lingerMs).toBeLessThan(5000);
+    } finally {
+      slow.closeAllConnections();
+      slow.close();
+    }
   }, 30_000);
 
   it("collector refuses: exits after at most one exporter retry backoff (capped at 5 s)", async () => {

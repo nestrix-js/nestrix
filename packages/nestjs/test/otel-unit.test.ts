@@ -390,8 +390,8 @@ describe("createDropCountingMeterProvider", () => {
 
 describe("misc", () => {
   it("batchExportTimeout never undercuts the exporter's own deadline", () => {
-    expect(batchExportTimeout(10_000)).toBe(30_000);
-    expect(batchExportTimeout(60_000)).toBe(121_000);
+    expect(batchExportTimeout(1_000)).toBe(30_000);
+    expect(batchExportTimeout(10_000)).toBe(41_000);
   });
   it("settle resolves on return, throw and rejection", async () => {
     await expect(settle(() => 1)).resolves.toBeUndefined();

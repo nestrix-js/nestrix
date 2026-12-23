@@ -16,6 +16,8 @@ export interface StatusSink {
   /** Requests per path. */
   hits: Record<string, number>;
   count(path: string): number;
+  /** Requests not answered and still connected, per path. */
+  openRequests(path: string): number;
   /** Stops listening and drops every connection (the backend is down). */
   down(): Promise<void>;
   /** Listens again on the same port. */
@@ -31,7 +33,13 @@ export async function startStatusSink(): Promise<StatusSink> {
     delay: {},
     hits: {},
   } as StatusSink;
+  const open: Record<string, number> = {};
   const server: Server = createServer((req, res) => {
+    const at = req.url ?? "";
+    open[at] = (open[at] ?? 0) + 1;
+    res.on("close", () => {
+      open[at] = (open[at] ?? 0) - 1;
+    });
     req.resume();
     req.on("end", () => {
       const path = req.url ?? "";
@@ -54,6 +62,7 @@ export async function startStatusSink(): Promise<StatusSink> {
   await once(server, "listening");
   const { port } = server.address() as AddressInfo;
   sink.base = `http://127.0.0.1:${port}`;
+  sink.openRequests = (path) => open[path] ?? 0;
   sink.count = (path) => sink.hits[path] ?? 0;
   sink.down = async () => {
     server.closeAllConnections();

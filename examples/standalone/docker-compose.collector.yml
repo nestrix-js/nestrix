@@ -1,0 +1,31 @@
+# Puts an OpenTelemetry Collector between the services and the Nestrix server, so that telemetry
+# waits on disk while the server is down or restarting.
+#   export NESTRIX_ADMIN_PASSWORD='at-least-12-characters'
+#   docker compose -f docker-compose.yml -f docker-compose.collector.yml up --build
+services:
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.167.0@sha256:f563e1c93442c64c14b6922c9ec92ef611b74af509987e17014e685d64f2b8d0
+    command: ["--config=/etc/otelcol/config.yaml"]
+    restart: unless-stopped
+    depends_on:
+      collector-volume:
+        condition: service_completed_successfully
+    volumes:
+      - ./otel-collector.yaml:/etc/otelcol/config.yaml:ro
+      - collector:/var/lib/otelcol
+
+  # The Collector runs as user 10001 and a new volume belongs to root.
+  collector-volume:
+    image: busybox:1.37
+    command: ["chown", "10001:10001", "/var/lib/otelcol"]
+    volumes:
+      - collector:/var/lib/otelcol
+
+  service-a:
+    environment: &endpoint
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+  service-b:
+    environment: *endpoint
+
+volumes:
+  collector:

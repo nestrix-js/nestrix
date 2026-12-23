@@ -13,7 +13,7 @@ import {
   type SpanExporter,
   type SpanProcessor,
 } from "@opentelemetry/sdk-trace";
-import { recordExportDropped } from "../export-status.js";
+import { recordQueueFull } from "../export-status.js";
 import {
   createExportAgents,
   type ResponseStatusTracker,
@@ -139,14 +139,15 @@ export function guardProcessor(
  * The batch processor's export timeout. It must not fire before the exporter gives up
  * on its own: when it does, the processor rejects the batch, clears its `_isExporting`
  * flag and starts the next batch while the previous request is still retrying; the
- * exporter wrapper then holds that batch, and drops any further one, instead of
- * opening another connection (redacting-exporter.ts). The exporter's retry loop stops
- * scheduling retries at `timeoutMillis` but a last attempt started near the deadline
- * may run up to another `timeoutMillis` (otlp-exporter-base 0.301.1
- * `retrying-transport.mjs:29-42`, `http-transport-utils.mjs:76`).
+ * export gate then holds that batch, and drops any further one, instead of opening
+ * another connection (export-gate.ts). The exporter's retry loop stops scheduling
+ * retries at `timeoutMillis` but a last attempt started near the deadline may run up to
+ * another `timeoutMillis` (otlp-exporter-base 0.301.1 `retrying-transport.mjs:29-42`,
+ * `http-transport-utils.mjs:76`). Doubled, because a batch can first wait in the gate for
+ * the exports that were in flight when the endpoint started failing.
  */
 export function batchExportTimeout(exporterTimeoutMillis: number): number {
-  return Math.max(30_000, exporterTimeoutMillis * 2 + 1_000);
+  return Math.max(30_000, exporterTimeoutMillis * 4 + 1_000);
 }
 
 export interface Pipeline {
@@ -270,7 +271,7 @@ export interface ProcessorChainOptions {
 
 /**
  * Everything between the provider and the network exporter: guard, batch processor and
- * redacting, one-in-flight exporter wrapper. Separate from `createPipeline` so tests can
+ * redacting, gated exporter wrapper. Separate from `createPipeline` so tests can
  * put a scripted exporter where the OTLP exporter goes. `abort` fails what is pending.
  */
 export function createProcessorChain(
@@ -292,15 +293,20 @@ export function createProcessorChain(
     exportTimeoutMillis: options.exportTimeoutMillis,
     selfObsMeterProvider: createDropCountingMeterProvider((count) => {
       counters.droppedSpans += count;
-      recordExportDropped("traces", count);
+      recordQueueFull("traces", count);
     }),
   });
-  // Tells the exporter wrapper when the processor flushes or shuts down, so those exports
-  // are not held to one in flight (redacting-exporter.ts). Errors reach guardProcessor.
+  // Tells the export gate when the processor flushes or shuts down, so those exports are not
+  // limited (export-gate.ts), and makes a flush wait for the exports already on the network,
+  // which the processor does not know about. Errors reach guardProcessor.
   const flushAware: SpanProcessor = {
     onStart: (span, parentContext) => batch.onStart(span, parentContext),
     onEnd: (span) => batch.onEnd(span),
-    forceFlush: () => redacting.duringFlush(() => batch.forceFlush()),
+    async forceFlush() {
+      const before = redacting.drained();
+      await redacting.duringFlush(() => batch.forceFlush());
+      await before;
+    },
     shutdown: () => {
       redacting.beginShutdown();
       return batch.shutdown();

@@ -104,10 +104,18 @@ export interface NestrixSignalExportStatus {
    * Always 0 for metrics, which are aggregated, not queued.
    */
   readonly dropped: number;
+  /**
+   * `true` while the bounded queue is losing spans or log records: it was full within the last
+   * minute. `state` can be `ok` then, because the exports themselves succeed.
+   */
+  readonly dropping: boolean;
 }
 
 export interface NestrixExportStatus {
-  /** `true` when a signal Nestrix exports is `failing` or `stopped`. Telemetry only: never a reason to restart. */
+  /**
+   * `true` when a signal Nestrix exports is `failing` or `stopped`, or is `dropping`. Telemetry
+   * only: never a reason to restart.
+   */
   readonly degraded: boolean;
   readonly traces: NestrixSignalExportStatus;
   readonly logs: NestrixSignalExportStatus;
@@ -126,6 +134,14 @@ interface SignalState {
   logged: Set<NestrixExportFailureReason>;
   /** `dropped` when the current failing episode began. */
   droppedAtEpisodeStart: number;
+  /** When the queue last dropped something, in milliseconds since the epoch; 0 for not lately. */
+  lastQueueDropAt: number;
+  /** Items the full queue dropped in the current dropping episode; 0 outside one (D-123). */
+  queueDrops: number;
+  /** Whether the current dropping episode has had its warning. */
+  queueWarned: boolean;
+  /** Items dropped in episodes that ended and still need their stop line. */
+  stoppedDrops: number;
   /** `export.onFailure` of the app whose exporter this is (D-110). */
   listener: ExportFailureListener | undefined;
 }
@@ -153,6 +169,10 @@ function freshState(state: NestrixExportState): SignalState {
     dropped: 0,
     logged: new Set(),
     droppedAtEpisodeStart: 0,
+    lastQueueDropAt: 0,
+    queueDrops: 0,
+    queueWarned: false,
+    stoppedDrops: 0,
     listener: undefined,
   };
 }
@@ -162,6 +182,22 @@ const states: Record<NestrixExportSignal, SignalState> = {
   logs: freshState("inactive"),
   metrics: freshState("inactive"),
 };
+
+/** A dropping episode ends once the queue has dropped nothing for this long. */
+const DROPPING_WINDOW_MILLIS = 60_000;
+
+function isDropping(s: SignalState): boolean {
+  return (
+    s.state !== "inactive" &&
+    Date.now() - s.lastQueueDropAt < DROPPING_WINDOW_MILLIS
+  );
+}
+
+function endDropping(s: SignalState): void {
+  s.lastQueueDropAt = 0;
+  s.queueDrops = 0;
+  s.queueWarned = false;
+}
 
 const LOG_CONTEXT = "Nestrix";
 let logger: Logger | undefined;
@@ -268,6 +304,7 @@ const INACTIVE_SIGNAL: NestrixSignalExportStatus = Object.freeze({
   consecutiveFailures: 0,
   failures: Object.freeze(zeroFailures()),
   dropped: 0,
+  dropping: false,
 });
 
 const INACTIVE_STATUS: NestrixExportStatus = Object.freeze({
@@ -295,6 +332,7 @@ export function getExportStatus(): NestrixExportStatus {
       consecutiveFailures: s.consecutiveFailures,
       failures: Object.freeze({ ...s.failures }),
       dropped: s.dropped,
+      dropping: isDropping(s),
     });
   };
   try {
@@ -302,7 +340,7 @@ export function getExportStatus(): NestrixExportStatus {
     const logs = read("logs");
     const metrics = read("metrics");
     const degraded = [traces, logs, metrics].some(
-      (s) => s.state === "failing" || s.state === "stopped",
+      (s) => s.state === "failing" || s.state === "stopped" || s.dropping,
     );
     return Object.freeze({ degraded, traces, logs, metrics });
   } catch {
@@ -359,7 +397,51 @@ export function deactivateExport(signal: NestrixExportSignal): void {
   }
 }
 
-/** An export of `signal` succeeded. Logs one line when it recovers from failing. */
+/**
+ * Ends a dropping episode that had its warning and then a minute without a drop. Its stop line
+ * waits for the next export result, because this also runs where a span ends.
+ */
+function closeQuietEpisode(s: SignalState): void {
+  if (!s.queueWarned || isDropping(s)) return;
+  s.stoppedDrops += s.queueDrops;
+  endDropping(s);
+}
+
+/**
+ * The log lines of dropping episodes (D-123): one warning, and one line once the queue has kept
+ * everything for a minute. Called with an export's result, so nothing is logged in a request's
+ * path. An outage fills the queue too, and gets the failing warning instead (`failing`).
+ */
+function reportDropping(
+  s: SignalState,
+  signal: NestrixExportSignal,
+  failing: boolean,
+): void {
+  closeQuietEpisode(s);
+  const noun = NOUN[signal];
+  if (s.stoppedDrops > 0) {
+    safeLog(
+      "log",
+      `The export queue stopped dropping ${noun}; ${s.stoppedDrops} were dropped.`,
+    );
+    s.stoppedDrops = 0;
+  }
+  if (failing || s.queueDrops === 0 || s.queueWarned) return;
+  s.queueWarned = true;
+  const advice =
+    signal === "traces"
+      ? " Traces can arrive incomplete. Raise export.queue.maxExportBatchSize and maxQueueSize, or record fewer spans."
+      : "";
+  safeLog(
+    "warn",
+    `The export queue is full and dropping ${noun} (${s.queueDrops} so far): they come faster than the OTLP endpoint takes them.${advice} Requests are not affected. Further drops are counted in getExportStatus(), not logged; one line follows when it stops.`,
+  );
+}
+
+/**
+ * An export of `signal` succeeded. Logs one line when it recovers from failing, and the lines of a
+ * queue that drops while exports succeed.
+ */
 export function recordExportSuccess(signal: NestrixExportSignal): void {
   try {
     const s = states[signal];
@@ -380,7 +462,8 @@ export function recordExportSuccess(signal: NestrixExportSignal): void {
         "log",
         `Exporting ${NOUN[signal]} to the OTLP endpoint works again, after ${failed} failed export${failed === 1 ? "" : "s"}${droppedNote}.`,
       );
-    }
+      endDropping(s);
+    } else reportDropping(s, signal, false);
   } catch {
     // Never throws.
   }
@@ -407,7 +490,11 @@ export function recordExportFailure(
     s.failures[failure.reason]++;
     notifyFailure(s, signal, failure, error);
     if (!wasFailing) {
-      s.droppedAtEpisodeStart = s.dropped;
+      reportDropping(s, signal, true);
+      // What the queue dropped just before is part of this outage; its recovery line counts it.
+      s.droppedAtEpisodeStart = s.dropped - s.queueDrops;
+      s.queueDrops = 0;
+      s.queueWarned = false;
       s.logged.clear();
     }
     if (s.logged.has(failure.reason)) return;
@@ -427,7 +514,7 @@ export function recordExportFailure(
   }
 }
 
-/** `count` items of `signal` were dropped before export (queue full). Never throws. */
+/** `count` items of `signal` were dropped before export, for any reason. Never throws. */
 export function recordExportDropped(
   signal: NestrixExportSignal,
   count: number,
@@ -437,6 +524,26 @@ export function recordExportDropped(
     const s = states[signal];
     if (s.state === "inactive") return;
     s.dropped += count;
+  } catch {
+    // Never throws.
+  }
+}
+
+/**
+ * The full queue dropped `count` items of `signal`: counted, and `dropping` until it has kept
+ * everything for a minute. Runs where a span ends, so it logs nothing itself. Never throws.
+ */
+export function recordQueueFull(
+  signal: NestrixExportSignal,
+  count: number,
+): void {
+  try {
+    if (!Number.isFinite(count) || count <= 0) return;
+    const s = states[signal];
+    closeQuietEpisode(s);
+    recordExportDropped(signal, count);
+    s.lastQueueDropAt = Date.now();
+    if (s.state !== "failing") s.queueDrops += count;
   } catch {
     // Never throws.
   }

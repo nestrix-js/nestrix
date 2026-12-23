@@ -57,9 +57,12 @@ export interface NestrixOtlpOptions {
 }
 
 export interface NestrixQueueOptions {
-  /** Spans buffered before new ones are dropped (and counted). Default 2048. */
+  /**
+   * Spans buffered before new ones are dropped (counted, and logged once). Default 2048. See
+   * `getExportStatus().traces.dropping`.
+   */
   maxQueueSize?: number;
-  /** Default 512. */
+  /** Spans per export request; up to 4 requests are on the network at once. Default 512. */
   maxExportBatchSize?: number;
   /** Default 5000. */
   scheduledDelayMillis?: number;
@@ -261,7 +264,9 @@ export interface NestrixIntegrationsOptions {
    * 0.9.0).
    *
    * `transactions: false` leaves out statements that only control a transaction (`BEGIN`, `COMMIT`,
-   * `ROLLBACK`, `SAVEPOINT` and the like) unless they fail (D-119). Default `true`.
+   * `ROLLBACK`, `SAVEPOINT` and the like) unless they fail (D-119). A `BEGIN` sent in one query
+   * with only `SET LOCAL` or `SELECT set_config('…', '…', true)` is left out too (D-124); one sent
+   * with any other statement keeps its span. Default `true`.
    */
   pg?:
     | boolean
