@@ -7,6 +7,7 @@
  * before sampling; `traces` = built from the stored, sampled traces (D-61).
  */
 import type { CompareRange } from "./route-insights.js";
+import type { TimeByKind, TimeKind } from "./types.js";
 
 /**
  * `GET <path>/api/v1/overview`. Compares the last `windowMinutes` with the `windowMinutes` before
@@ -81,7 +82,7 @@ export interface OverviewStatusMix {
 /** Share of time in spans by kind. From sampled traces. */
 export interface OverviewTimeShare {
   /** `db`, `http-out`, `redis`, `messaging`, `app` (Nest handlers, methods, enhancers), `other`. */
-  key: "db" | "http-out" | "redis" | "messaging" | "app" | "other";
+  key: TimeKind;
   /** Own time of spans of this kind, summed over the window's traces, ms. */
   ms: number;
   /** `ms` over the sum of every key's `ms`, 0 to 1. */
@@ -145,6 +146,17 @@ export interface OverviewHealth {
   summary: string;
 }
 
+/** Where the time of one route's requests went. From sampled traces. */
+export interface OverviewRouteTime {
+  /** As in `RouteStats`. */
+  method: string;
+  route: string;
+  /** Sampled traces of the route in the window. */
+  traces: number;
+  /** Summed over those traces. */
+  timeByKind: TimeByKind;
+}
+
 /** `GET api/v1/overview`. */
 export interface OverviewResponse {
   windowMinutes: number;
@@ -167,6 +179,8 @@ export interface OverviewResponse {
   releases: OverviewRelease[];
   status: OverviewStatusMix;
   timeByKind: OverviewTimeShare[];
+  /** Most time first, at most 50 routes. Absent from older backends (D-121). */
+  routeTimes?: OverviewRouteTime[];
   /** Worse things, highest `impact` first, at most 6. */
   attention: Insight[];
   /** Better things, highest `impact` first, at most 6. */

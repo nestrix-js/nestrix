@@ -54,4 +54,5 @@ export { SOURCE_TEXT, type SourceKind, SourceLabel } from "./source-label";
 export { Sparkline } from "./sparkline";
 export { KpiStrip, StatTile } from "./stat-tile";
 export { EmptyState, ErrorState } from "./states";
+export { TimeLegend, TimeStrip, timeParts } from "./time-strip";
 export { TrendLine } from "./trend-line";

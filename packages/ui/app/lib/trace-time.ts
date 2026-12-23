@@ -26,10 +26,10 @@ export const CATEGORIES: readonly TimeCategory[] = [
 export const CATEGORY_LABELS: Record<TimeCategory, string> = {
   database: "Database",
   cache: "Cache",
-  http: "Outbound HTTP",
+  http: "Outgoing HTTP",
   messaging: "Messaging",
   code: "Your code",
-  other: "Other",
+  other: "Framework and other",
 };
 
 const dbSystem = (span: SpanRecord): unknown =>

@@ -21,6 +21,17 @@ export interface QueryStatement {
   traces: number;
   /** Traces in which it ran 3 or more times: N+1 candidates. */
   repeatedTraces: number;
+  /**
+   * The trace that ran the statement the most times (the newest of equals), when one ran it 3 or
+   * more times. Absent otherwise, and from older backends (D-121).
+   */
+  repeatedIn?: {
+    traceId: string;
+    /** Method and route of the trace's root, when it has them. */
+    method?: string;
+    route?: string;
+    times: number;
+  };
   /** Up to 3 trace ids, the traces holding the slowest executions first. */
   exampleTraceIds: string[];
 }

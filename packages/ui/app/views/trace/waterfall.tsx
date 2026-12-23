@@ -12,6 +12,7 @@ import {
 import { useMemo, useRef, useState } from "react";
 
 import { Section } from "@/components/kit";
+import { CATEGORY_BG } from "@/components/kit/category-style";
 import { formatDuration } from "@/lib/format";
 import { isSlowDbSpan, repeatedQueries } from "@/lib/trace-insights";
 import {
@@ -33,7 +34,6 @@ import {
   scaleTicks,
 } from "@/lib/trace-tree";
 import { cn, SELECTED_ROW } from "@/lib/utils";
-import { CATEGORY_BG } from "@/views/trace/category-style";
 import { LogsPanel } from "@/views/trace/logs-panel";
 import { QueriesPanel } from "@/views/trace/queries-panel";
 import { SpanDetail } from "@/views/trace/span-detail";
