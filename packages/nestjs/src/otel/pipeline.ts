@@ -10,6 +10,7 @@ import {
 import { type ExportResult, ExportResultCode } from "@opentelemetry/core";
 import {
   BatchSpanProcessor,
+  type ReadableSpan,
   type SpanExporter,
   type SpanProcessor,
 } from "@opentelemetry/sdk-trace";
@@ -19,6 +20,7 @@ import {
   type ResponseStatusTracker,
 } from "./export-agent.js";
 import { observeExports } from "./observe-export.js";
+import { createQueueLosses } from "./queue-losses.js";
 import {
   createRedactingExporter,
   type RedactionCounters,
@@ -279,10 +281,14 @@ export function createProcessorChain(
   options: ProcessorChainOptions,
 ): Pipeline {
   const { counters, diagnostics, queue } = options;
+  const losses = createQueueLosses();
+  /** The span the batch processor is taking: its drop counter runs inside `onEnd`. */
+  let ending: ReadableSpan | undefined;
   const redacting = createRedactingExporter(exporter, {
     scrub: options.scrub,
     redact: options.redact,
     counters,
+    losses,
     diagnostics,
   });
   const batch = new BatchSpanProcessor({
@@ -294,6 +300,7 @@ export function createProcessorChain(
     selfObsMeterProvider: createDropCountingMeterProvider((count) => {
       counters.droppedSpans += count;
       recordQueueFull("traces", count);
+      if (ending) losses.lost(ending.spanContext().traceId);
     }),
   });
   // Tells the export gate when the processor flushes or shuts down, so those exports are not
@@ -301,7 +308,14 @@ export function createProcessorChain(
   // which the processor does not know about. Errors reach guardProcessor.
   const flushAware: SpanProcessor = {
     onStart: (span, parentContext) => batch.onStart(span, parentContext),
-    onEnd: (span) => batch.onEnd(span),
+    onEnd(span) {
+      ending = span;
+      try {
+        batch.onEnd(span);
+      } finally {
+        ending = undefined;
+      }
+    },
     async forceFlush() {
       const before = redacting.drained();
       await redacting.duringFlush(() => batch.forceFlush());

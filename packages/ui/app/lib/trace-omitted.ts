@@ -9,12 +9,21 @@ export const MAX_SPANS_DOCS_URL =
 /** The kinds in the order the Overview lists them. */
 const KIND_ORDER = Object.keys(TIME_KINDS);
 
+/** Where a full export queue is documented. */
+export const QUEUE_DOCS_URL =
+  "https://github.com/nestrix-js/nestrix/blob/main/packages/nestjs/REFERENCE.md#export-health-getexportstatus";
+
+/** The `byKind` key of spans lost to the app's full export queue (D-126), which is not a kind. */
+const QUEUE_FULL = "queue_full";
+
 export interface OmittedSummary {
   total: number;
   /** Dropped over the app's `maxSpansPerTrace`. */
   app: number;
   /** Dropped over the standalone server's per-trace cap. */
   server: number;
+  /** Lost to the app's full export queue. */
+  queue: number;
   /** App-side counts by kind, labelled as the Overview labels them; zero counts left out. */
   kinds: { key: string; label: string; count: number }[];
 }
@@ -25,8 +34,12 @@ export function summarizeDropped(
 ): OmittedSummary | undefined {
   if (!dropped || !(dropped.total > 0)) return undefined;
   const server = Math.min(Math.max(dropped.byServer ?? 0, 0), dropped.total);
+  const queue = Math.min(
+    Math.max(dropped.byKind?.[QUEUE_FULL] ?? 0, 0),
+    dropped.total - server,
+  );
   const entries = Object.entries(dropped.byKind ?? {}).filter(
-    ([, count]) => count > 0,
+    ([key, count]) => count > 0 && key !== QUEUE_FULL,
   );
   const rank = (key: string) => {
     const i = KIND_ORDER.indexOf(key);
@@ -35,8 +48,9 @@ export function summarizeDropped(
   entries.sort((a, b) => rank(a[0]) - rank(b[0]) || a[0].localeCompare(b[0]));
   return {
     total: dropped.total,
-    app: dropped.total - server,
+    app: dropped.total - server - queue,
     server,
+    queue,
     kinds: entries.map(([key, count]) => ({
       key,
       label: TIME_KINDS[key as keyof typeof TIME_KINDS]?.label ?? key,
@@ -62,5 +76,6 @@ export function splitLine(s: OmittedSummary): string {
   const parts: string[] = [];
   if (s.app > 0) parts.push(`${s.app} over the app's span limit`);
   if (s.server > 0) parts.push(`${s.server} over the server's`);
+  if (s.queue > 0) parts.push(`${s.queue} lost to the app's full export queue`);
   return parts.join(", ");
 }

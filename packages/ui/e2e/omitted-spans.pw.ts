@@ -39,6 +39,26 @@ async function open(page: Page, dropped: DroppedSpans | undefined) {
   return problems;
 }
 
+test("spans lost to a full export queue: their own line, no kinds, and their own docs", async ({
+  page,
+}) => {
+  const problems = await open(page, {
+    total: 3,
+    byKind: { queue_full: 3 },
+    byServer: 0,
+  });
+  await expect(page.getByTestId("omitted-split")).toHaveText(
+    "3 lost to the app's full export queue",
+  );
+  await expect(page.getByTestId("omitted-kinds")).toHaveCount(0);
+  await expect(page.getByTestId("omitted-docs-link")).toHaveText(
+    "About a full export queue",
+  );
+  await expect(page.getByTestId("omitted-row")).toHaveText("(omitted 3 spans)");
+  expect(problems).toEqual([]);
+  expect(await violations(page)).toEqual([]);
+});
+
 test("app-only: banner, kinds and the omitted row right under the root", async ({
   page,
 }) => {

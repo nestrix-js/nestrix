@@ -4,11 +4,13 @@ import {
   bannerHeadline,
   MAX_SPANS_DOCS_URL,
   type OmittedSummary,
+  QUEUE_DOCS_URL,
   splitLine,
 } from "@/lib/trace-omitted";
 
 /** Shown above the waterfall when spans of this trace were counted but not recorded. */
 export function OmittedBanner({ summary }: { summary: OmittedSummary }) {
+  const queueOnly = summary.queue === summary.total;
   return (
     <div
       role="status"
@@ -40,13 +42,15 @@ export function OmittedBanner({ summary }: { summary: OmittedSummary }) {
         ) : null}
         <p>
           <a
-            href={MAX_SPANS_DOCS_URL}
+            href={queueOnly ? QUEUE_DOCS_URL : MAX_SPANS_DOCS_URL}
             target="_blank"
             rel="noreferrer"
             data-testid="omitted-docs-link"
             className="underline underline-offset-4"
           >
-            About the maxSpansPerTrace option
+            {queueOnly
+              ? "About a full export queue"
+              : "About the maxSpansPerTrace option"}
           </a>
         </p>
       </div>

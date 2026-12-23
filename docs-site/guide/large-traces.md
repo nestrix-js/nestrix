@@ -26,7 +26,7 @@ The [standalone server](/guide/standalone-server) stores at most `NESTRIX_MAX_SP
 
 ## What the dashboard shows
 
-When a trace was capped, the trace view shows a banner above the waterfall: how many spans were counted but not recorded, whether the app's limit or the server's cap did it, and the per-kind counts of the app's share. The waterfall has an "(omitted N spans)" row under the root. The `trace` API answer carries the same numbers as `droppedSpans` (`total`, `byKind`, `byServer`). The trace list has no marker for capped traces.
+When a trace was capped, the trace view shows a banner above the waterfall: how many spans were counted but not recorded, whether the app's limit or the server's cap did it, and the per-kind counts of the app's share. The waterfall has an "(omitted N spans)" row under the root. The `trace` API answer carries the same numbers as `droppedSpans` (`total`, `byKind`, `byServer`). Spans the app lost to a full export queue are counted in the same banner, on a line of their own (`byKind.queue_full`; [why that happens](/guide/logs-and-metrics#sizing-the-export-queue)). The trace list has no marker for traces with missing spans.
 
 ## How other tools do it
 
