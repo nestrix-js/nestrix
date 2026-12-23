@@ -10,7 +10,7 @@ import {
   setIntegrationFaultForTests,
 } from "../../src/integrations/db-span.js";
 import { installIntegrations } from "../../src/integrations/index.js";
-import { pgStatus } from "../../src/integrations/pg.js";
+import { isTransactionControl, pgStatus } from "../../src/integrations/pg.js";
 import { SUPPRESS_TRACING_KEY } from "../../src/outbound/rules.js";
 import { recordingDiagnostics } from "../otel-helpers.js";
 import {
@@ -52,6 +52,51 @@ function config(extra: Record<string, unknown> = {}) {
 }
 
 const spans = () => dbSpans(exporter.getFinishedSpans());
+
+describe("transaction control (D-119, D-124)", () => {
+  it.each([
+    "begin read only; select set_config('app.tenant_id', 'it''s', true)",
+    "BEGIN;\n  SELECT pg_catalog.set_config('a.b', 'x'::text, TRUE) AS tenant, set_config('c.d', '{\"sub\":\"1\"}', true);\n",
+    "begin; set local role app_user; set local statement_timeout = '5s'",
+    "COMMIT; BEGIN",
+  ])("leaves out %s", (text) => {
+    expect(isTransactionControl(text)).toBe(true);
+  });
+
+  it.each([
+    "begin; select 1",
+    "begin; delete from t",
+    "begin; select set_config('a', 'b', true); update t set x = 1",
+    "begin; select set_config('a', 'b', true), * from t",
+    "begin; select set_config('a', 'b', true) from t",
+    "begin; select set_config('a', (select x from t), true)",
+    "begin; select set_config('a', f('b'), true)",
+    // Something that looks like a literal or a comment never hides a statement behind it.
+    "begin /* ; select set_config('a', ' */; delete from t; /*', true) */",
+    "begin; select set_config('a', '\\'; delete from t; --', true)",
+    "begin; set local x = 1 -- '\n; delete from t --'",
+    "begin; set x = 1",
+    "select set_config('a', 'b', true)",
+    "select set_config('a', 'b', true); begin",
+  ])("keeps %s", (text) => {
+    expect(isTransactionControl(text)).toBe(false);
+  });
+
+  it("takes linear time on long input that does not match", () => {
+    const n = 200_000;
+    const started = performance.now();
+    for (const text of [
+      `begin${" ".repeat(n)};x`,
+      `begin${"; commit".repeat(n / 8)}; x`,
+      `begin; select set_config(${" ".repeat(n)}x`,
+      `begin; select set_config('${"''".repeat(n / 2)}x`,
+      `begin; select ${"set_config('a','b',true),".repeat(n / 25)}x`,
+      `begin; select set_config('a','b',true)${" ".repeat(n)}x`,
+    ])
+      expect(isTransactionControl(text)).toBe(false);
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+});
 
 describe.skipIf(reason !== undefined)("pg against PostgreSQL 18", () => {
   let dispose: () => void;
@@ -676,6 +721,14 @@ describe.skipIf(reason !== undefined)("pg against PostgreSQL 18", () => {
             );
             await pool.query("START TRANSACTION");
             await pool.query(" rollback ");
+            await client.query(
+              "begin read only; select set_config('app.tenant_id', 'secret', true)",
+            );
+            const tenant = await client.query(
+              "SELECT current_setting('app.tenant_id') AS tenant",
+            );
+            expect(tenant.rows).toEqual([{ tenant: "secret" }]);
+            await client.query("COMMIT");
             // Two statements: more than transaction control.
             await client.query("BEGIN; SELECT 2 AS both; COMMIT");
           });
@@ -684,7 +737,19 @@ describe.skipIf(reason !== undefined)("pg against PostgreSQL 18", () => {
         }
         expect(spans().map((s) => s.attributes["db.query.text"])).toEqual([
           "SELECT ? AS kept",
+          "SELECT current_setting(?) AS tenant",
           "BEGIN; SELECT ? AS both; COMMIT",
+        ]);
+      });
+
+      it("a BEGIN sent with a set_config() that fails keeps its span", async () => {
+        const text = "begin; select set_config('no_such_setting', 'x', true)";
+        await inParent(async () => {
+          await expect(client.query(text)).rejects.toThrow("no_such_setting");
+          await client.query("ROLLBACK");
+        });
+        expect(spans().map((s) => s.status.code)).toEqual([
+          SpanStatusCode.ERROR,
         ]);
       });
 

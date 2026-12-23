@@ -13,7 +13,7 @@ import {
   type SpanExporter,
   type SpanProcessor,
 } from "@opentelemetry/sdk-trace";
-import { recordExportDropped } from "../export-status.js";
+import { recordQueueFull } from "../export-status.js";
 import {
   createExportAgents,
   type ResponseStatusTracker,
@@ -292,7 +292,7 @@ export function createProcessorChain(
     exportTimeoutMillis: options.exportTimeoutMillis,
     selfObsMeterProvider: createDropCountingMeterProvider((count) => {
       counters.droppedSpans += count;
-      recordExportDropped("traces", count);
+      recordQueueFull("traces", count);
     }),
   });
   // Tells the exporter wrapper when the processor flushes or shuts down, so those exports

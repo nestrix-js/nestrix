@@ -487,7 +487,7 @@ Method spans need `instrument: NestrixInstrument` in `main.ts`; see [Method span
 | Option | Default | |
 |---|---|---|
 | `integrations` | an object | Database and cache spans. See [Database and cache spans](#database-and-cache-spans-level-3). |
-| `integrations.pg` | `true` | On when `pg` is installed. `false` turns it off. `{ poolWaitThresholdMillis }` sets when a pool wait gets a `pg.pool.connect` span (default `5` ms; `false` for none). `{ rootSpans: true }` also keeps queries that run outside any trace (dropped by default since 0.9.0). `{ transactions: false }` leaves out `BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT` and the like unless they fail. See [Database and cache spans](#database-and-cache-spans-level-3). |
+| `integrations.pg` | `true` | On when `pg` is installed. `false` turns it off. `{ poolWaitThresholdMillis }` sets when a pool wait gets a `pg.pool.connect` span (default `5` ms; `false` for none). `{ rootSpans: true }` also keeps queries that run outside any trace (dropped by default since 0.9.0). `{ transactions: false }` leaves out `BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT` and the like unless they fail. A `BEGIN` sent in one query with only `SET LOCAL` or `SELECT set_config('…', '…', true)` (row-level security) goes too; sent with any other statement it keeps its span. See [Database and cache spans](#database-and-cache-spans-level-3). |
 | `integrations.mysql2` | `false` | Opt-in. Once on, mysql2 swallows an unhandled query error instead of crashing. `true`, or `{ rootSpans: true }` to also keep queries that run outside any trace (dropped by default). |
 | `integrations.ioredis` | `false` | Opt-in, with the same kind of swallowed error. `true`, or `{ rootSpans: true }` to also keep commands that run outside any trace (dropped by default). |
 
@@ -507,7 +507,7 @@ An invalid `methods` or `integrations` value throws, like the other options.
 | Option | Default | |
 |---|---|---|
 | `export.queue` | an object | The buffer between your app and the exporter. |
-| `export.queue.maxQueueSize` | `2048` | Spans buffered before new ones are dropped (and counted). |
+| `export.queue.maxQueueSize` | `2048` | Spans buffered before new ones are dropped (counted, and logged once). See [sizing the export queue](#export-health-getexportstatus). |
 | `export.queue.maxExportBatchSize` | `512` | Spans per export request. Must not exceed `maxQueueSize`. |
 | `export.queue.scheduledDelayMillis` | `5000` | How often a partial batch is exported. A full batch is exported at once. |
 
@@ -1514,7 +1514,16 @@ LOG  [Nestrix] Exporting spans to the OTLP endpoint works again, after 12 failed
 
 The warning comes when the first export after the outage gives up, which is after the exporter's own retries: within `export.queue.scheduledDelayMillis` (5 s) plus `export.otlp.timeoutMillis` (10 s) for spans, and the metric export interval plus the timeout for metrics.
 
-**`getExportStatus()`** returns a frozen snapshot, per signal (`traces`, `logs`, `metrics`): `state` (`inactive`, `pending`, `ok`, `failing`, `stopped`), `lastSuccessAt` and `lastFailureAt` (milliseconds since the epoch, or `null`), `lastFailure` (`{ reason, httpStatus }`), `consecutiveFailures`, `failures` (totals by reason) and `dropped` (spans or log records dropped from the full queue), plus `degraded` (`true` when a signal Nestrix exports is `failing` or `stopped`). Reasons: `unreachable`, `unauthorized` (401, 403), `rate_limited` (429), `server_error` (5xx), `timeout`, `not_supported` (404, 405, 501) and `other`. It is cheap (no I/O) and never throws. With Nestrix disabled, export off, or your own OpenTelemetry SDK owning the signal, every signal is `inactive`: Nestrix does not read a host's exporters.
+**A full queue.** Spans can also be lost while every export succeeds: they end faster than the endpoint takes them, and the queue fills. Nestrix then logs one warning, and one line with the count once nothing was dropped for a minute. Traces that lose spans this way are not marked, so they can look complete.
+
+```text
+WARN [Nestrix] The export queue is full and dropping spans (1904 so far): they come faster than the OTLP endpoint takes them. ...
+LOG  [Nestrix] The export queue stopped dropping spans; 1904 were dropped.
+```
+
+**Sizing the export queue.** One batch is sent at a time, so at most `export.queue.maxExportBatchSize` spans leave per round trip: 512 spans at 300 ms is about 1,700 spans a second. Your app makes requests per second × spans per request. If that is higher only in bursts, set `export.queue.maxQueueSize` to at least the difference × the length of the burst in seconds; each method is a span, so the default of 2,048 is about 35 requests of 60 spans. If it is higher all the time, no queue is large enough: raise `maxExportBatchSize`, or record less (`sampleRate`, `methods.minDurationMs`, `methods.exclude`). Queued spans are held in memory.
+
+**`getExportStatus()`** returns a frozen snapshot, per signal (`traces`, `logs`, `metrics`): `state` (`inactive`, `pending`, `ok`, `failing`, `stopped`), `lastSuccessAt` and `lastFailureAt` (milliseconds since the epoch, or `null`), `lastFailure` (`{ reason, httpStatus }`), `consecutiveFailures`, `failures` (totals by reason) `dropped` (spans or log records dropped before export) and `dropping` (`true` when the full queue dropped some within the last minute, also while `state` is `ok`), plus `degraded` (`true` when a signal Nestrix exports is `failing`, `stopped` or `dropping`). Reasons: `unreachable`, `unauthorized` (401, 403), `rate_limited` (429), `server_error` (5xx), `timeout`, `not_supported` (404, 405, 501) and `other`. It is cheap (no I/O) and never throws. With Nestrix disabled, export off, or your own OpenTelemetry SDK owning the signal, every signal is `inactive`: Nestrix does not read a host's exporters.
 
 Use it in a readiness or health endpoint as a detail, **degraded, not down**: an observability outage should never make an orchestrator restart your app or take it out of the load balancer.
 

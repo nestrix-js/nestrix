@@ -25,6 +25,7 @@ import {
   activateExport,
   deactivateExport,
   recordExportDropped,
+  recordQueueFull,
 } from "../export-status.js";
 import {
   createExportAgents,
@@ -188,7 +189,7 @@ export function setupLogExport(
               exporter,
               // Queue-full drops, counted as for spans (pipeline.ts).
               selfObsMeterProvider: createDropCountingMeterProvider(
-                (count) => recordExportDropped("logs", count),
+                (count) => recordQueueFull("logs", count),
                 LOG_PROCESSED_METRIC,
               ),
             }),

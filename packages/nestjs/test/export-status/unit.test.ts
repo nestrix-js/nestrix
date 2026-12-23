@@ -22,6 +22,7 @@ import {
   recordExportFailure,
   recordExportStopped,
   recordExportSuccess,
+  recordQueueFull,
   resetExportStatusForTests,
 } from "../../src/export-status.js";
 import { getExportStatus as publicGetExportStatus } from "../../src/index.js";
@@ -211,6 +212,93 @@ describe("export status", () => {
     // A new episode warns again.
     recordExportFailure("traces", { reason: "rate_limited", httpStatus: 429 });
     expect(warn).toHaveBeenCalledTimes(3);
+  });
+
+  describe("a full queue while exports succeed (#109, D-123)", () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("warns once per episode, is degraded meanwhile, and logs the count once it stopped", () => {
+      activateExport("traces");
+      recordExportSuccess("traces");
+      recordQueueFull("traces", 3);
+      expect(warn).not.toHaveBeenCalled(); // a span is ending: nothing is logged here
+      expect(getExportStatus()).toMatchObject({
+        degraded: true,
+        traces: { state: "ok", dropping: true, dropped: 3 },
+        logs: { dropping: false },
+      });
+
+      recordExportSuccess("traces");
+      vi.advanceTimersByTime(50_000);
+      recordQueueFull("traces", 4);
+      recordExportSuccess("traces");
+      vi.advanceTimersByTime(50_000);
+      recordExportSuccess("traces");
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0]?.[0]).toMatch(
+        /^The export queue is full and dropping spans \(3 so far\).*export\.queue\.maxQueueSize/,
+      );
+      expect(info).not.toHaveBeenCalled();
+      expect(getExportStatus().degraded).toBe(true);
+
+      // A minute without a drop: healthy again, also before the next export.
+      vi.advanceTimersByTime(10_000);
+      expect(getExportStatus()).toMatchObject({
+        degraded: false,
+        traces: { dropping: false, dropped: 7 },
+      });
+      recordExportSuccess("traces");
+      recordExportSuccess("traces");
+      expect(info.mock.calls).toEqual([
+        ["The export queue stopped dropping spans; 7 were dropped."],
+      ]);
+
+      recordQueueFull("traces", 1);
+      recordExportSuccess("traces");
+      expect(warn).toHaveBeenCalledTimes(2); // a new episode
+    });
+
+    it("leaves an outage to the failing warning, whose recovery line counts every drop", () => {
+      activateExport("traces");
+      recordQueueFull("traces", 2);
+      recordExportFailure("traces", { reason: "timeout", httpStatus: null });
+      recordQueueFull("traces", 5);
+      expect(getExportStatus().traces).toMatchObject({
+        state: "failing",
+        dropping: true,
+      });
+      recordExportSuccess("traces");
+      recordExportSuccess("traces");
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0]?.[0]).toContain("are failing (timeout");
+      expect(info).toHaveBeenCalledTimes(1);
+      expect(info.mock.calls[0]?.[0]).toContain("7 spans were dropped");
+      expect(getExportStatus().degraded).toBe(false);
+    });
+
+    it("other drops are counted but are not a full queue; an inactive signal is never dropping", () => {
+      recordQueueFull("logs", 1);
+      expect(getExportStatus().logs).toMatchObject({
+        dropped: 0,
+        dropping: false,
+      });
+      activateExport("logs");
+      recordExportDropped("logs", 1);
+      recordExportSuccess("logs");
+      expect(getExportStatus()).toMatchObject({
+        degraded: false,
+        logs: { dropped: 1, dropping: false },
+      });
+      expect(warn).not.toHaveBeenCalled();
+      recordQueueFull("logs", 1);
+      deactivateExport("logs");
+      expect(getExportStatus().degraded).toBe(false);
+    });
   });
 
   it("stops a signal with one warning and ignores later results", () => {

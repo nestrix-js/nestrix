@@ -278,6 +278,45 @@ describe("export status with Nestrix's own pipeline", () => {
     await host.provider.shutdown();
   });
 
+  it("#109: a queue that overflows while exports succeed gives one warning and a degraded status", async () => {
+    sink.delay["/v1/traces"] = 100;
+    const baseUrl = await boot({
+      metrics: false,
+      export: {
+        otlp: { endpoint: sink.base, timeoutMillis: 5000 },
+        queue: {
+          maxQueueSize: 2,
+          maxExportBatchSize: 1,
+          scheduledDelayMillis: 20,
+        },
+      },
+    });
+    await sendAll(
+      baseUrl,
+      Array.from({ length: 40 }, () => "/m/ok/1"),
+      8,
+    );
+    await expect
+      .poll(() => warn.mock.calls.length, { timeout: 5000 })
+      .toBeGreaterThan(0);
+    // More exports, no more lines.
+    const exported = sink.count("/v1/traces");
+    await sendAll(baseUrl, ["/m/ok/1", "/m/ok/1"], 1);
+    await expect
+      .poll(() => sink.count("/v1/traces"), { timeout: 5000 })
+      .toBeGreaterThan(exported);
+    expect(warn.mock.calls.map((c) => String(c[0]))).toEqual([
+      expect.stringMatching(/^The export queue is full and dropping spans \(/),
+    ]);
+    const status = getExportStatus();
+    expect(status.degraded).toBe(true);
+    expect(status.traces).toMatchObject({
+      state: "ok",
+      dropping: true,
+      consecutiveFailures: 0,
+    });
+  });
+
   it("#21: log export failures are reported for logs", async () => {
     sink.status["/v1/logs"] = 403;
     await boot({ logs: { export: true }, metrics: false });

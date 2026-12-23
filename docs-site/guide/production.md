@@ -71,6 +71,8 @@ Two things about those levers, in the apps:
 - Sampling with `sampling.keepErrors` (the default) spares the server more than the app's CPU: a request the ratio leaves out is still followed until it ends, in case it fails. Its plain method calls are held as small records, its queries, outgoing calls and the methods around them as full spans.
 - Leaving out what is called most and takes microseconds is a lever beside sampling and retention, and lowers both. Find it on the Classes page, sorted by calls; then set `methods.minDurationMs` (`0.05` is a good first value), or name the class in `methods.exclude`. `integrations.pg.transactions: false` does the same for `BEGIN` and `COMMIT`.
 
+If an app logs that its export queue is full, spans are lost before they reach the server: see [Sizing the export queue](/guide/logs-and-metrics#sizing-the-export-queue).
+
 Disk grows in daily steps and shrinks at once when a partition is dropped; PostgreSQL returns the space of a dropped partition to the file system, so the size you watch is `pg_database_size`, not what is in use inside a table.
 
 ## PostgreSQL

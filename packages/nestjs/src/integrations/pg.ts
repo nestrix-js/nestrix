@@ -42,7 +42,8 @@
  * that caller; a callback is still run in the caller's context, as when it had a span.
  *
  * Transaction control (D-119): with `transactions: false`, a statement that only controls a
- * transaction gets a span only when it fails, from its start to the failure.
+ * transaction gets a span only when it fails, from its start to the failure. So does a `BEGIN` sent
+ * in one query with the `set_config()` or `SET LOCAL` that row-level security needs (D-124).
  *
  * Pool wait (issue #38, D-98) is measured by a third wrapper, on `Pool.prototype.connect`
  * (pg-pool.ts): a histogram and connection-count metrics, and a `pg.pool.connect` span above a
@@ -107,11 +108,23 @@ let rootSpans = false;
 /** `integrations.pg.transactions` of the first installation (D-119). */
 let transactions = true;
 
-/** One statement that only controls a transaction; a second statement after `;` does not match. */
-const TRANSACTION_CONTROL =
-  /^\s*(?:begin|start\s+transaction|set\s+transaction|commit|end|rollback|abort|savepoint|release)\b[^;]*(?:;\s*)?$/i;
+/**
+ * Statements that only control a transaction: the first is `BEGIN`, `COMMIT` or the like, each
+ * further one that, `SET LOCAL`, or a `SELECT` of nothing but `set_config()` with literal
+ * arguments. No part matches across a `;`, so a statement that reads or writes data is always seen
+ * as one of its own and does not match; a `;` inside a literal only keeps the span.
+ */
+const TRANSACTION_CONTROL = (() => {
+  const control =
+    "(?:begin|start\\s+transaction|set\\s+transaction|commit|end|rollback|abort|savepoint|release)\\b[^;]*";
+  const literal = "'(?:[^';\\\\]|'')*'(?:::\\w+)?";
+  const setConfig = `(?:pg_catalog\\.)?set_config\\s*\\(\\s*${literal}\\s*,\\s*${literal}\\s*,\\s*(?:true|false)\\s*\\)(?:\\s+as\\s+\\w+)?\\s*`;
+  const further = `(?:${control}|set\\s+local\\b[^;]*|select\\s+${setConfig}(?:,\\s*${setConfig})*)`;
+  return new RegExp(`^\\s*${control}(?:;\\s*${further})*(?:;\\s*)?$`, "i");
+})();
 
-function isTransactionControl(config: unknown): boolean {
+/** Exported for tests. */
+export function isTransactionControl(config: unknown): boolean {
   const text = textOf(config);
   return typeof text === "string" && TRANSACTION_CONTROL.test(text);
 }
