@@ -48,3 +48,4 @@ The heading counts them ("One route is failing. Two could be faster."). With non
 - The buttons for errors open the full list, the one errors view that reads the route from a link.
 - The errors and queries behind the list are read every 10 seconds, the number beside Errors every 30: both come from stored traces, which cost more than the counters.
 - The profiler's instance table lost two columns to the menu's width: the version is under the service, "last seen" under the instance.
+- `routeTimes` counts every span of the traces whose root matches the service and environment filter, as the request list does; the overview's own `timeByKind` counts the filtered spans. On the server a list page splits at most 100,000 stored spans (rows past that have no `timeByKind`), and a failed split query leaves the field out.

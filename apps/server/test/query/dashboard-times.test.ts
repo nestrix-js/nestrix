@@ -4,12 +4,14 @@
  * embedded dashboard.
  */
 import "reflect-metadata";
+import { Logger } from "@nestjs/common";
 import type {
   OverviewResponse,
   QueryStatsResponse,
   TraceListResponse,
 } from "@nestrix-js/protocol";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { STORAGE_POOL } from "../../src/storage/storage.module.js";
 import { PostgresIngestSink } from "../../src/storage/writer.js";
 import {
   batch,
@@ -146,6 +148,105 @@ describe.skipIf(noDatabase)(`dashboard times ${skipReason}`, () => {
       method: "GET",
       route: "/items/:id",
     });
+  });
+
+  it("counts a called service's time in the caller's route", async () => {
+    const span_ = (
+      spanId: number,
+      parent: number | undefined,
+      kind: "server" | "client",
+      durationMs: number,
+      attributes: Record<string, string>,
+    ) =>
+      span({
+        traceId: tid(500),
+        spanId: sid(spanId),
+        ...(parent === undefined ? {} : { parentSpanId: sid(parent) }),
+        kind,
+        startMs: AT + spanId - 500,
+        durationMs,
+        attributes,
+      });
+    const get = (route: string) => ({
+      "http.request.method": "GET",
+      "http.route": route,
+    });
+    await write("web", [
+      span_(500, undefined, "server", 1000, get("/checkout")),
+      span_(501, 500, "client", 990, get("/pay")),
+    ]);
+    await write("pay", [
+      span_(502, 501, "server", 987, get("/pay")),
+      span_(503, 502, "client", 950, { "db.system.name": "postgresql" }),
+    ]);
+    const split = { db: 950, "http-out": 3, other: 47 };
+    expect(await timeOf(500)).toEqual(split);
+    for (const q of ["", "?service=web"]) {
+      const r = await server.json<OverviewResponse>(`/api/v1/overview${q}`);
+      expect(
+        r.routeTimes?.find((t) => t.route === "/checkout")?.timeByKind,
+      ).toEqual(split);
+    }
+    // The overview's own time by kind stays on the service's spans.
+    const web = await server.json<OverviewResponse>(
+      "/api/v1/overview?service=web",
+    );
+    expect(
+      web.timeByKind.filter((k) => k.ms > 0).map((k) => [k.key, k.ms]),
+    ).toEqual([
+      ["http-out", 3],
+      ["other", 10],
+    ]);
+    // The called service roots no trace, so it has no route of its own here.
+    const pay = await server.json<OverviewResponse>(
+      "/api/v1/overview?service=pay",
+    );
+    expect(pay.routeTimes).toEqual([]);
+  });
+
+  it("leaves the split off the rows that do not fit the page's span budget", async () => {
+    await write("big", [
+      root(600, AT + 9000, 10),
+      root(601, AT + 9000, 10),
+      root(602, AT + 9000, 10),
+    ]);
+    // The bound reads the stored count, so the count stands in for the spans.
+    await testDb.pool.query(
+      "UPDATE traces SET span_count = 60000 WHERE trace_id = ANY($1)",
+      [[tid(600), tid(601)]],
+    );
+    const items = (
+      await server.json<TraceListResponse>("/api/v1/traces?service=big")
+    ).items;
+    // Newest first: 602 is small, 601 takes 60,000 of the budget, 600 no longer fits.
+    expect(items.map((i) => i.timeByKind)).toEqual([
+      { other: 10 },
+      { other: 10 },
+      undefined,
+    ]);
+  });
+
+  it("answers the list without the split when its query fails", async () => {
+    const pool = server.app.get(STORAGE_POOL);
+    const real = pool.query.bind(pool);
+    const warn = vi.spyOn(Logger.prototype, "warn");
+    const query = vi
+      .spyOn(pool, "query")
+      .mockImplementation(((text: string, values: unknown[]) =>
+        text.includes("AS child_ns")
+          ? Promise.reject(new Error("canceled"))
+          : real(text, values)) as never);
+    try {
+      const r = await server.json<TraceListResponse>("/api/v1/traces");
+      expect(r.items.length).toBeGreaterThan(0);
+      expect(r.items.every((i) => i.timeByKind === undefined)).toBe(true);
+      expect(warn).toHaveBeenCalledWith(
+        "trace list answered without timeByKind: canceled",
+      );
+    } finally {
+      query.mockRestore();
+      warn.mockRestore();
+    }
   });
 
   it("keeps at most 50 routes, most time first", async () => {

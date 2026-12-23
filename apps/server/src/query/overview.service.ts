@@ -220,9 +220,10 @@ export class OverviewService {
 
   /**
    * Own time (duration minus the children's) of spans started in `[fromMs, toMs)`, by what
-   * decides their kind. With `routes`, the same scan also sums the spans of the HTTP traces whose
-   * root started there, per route; their spans may start a little before (another host's clock),
-   * so the scan reaches back by the skew and marks what starts inside the window.
+   * decides their kind. With `routes`, the same scan also sums, per route, every span of the HTTP
+   * traces whose root is in the scope and started there, whichever service the span is from (as the
+   * trace list does). Such spans may start a little before the window (another host's clock), so
+   * the scan reaches back by the skew; `counted` marks what the kinds themselves take.
    */
   private async kindRows(
     fromMs: number,
@@ -236,10 +237,13 @@ export class OverviewService {
     // A child may start a little before its parent (another host's clock), so children are bounded
     // by the window's start less a minute of skew, which still lets Postgres skip older partitions.
     const skewFrom = p.add(new Date(fromMs - SKEW_MS));
+    const spanScope = scopeSql(scope, p.add, "s");
+    const inScope = spanScope.length === 0 ? "true" : spanScope.join(" AND ");
     const where = [
       `s.start_time >= ${routes ? skewFrom : from}`,
       `s.start_time < ${to}`,
-      ...scopeSql(scope, p.add, "s"),
+      // With routes, a span outside the scope is read when its trace's root is inside it.
+      routes ? `(t.trace_id IS NOT NULL OR ${inScope})` : inScope,
     ];
     // The traces the routes are read from: HTTP roots of the scope that started in the window.
     const rootsOf = (add: Params["add"]) =>
@@ -255,7 +259,7 @@ export class OverviewService {
     const rows = await this.rows<WindowKindSqlRow>(
       `WITH win AS (
          SELECT s.trace_id, s.span_id, s.kind, s.attributes, s.class_name, s.duration_ns,
-                s.start_time >= ${from} AS counted,
+                s.start_time >= ${from} AND ${inScope} AS counted,
                 ${routes ? `t.http_method AS method, CASE WHEN t.trace_id IS NOT NULL THEN ${route} END AS route` : "NULL::text AS method, NULL::text AS route"}
            FROM spans s
            ${routes ? `LEFT JOIN traces t ON t.trace_id = s.trace_id AND ${rootsOf(p.add)}` : ""}
