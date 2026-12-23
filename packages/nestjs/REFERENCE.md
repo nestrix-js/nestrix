@@ -187,7 +187,7 @@ export class AppModule {}
 
 With `enabled: true` the dashboard is served in any environment to requests that pass `auth`, and to nobody else. There is no loopback or `NODE_ENV` check. `enabled: true` without `auth` leaves the dashboard off, logs an error and starts the app. So does any invalid `ui` value (a path with a forbidden character, a token under 32 characters, both `token` and `authorize`): unlike the other options, `ui` never throws at startup.
 
-**`auth: { token }`.** At least 32 characters; `openssl rand -base64 32` makes a good one. It is compared in constant time.
+**`auth: { token }`.** At least 32 characters; `openssl rand -hex 32` makes a good one (a base64 token can contain `+`, which breaks the login link unless you write it as `%2B`). It is compared in constant time.
 
 - Tools send `Authorization: Bearer <token>` on each request.
 - Browsers open `https://your-host/_nestrix/auth?token=<token>` once. Nestrix sets a session cookie (`nestrix_auth_<port>`, `HttpOnly`, `SameSite=Strict`, `Secure` unless the request came from loopback) and redirects to the dashboard. **That link puts the token in the URL, so it lands in the access logs of every proxy and load balancer it passes through and in the browser's history.** Prefer the `Authorization` header for tools, open the link only over a connection whose logs you control, and rotate the token if it leaked. The cookie value is salted per process, so it stops working after a restart.

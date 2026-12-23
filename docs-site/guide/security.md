@@ -33,7 +33,7 @@ NestrixModule.forRoot({
 
 With `enabled: true` the dashboard is served in any environment to requests that pass `auth`, and to nobody else. There is no loopback or `NODE_ENV` check. `enabled: true` without `auth` leaves the dashboard off, logs an error and starts the app. So does any invalid `ui` value: unlike other options, `ui` never throws at startup.
 
-**`auth: { token }`.** At least 32 characters (`openssl rand -base64 32`), compared in constant time. Tools send `Authorization: Bearer <token>`. Browsers open `https://your-host/_nestrix/auth?token=<token>` once and get a session cookie (`HttpOnly`, `SameSite=Strict`, `Secure` unless the request came from loopback). That link puts the token in the URL, so it lands in proxy logs and browser history: prefer the header for tools, and rotate the token if it leaked.
+**`auth: { token }`.** At least 32 characters (`openssl rand -hex 32`), compared in constant time. Tools send `Authorization: Bearer <token>`. Browsers open `https://your-host/_nestrix/auth?token=<token>` once and get a session cookie (`HttpOnly`, `SameSite=Strict`, `Secure` unless the request came from loopback). That link puts the token in the URL, so it lands in proxy logs and browser history: prefer the header for tools, and rotate the token if it leaked.
 
 **`auth: { authorize(request) }`.** Called for every dashboard request with the raw adapter request, **before any Nest guard has run**, so `request.user` is not populated: read the headers or cookies yourself. Only `true` allows. A throw, a rejection, any other value or no answer within 10 seconds denies.
 

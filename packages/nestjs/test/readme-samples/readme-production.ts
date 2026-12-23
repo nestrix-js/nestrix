@@ -11,5 +11,6 @@ import { NestrixModule } from "../../src/index.js";
       },
     }),
   ],
+  // ...your own controllers and providers
 })
 export class AppModule {}

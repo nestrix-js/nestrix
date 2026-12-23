@@ -6,13 +6,17 @@ See what your NestJS app is doing: every request, the code and queries it ran, a
 
 ## Quick start
 
+New Nest projects can come with `@nestjs/observe` already set up. Remove it first, from `package.json`, `app.module.ts` and `main.ts`: two tracing tools in one app get in each other's way.
+
 **1. Install**
 
 ```bash
 npm install @nestrix-js/nestjs @nestrix-js/ui @opentelemetry/api@~1.10.0
 ```
 
-**2. Add the module** to `app.module.ts`, next to your own controllers and providers
+Keep the `~1.10.0`: Nestrix needs that version.
+
+**2. Add the module** to your `app.module.ts`
 
 ```ts
 import { Module } from "@nestjs/common";
@@ -20,11 +24,12 @@ import { NestrixModule } from "@nestrix-js/nestjs";
 
 @Module({
   imports: [NestrixModule.forRoot({ serviceName: "my-api" })],
+  // ...your own controllers and providers
 })
 export class AppModule {}
 ```
 
-**3. Turn on tracing for your own classes** in `main.ts`
+**3. Add `instrument`** to your `main.ts`, so your own classes are traced too
 
 ```ts
 import { NestFactory } from "@nestjs/core";
@@ -34,7 +39,7 @@ import { AppModule } from "./app.module.js";
 const app = await NestFactory.create(AppModule, {
   instrument: NestrixInstrument,
 });
-await app.listen(3000);
+await app.listen(process.env.PORT ?? 3000);
 ```
 
 **4. Start your app** and open the link it logs
@@ -43,9 +48,7 @@ await app.listen(3000);
 Nestrix dashboard: http://localhost:3000/_nestrix/auth?token=...
 ```
 
-Send your app a few requests and they show up. That's it.
-
-> New Nest projects can come with another tracing tool already set up, such as `@nestjs/observe`. Remove it first: two of them in one app get in each other's way.
+Send your app a few requests and they show up. That's it. (The log also says that OTLP export is off. That's normal: it means nothing is sent outside your app.)
 
 ## What you see
 
@@ -54,7 +57,7 @@ Send your app a few requests and they show up. That's it.
 - **Slow routes and slow queries,** including the same query repeated in a loop (N+1).
 - **Log lines next to the request** that wrote them, once you [use Nestrix's logger](packages/nestjs/REFERENCE.md#logs).
 
-The dashboard is open only on your own machine until you [turn it on for production](packages/nestjs/README.md#use-the-dashboard-in-production). Request bodies and query values are never recorded by default.
+The dashboard is open only on your own machine until you [turn it on for production](packages/nestjs/README.md#use-the-dashboard-in-production). Request bodies and the values passed to your database queries are not recorded by default.
 
 Already have Jaeger, Grafana, Datadog or another OpenTelemetry backend? [Send your traces there](packages/nestjs/README.md#send-traces-to-jaeger-grafana-datadog) instead, or as well.
 

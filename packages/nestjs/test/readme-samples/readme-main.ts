@@ -5,4 +5,4 @@ import { AppModule } from "./for-root.js";
 const app = await NestFactory.create(AppModule, {
   instrument: NestrixInstrument,
 });
-await app.listen(3000);
+await app.listen(process.env.PORT ?? 3000);
