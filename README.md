@@ -1,4 +1,4 @@
-# Nestrix
+# <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/logo-dark.svg"><img src="docs/images/logo-light.svg" width="30" height="30" alt=""></picture> Nestrix
 
 See what your NestJS app is doing: every request, the code and queries it ran, and where the time went. The dashboard runs inside your own app. No account, no extra server.
 

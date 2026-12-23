@@ -191,9 +191,29 @@ export interface TraceSummary {
   release?: string;
   /** `user.id` of the root span, when the app's `user` option recorded one. */
   user?: string;
+  /** Where the trace's time went, over its stored spans. Absent from older backends (D-121). */
+  timeByKind?: TimeByKind;
   /** Opaque paging cursor of this item. */
   cursor: string;
 }
+
+/**
+ * What a span's own time is counted under: `db`, `http-out`, `redis`, `messaging`, `app` (Nest
+ * handlers, methods, enhancers) or `other`.
+ */
+export type TimeKind =
+  | "db"
+  | "http-out"
+  | "redis"
+  | "messaging"
+  | "app"
+  | "other";
+
+/**
+ * Own time (a span's duration minus its direct children's, never below 0) per kind, ms. A kind
+ * without time is absent. Children that ran in parallel can make the sum exceed the duration.
+ */
+export type TimeByKind = Partial<Record<TimeKind, number>>;
 
 /** What started a trace; see `TraceSummary.type`. */
 export type TraceType = "http" | "job" | "scheduled" | "other";

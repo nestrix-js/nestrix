@@ -1,6 +1,7 @@
 import type { Server } from "node:http";
 import type { ProfileSummary, TraceResponse } from "@nestrix-js/protocol";
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { openMoreFilters } from "./helpers.ts";
 import type { MockApi } from "./mock-api.ts";
 import { degraded } from "./mock-overview.ts";
 import { richProfile } from "./mock-rich-profile.ts";
@@ -216,6 +217,7 @@ test("one style for errors: the Overview and the request timeline use the kit st
 
   mock.failing.add("traces/timeline");
   await page.goto(url("requests"));
+  await openMoreFilters(page);
   await expect(page.getByTestId("timeline-error")).toContainText(
     "Could not load the timeline.",
   );
@@ -231,8 +233,10 @@ test("the Overview shows skeletons while it loads", async ({ page }) => {
   });
   await page.goto(url(""));
   const loading = page.getByTestId("overview-loading");
-  await expect(loading.getByTestId("skeleton-kpis")).toBeVisible();
+  await expect(loading).toBeVisible();
   await expect(loading).not.toContainText("Loading");
+  // No verdict before every check has answered.
+  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
 });
 
 test("the Overview window is the shared segmented control", async ({

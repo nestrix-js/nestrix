@@ -1,4 +1,4 @@
-# @nestrix-js/mcp
+# <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nestrix-js/nestrix/main/docs/images/logo-dark.svg"><img src="https://raw.githubusercontent.com/nestrix-js/nestrix/main/docs/images/logo-light.svg" width="30" height="30" alt=""></picture> @nestrix-js/mcp
 
 An [MCP](https://modelcontextprotocol.io) server that lets an AI assistant (Claude Code, Claude Desktop, Cursor and others) read what your NestJS app is doing through [Nestrix](https://github.com/nestrix-js/nestrix): requests as traces, errors, per-route and per-class statistics, and what the app calls. It is a small program the assistant starts over stdio. It talks HTTP to Nestrix and runs nothing inside your app.
 

@@ -20,6 +20,7 @@ import type {
   ProfileRunning,
   ProfileSummary,
   QuerySort,
+  QueryStatsResponse,
   RemoteProfileDetail,
   RemoteProfileSummary,
   RouteCompareResponse,
@@ -210,6 +211,8 @@ export class MockApi {
   errors = new ErrorStore(() => this.epoch);
   /** When set, `errors/groups` answers with this for the asked window; empty groups otherwise. */
   errorGroups: ((windowMinutes: number) => ErrorGroupsResponse) | null = null;
+  /** When set, `queries` answers with this for the asked window instead of the generated data. */
+  queryStats: ((windowMinutes: number) => QueryStatsResponse) | null = null;
   /** When set, `errors/insights` answers with this; an empty grid and no releases otherwise. */
   errorInsights: (() => ErrorInsightsResponse) | null = null;
   /** When set, `routes` answers with this for the asked window instead of the stub. */
@@ -330,6 +333,7 @@ export class MockApi {
     this.requests = [];
     this.routeStats = null;
     this.errorGroups = null;
+    this.queryStats = null;
     this.errorInsights = null;
     this.routeHistogram = null;
     this.routeCompare = null;
@@ -409,6 +413,8 @@ export class MockApi {
         hasJob: override.type === "job",
         release: seq % 2 === 0 ? "1.4.2" : "1.4.1",
         ...(seq % 3 === 0 ? { user: `u-${seq % 10}` } : {}),
+        // Every fourth request has no times, as from a backend that does not send them.
+        ...(seq % 4 === 0 ? {} : { timeByKind: { db: seq % 7, app: 2 } }),
         cursor: this.cursor(seq),
         ...(environment === undefined ? {} : { environment }),
         ...override,
@@ -495,10 +501,12 @@ export class MockApi {
       case "queries":
         return {
           status: 200,
-          body: generatedQueries(
-            windowOf(query),
-            (query.get("sort") ?? "total") as QuerySort,
-          ),
+          body:
+            this.queryStats?.(windowOf(query)) ??
+            generatedQueries(
+              windowOf(query),
+              (query.get("sort") ?? "total") as QuerySort,
+            ),
         };
       case "runtime":
         return this.runtimeAvailable && this.mode === "embedded"

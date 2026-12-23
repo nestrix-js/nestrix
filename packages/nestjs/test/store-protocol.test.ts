@@ -22,6 +22,8 @@ const same: [
   Equals<Mirror.SpanRecord, Protocol.SpanRecord>,
   Equals<Mirror.PagedResponse, Protocol.PagedResponse>,
   Equals<Mirror.TraceSummary, Protocol.TraceSummary>,
+  Equals<Mirror.TimeKind, Protocol.TimeKind>,
+  Equals<Mirror.TimeByKind, Protocol.TimeByKind>,
   Equals<Mirror.TraceType, Protocol.TraceType>,
   Equals<Mirror.TraceListResponse, Protocol.TraceListResponse>,
   Equals<Mirror.TraceResponse, Protocol.TraceResponse>,
@@ -59,6 +61,8 @@ const same: [
   Equals<Mirror.TraceLogRecord, Protocol.TraceLogRecord>,
   Equals<Mirror.TraceLogsResponse, Protocol.TraceLogsResponse>,
 ] = [
+  true,
+  true,
   true,
   true,
   true,

@@ -5,33 +5,21 @@
  */
 import type { OverviewResponse, OverviewStatusMix } from "@nestrix-js/protocol";
 import { windowCoverage } from "../stats/route-insights.js";
-import { BUCKET_MS, type RouteStatistics } from "../stats/route-stats.js";
+import {
+  BUCKET_MS,
+  type RouteStatistics,
+  UNMATCHED_ROUTE,
+} from "../stats/route-stats.js";
 import { buildDependencies } from "../store/dependencies.js";
 import type { SpanRecord } from "../store/protocol-types.js";
 import { isErrorSpan, statusCodeOf, type TraceStore } from "../store/store.js";
-import { computeOverview, type KindRow, type SpanFacts } from "./compute.js";
-
-const str = (a: SpanRecord["attributes"], key: string): string | undefined => {
-  const v = a[key];
-  return typeof v === "string" && v !== "" ? v : undefined;
-};
-
-/** The facts `timeKeyOf` decides on, from a stored span. */
-export function factsOf(span: SpanRecord): SpanFacts {
-  const a = span.attributes;
-  return {
-    kind: span.kind,
-    dbSystem: (str(a, "db.system.name") ?? str(a, "db.system"))?.toLowerCase(),
-    messaging: str(a, "messaging.system") !== undefined,
-    http:
-      str(a, "http.request.method") !== undefined ||
-      str(a, "http.method") !== undefined ||
-      str(a, "url.full") !== undefined,
-    nest:
-      str(a, "nestrix.class") !== undefined ||
-      str(a, "nestrix.component") !== undefined,
-  };
-}
+import {
+  computeOverview,
+  type KindRow,
+  type RouteKinds,
+  type SpanFacts,
+} from "./compute.js";
+import { factsOf, ownTimes } from "./facts.js";
 
 const factsKey = (f: SpanFacts): string =>
   [f.kind, f.dbSystem ?? "", f.messaging, f.http, f.nest].join("\u0000");
@@ -86,6 +74,25 @@ export function buildEmbeddedOverview(
   const current = new KindSums();
   const previous = new KindSums();
   const firstSeen = new Map<string, number>();
+  const routes = new Map<
+    string,
+    { method: string; route: string; traces: number; sums: KindSums }
+  >();
+  /** The sums of the root's route, as `RouteStats` names it; none for a root that is no HTTP request. */
+  const routeSums = (root: SpanRecord): KindSums | undefined => {
+    const method = root.attributes["http.request.method"];
+    if (root.kind !== "server" || typeof method !== "string") return;
+    const route = root.attributes["http.route"];
+    const name = typeof route === "string" ? route : UNMATCHED_ROUTE;
+    const key = `${method}\u0000${name}`;
+    let r = routes.get(key);
+    if (r === undefined) {
+      r = { method, route: name, traces: 0, sums: new KindSums() };
+      routes.set(key, r);
+    }
+    r.traces++;
+    return r.sums;
+  };
   try {
     store?.scanMatching({ fromUnixMs: curFromMs, toUnixMs: now }, (root) => {
       const code = statusCodeOf(root);
@@ -104,19 +111,15 @@ export function buildEmbeddedOverview(
         }
       }
       if (root.startTimeUnixMs < prevFromMs) return;
-      const childMs = new Map<string, number>();
-      for (const s of spans) {
-        if (s.parentSpanId === undefined) continue;
-        childMs.set(
-          s.parentSpanId,
-          (childMs.get(s.parentSpanId) ?? 0) + s.durationMs,
-        );
-      }
-      for (const s of spans) {
-        const at = s.startTimeUnixMs;
-        const own = Math.max(0, s.durationMs - (childMs.get(s.spanId) ?? 0));
-        if (at >= curFromMs && at <= now) current.add(s, own);
-        else if (at >= prevFromMs && at < curFromMs) previous.add(s, own);
+      const route =
+        root.startTimeUnixMs >= curFromMs && root.startTimeUnixMs <= now
+          ? routeSums(root)
+          : undefined;
+      for (const { span, ownMs } of ownTimes(spans)) {
+        const at = span.startTimeUnixMs;
+        route?.add(span, ownMs);
+        if (at >= curFromMs && at <= now) current.add(span, ownMs);
+        else if (at >= prevFromMs && at < curFromMs) previous.add(span, ownMs);
       }
     });
   } catch {
@@ -137,6 +140,12 @@ export function buildEmbeddedOverview(
     status,
     kinds: current.values(),
     previousKinds: previous.spans === 0 ? null : previous.values(),
+    routeKinds: [...routes.values()].map(
+      ({ sums, ...r }): RouteKinds => ({
+        ...r,
+        kinds: sums.values(),
+      }),
+    ),
     releases: [...firstSeen.entries()]
       .filter(([, at]) => at >= curFromMs)
       .map(([version, firstSeenUnixMs]) => ({ version, firstSeenUnixMs }))

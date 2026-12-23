@@ -38,6 +38,8 @@ import type { RedactableSpan, RedactHook } from "../options.js";
 import { redactSpan } from "../otel/redaction.js";
 import type { TelemetryDiagnostics } from "../otel/types.js";
 import { SUPPRESS_TRACING_KEY } from "../outbound/rules.js";
+import { timeByKindOf } from "../overview/compute.js";
+import { factsOf, ownTimes } from "../overview/facts.js";
 import { buildRedactedQueryKeys, scrubSpanAttributes } from "../privacy.js";
 import { type CursorKind, decodeCursor, encodeCursor } from "./cursor.js";
 import { droppedSpansOf } from "./dropped-spans.js";
@@ -71,6 +73,7 @@ import type {
   ErrorItem,
   ErrorListResponse,
   SpanRecord,
+  TimeByKind,
   TraceListResponse,
   TraceLogRecord,
   TraceLogsResponse,
@@ -266,6 +269,8 @@ interface TraceEntry {
   hasJob: boolean;
   /** Any span stored so far failed (`isFailedSpan`, D-94). */
   hasErrors: boolean;
+  /** `TraceSummary.timeByKind`, computed when a list first asks; a new span drops it. */
+  timeByKind: TimeByKind | undefined;
   /** Position in the trace list; 0 until listed. */
   seq: number;
   dead: boolean;
@@ -870,6 +875,7 @@ class Store implements TraceStore {
     }
     if (hasSpan(entry, identity.spanId)) return;
     entry.spans.push(record);
+    entry.timeByKind = undefined;
     if (entry.logOnly) {
       entry.logOnly = false;
       this.logOnlyCount--;
@@ -962,6 +968,7 @@ class Store implements TraceStore {
       candidates: [],
       hasJob: false,
       hasErrors: false,
+      timeByKind: undefined,
       seq: 0,
       dead: false,
       errors: [],
@@ -1129,6 +1136,13 @@ class Store implements TraceStore {
       hasErrors: hasErrorsOf(entry),
       cursor: this.cursor("t", entry.seq),
     };
+    entry.timeByKind ??= timeByKindOf(
+      ownTimes(entry.spans).map(({ span, ownMs }) => ({
+        facts: factsOf(span),
+        ms: ownMs,
+      })),
+    );
+    item.timeByKind = entry.timeByKind;
     const method = stringAttr(root, ATTR_METHOD);
     if (method !== undefined) item.method = method;
     const route = stringAttr(root, ATTR_ROUTE);

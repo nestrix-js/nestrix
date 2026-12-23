@@ -5,7 +5,7 @@
  */
 import type { RouteExplainResponse } from "@nestrix-js/protocol";
 import { timeKeyOf } from "../overview/compute.js";
-import { factsOf } from "../overview/embedded.js";
+import { factsOf } from "../overview/facts.js";
 import { ATTR_CLASS, ATTR_METHOD } from "../stats/class-stats.js";
 import { BUCKET_MS } from "../stats/route-stats.js";
 import { targetOf } from "../store/app-map.js";

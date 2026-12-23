@@ -30,6 +30,8 @@ interface Acc {
   traces: number;
   repeatedTraces: number;
   durations: number[];
+  /** The trace that repeated it the most, `startMs` breaking ties. */
+  repeated?: NonNullable<QueryStatement["repeatedIn"]> & { startMs: number };
   /** Slowest first, one entry per trace. */
   examples: { traceId: string; ms: number }[];
 }
@@ -121,7 +123,26 @@ export function buildQueryStats(
       }
       for (const { acc, n, maxMs } of inTrace.values()) {
         acc.traces++;
-        if (n >= REPEAT_THRESHOLD) acc.repeatedTraces++;
+        if (n >= REPEAT_THRESHOLD) {
+          acc.repeatedTraces++;
+          const best = acc.repeated;
+          const startMs = root.startTimeUnixMs;
+          if (
+            best === undefined ||
+            n > best.times ||
+            (n === best.times && startMs > best.startMs)
+          ) {
+            const method = text(root.attributes["http.request.method"]);
+            const route = text(root.attributes["http.route"]);
+            acc.repeated = {
+              traceId,
+              times: n,
+              startMs,
+              ...(method === undefined ? {} : { method }),
+              ...(route === undefined ? {} : { route }),
+            };
+          }
+        }
         acc.examples.push({ traceId, ms: maxMs });
         acc.examples.sort((a, b) => b.ms - a.ms);
         if (acc.examples.length > MAX_EXAMPLES)
@@ -131,7 +152,13 @@ export function buildQueryStats(
   } catch {
     // Answer with what was gathered.
   }
+  const repeatedIn = (a: Acc) => {
+    if (a.repeated === undefined) return {};
+    const { startMs: _, ...rest } = a.repeated;
+    return { repeatedIn: rest };
+  };
   const queries: QueryStatement[] = [...all.values()].map((a) => ({
+    ...repeatedIn(a),
     statement: a.statement,
     system: a.system,
     kind: CACHE_SYSTEMS.has(a.system.toLowerCase()) ? "cache" : "database",

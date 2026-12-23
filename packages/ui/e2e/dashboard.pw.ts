@@ -1,6 +1,7 @@
 import type { Server } from "node:http";
 import { expect, test } from "@playwright/test";
 import {
+  openMoreFilters,
   recordViolations,
   requestRows,
   rowTraceIds,
@@ -72,6 +73,7 @@ for (const entry of [`${BASE_PATH}/`, BASE_PATH]) {
 
     // Portals: popovers and hover cards position with style properties, which the CSP
     // allows through the CSSOM; opening them must not raise a violation.
+    await openMoreFilters(page);
     await page.getByRole("button", { name: "Status filter" }).click();
     await expect(
       page.getByRole("option", { name: "error", exact: true }),
@@ -124,6 +126,7 @@ test("nuqs reads and writes search params inside the hash URL", async ({
   expect(await page.evaluate(() => location.search)).toBe("");
 
   // A second param next to it, set through the faceted filter.
+  await openMoreFilters(page);
   await page.getByRole("button", { name: "Status filter" }).click();
   await page.getByRole("option", { name: "error", exact: true }).click();
   await page.keyboard.press("Escape");

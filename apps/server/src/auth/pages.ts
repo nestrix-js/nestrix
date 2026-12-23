@@ -22,7 +22,9 @@ export const LOGIN_CSS = `:root{color-scheme:light dark;--background:oklch(1 0 0
 body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:1rem;background:var(--background);color:var(--foreground);-webkit-font-smoothing:antialiased}
 main{width:min(24rem,100%);background:var(--card);border:1px solid var(--border);border-radius:.75rem;padding:2rem 1.75rem;box-shadow:0 1px 2px oklch(0 0 0 / 6%),0 8px 24px oklch(0 0 0 / 6%)}
 .brand{display:flex;align-items:center;gap:.5rem;margin:0 0 1.5rem}
-.mark{width:1.25rem;height:1.25rem;flex:none;color:var(--info)}
+.mark{width:1.25rem;height:1.25rem;flex:none}
+.mark .inner{fill:#1d6fe0}
+@media (prefers-color-scheme:dark){.mark .inner{fill:#5aa2ff}}
 h1{font-size:1rem;font-weight:600;letter-spacing:-.01em;margin:0}
 h2{font-size:1.25rem;font-weight:600;letter-spacing:-.01em;margin:0 0 .25rem}
 .lead{margin:0 0 1.25rem;color:var(--muted-foreground)}
@@ -46,8 +48,8 @@ p{font-size:.875rem;line-height:1.5;margin:0}
 .hint{margin-top:1.25rem;font-size:.75rem;color:var(--muted-foreground)}
 `;
 
-// The dashboard header's mark: lucide's Activity icon, drawn the same way, inline because the CSP allows no images.
-const MARK = `<svg class="mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg>`;
+// The dashboard's mark (`packages/ui/app/components/logo.tsx`), inline because the CSP allows no images.
+const MARK = `<svg class="mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><path d="M5.5 28V15.5a10.5 10.5 0 0 1 21 0V28" fill="none" stroke="currentColor" stroke-width="5"/><path class="inner" d="M11.5 28V16a4.5 4.5 0 0 1 9 0v12z"/></svg>`;
 
 const ALERT_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>`;
 

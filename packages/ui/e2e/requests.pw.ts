@@ -41,15 +41,15 @@ test("list rendering: every column of a row, newest first", async ({
   // seq 120: GET /orders, a 500 (error), 5 + (120 * 7 % 300) = 245 ms, 1 span.
   const cells = first.locator("td");
   await expect(cells.nth(0)).toHaveText(/now|ago/);
-  await expect(cells.nth(1)).toHaveText("GET");
-  await expect(cells.nth(2)).toHaveText("/orders");
-  await expect(cells.nth(3)).toHaveText("500");
+  await expect(cells.nth(1)).toHaveText("GET /orders");
+  await expect(cells.nth(2)).toHaveText("Failed 500");
   await expect(cells.nth(4)).toHaveText("245 ms");
   await expect(cells.nth(5)).toHaveText("1");
-  await expect(cells.nth(6)).toHaveText("error");
   expect((await rowTraceIds(page))[0]).toBe(idOf(120));
-  // seq 119 is newer-than-120's neighbour: not an error, not a 4xx.
-  await expect(requestRows(page).nth(1).locator("td").nth(6)).toHaveText("-");
+  // seq 119 is not an error, and nothing failed inside it.
+  await expect(requestRows(page).nth(1).locator("td").nth(2)).toHaveText(
+    "Not found 404",
+  );
   expect(problems).toEqual([]);
 });
 

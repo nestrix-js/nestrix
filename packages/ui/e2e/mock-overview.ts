@@ -3,10 +3,13 @@
 // not kept. Hand-built, so a test can say exactly what it expects on screen.
 
 import type {
+  ErrorGroup,
+  ErrorGroupsResponse,
   Insight,
   OverviewResponse,
   OverviewSeriesPoint,
   OverviewTotals,
+  QueryStatsResponse,
   RouteCompareResponse,
   RouteStatsResponse,
 } from "@nestrix-js/protocol";
@@ -121,6 +124,20 @@ export function degraded(
       { key: "other", ms: 3_000, share: 0.03, previousShare: 0.03 },
       { key: "messaging", ms: 0, share: 0, previousShare: null },
     ],
+    routeTimes: [
+      {
+        method: "POST",
+        route: "/orders",
+        traces: 190,
+        timeByKind: { db: 41_000, "http-out": 9000, app: 5000 },
+      },
+      {
+        method: "GET",
+        route: "/products/:id",
+        traces: 400,
+        timeByKind: { db: 7000, app: 2000, other: 500 },
+      },
+    ],
     attention: [
       insight({
         id: "route-latency:POST /orders",
@@ -173,6 +190,73 @@ export function degraded(
           params: { method: "GET", route: "/products/:id" },
         },
       }),
+    ],
+  };
+}
+
+/** What the errors and queries endpoints say of the `degraded` app: one route always fails, one repeats a query. */
+export function degradedErrors(
+  windowMinutes = 15,
+  now = Date.now(),
+): ErrorGroupsResponse {
+  const from = now - windowMinutes * MIN;
+  const group: ErrorGroup = {
+    key: "archive",
+    errorType: "42P01",
+    pattern: "relation <str> does not exist",
+    route: "/reports/archive",
+    count: 26,
+    firstSeenUnixMs: from,
+    lastSeenUnixMs: now,
+    series: [26],
+    services: ["orders"],
+    exampleTraceId: "a".repeat(32),
+    latestMessage: 'relation "archived_orders" does not exist',
+    recent: [],
+    state: "ongoing",
+  };
+  return {
+    windowMinutes,
+    bucketMs: MIN,
+    fromUnixMs: from,
+    toUnixMs: now,
+    groups: [group],
+  };
+}
+
+export const REPEATED_TRACE_ID = "c".repeat(32);
+
+export function degradedQueries(
+  windowMinutes = 15,
+  now = Date.now(),
+): QueryStatsResponse {
+  return {
+    windowMinutes,
+    fromUnixMs: now - windowMinutes * MIN,
+    toUnixMs: now,
+    sampled: true,
+    truncated: false,
+    queries: [
+      {
+        statement: "select * from products where id = $1",
+        system: "postgresql",
+        kind: "database",
+        count: 600,
+        totalMs: 1400,
+        avgMs: 2.3,
+        p95Ms: 5,
+        maxMs: 9,
+        errors: 0,
+        traces: 100,
+        repeatedTraces: 100,
+        repeatedIn: {
+          traceId: REPEATED_TRACE_ID,
+          method: "GET",
+          route: "/products/:id",
+          times: 6,
+        },
+        exampleTraceIds: [REPEATED_TRACE_ID],
+      },
     ],
   };
 }
@@ -296,6 +380,7 @@ export function routeAnswers(now = Date.now()): {
     ["POST", "/orders", 1920, 412, 680, 54],
     ["GET", "/products/:id", 4100, 133, 96, 0],
     ["GET", "/search", 3100, 510, 540, 12],
+    ["GET", "/reports/archive", 26, 20, 24, 26],
   ] as const;
   return {
     stats: (windowMinutes) => ({

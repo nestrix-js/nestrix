@@ -8,11 +8,14 @@ import { Inject, Injectable } from "@nestjs/common";
 import type { OverviewResponse, OverviewStatusMix } from "@nestrix-js/protocol";
 import type pg from "pg";
 import { SlosService } from "../slos/slos.service.js";
+import { UNMATCHED_ROUTE } from "../storage/derive.js";
 import { STORAGE_POOL } from "../storage/storage.module.js";
+import { type FactsRow, factsOfRow, factsSql } from "./kind-sql.js";
 import {
   computeOverview,
   type KindRow,
   type MinuteRow,
+  type RouteKinds,
   type SloBurnInput,
   seriesStepMinutes,
 } from "./overview-compute.js";
@@ -34,13 +37,15 @@ class Params {
   };
 }
 
-interface KindSqlRow {
-  kind: string;
-  db_system: string | null;
-  messaging: boolean;
-  http: boolean;
-  nest: boolean;
+interface KindSqlRow extends FactsRow {
   own_ms: number | string;
+}
+
+/** `method` is set on the spans of the current window's HTTP traces, when routes are asked for. */
+interface WindowKindSqlRow extends KindSqlRow {
+  counted: boolean;
+  method: string | null;
+  route: string | null;
 }
 
 @Injectable()
@@ -75,8 +80,8 @@ export class OverviewService {
       minuteRows,
       since,
       status,
-      kinds,
-      previousKinds,
+      { kinds, routeKinds },
+      { kinds: previousKinds },
       releases,
       errorGroups,
       previousErrorGroups,
@@ -93,7 +98,7 @@ export class OverviewService {
       ),
       this.statisticsSince(scope),
       this.statusMix(curFromMs, now + 1, scope),
-      this.kindRows(curFromMs, now + 1, scope),
+      this.kindRows(curFromMs, now + 1, scope, true),
       this.kindRows(prevFromMs, curFromMs, scope),
       this.newReleases(curFromMs, now, scope),
       this.query.errorGroups(windowMinutes, scope, now),
@@ -116,6 +121,7 @@ export class OverviewService {
       status,
       kinds,
       previousKinds: previousKinds.length === 0 ? null : previousKinds,
+      routeKinds,
       releases,
       errorGroups: {
         current: errorGroups.groups,
@@ -212,26 +218,51 @@ export class OverviewService {
     };
   }
 
-  /** Own time (duration minus the children's) of spans started in `[fromMs, toMs)`, by what decides their kind. */
+  /**
+   * Own time (duration minus the children's) of spans started in `[fromMs, toMs)`, by what
+   * decides their kind. With `routes`, the same scan also sums, per route, every span of the HTTP
+   * traces whose root is in the scope and started there, whichever service the span is from (as the
+   * trace list does). Such spans may start a little before the window (another host's clock), so
+   * the scan reaches back by the skew; `counted` marks what the kinds themselves take.
+   */
   private async kindRows(
     fromMs: number,
     toMs: number,
     scope: Scope,
-  ): Promise<KindRow[]> {
+    routes = false,
+  ): Promise<{ kinds: KindRow[]; routeKinds: RouteKinds[] }> {
     const p = new Params();
-    const where = [
-      `s.start_time >= ${p.add(new Date(fromMs))}`,
-      `s.start_time < ${p.add(new Date(toMs))}`,
-    ];
-    where.push(...scopeSql(scope, p.add, "s"));
-    // One pass: the window's spans once, their children summed once per parent. A child may start
-    // a little before its parent (another host's clock), so children are bounded by the window's
-    // start less a minute of skew, which still lets Postgres skip older partitions.
+    const from = p.add(new Date(fromMs));
+    const to = p.add(new Date(toMs));
+    // A child may start a little before its parent (another host's clock), so children are bounded
+    // by the window's start less a minute of skew, which still lets Postgres skip older partitions.
     const skewFrom = p.add(new Date(fromMs - SKEW_MS));
-    const rows = await this.rows<KindSqlRow>(
+    const spanScope = scopeSql(scope, p.add, "s");
+    const inScope = spanScope.length === 0 ? "true" : spanScope.join(" AND ");
+    const where = [
+      `s.start_time >= ${routes ? skewFrom : from}`,
+      `s.start_time < ${to}`,
+      // With routes, a span outside the scope is read when its trace's root is inside it.
+      routes ? `(t.trace_id IS NOT NULL OR ${inScope})` : inScope,
+    ];
+    // The traces the routes are read from: HTTP roots of the scope that started in the window.
+    const rootsOf = (add: Params["add"]) =>
+      [
+        `t.start_time >= ${add(new Date(fromMs))}`,
+        `t.start_time < ${add(new Date(toMs))}`,
+        "t.kind = 'server'",
+        "t.http_method IS NOT NULL",
+        ...scopeSql(scope, add, "t"),
+      ].join(" AND ");
+    const route = `coalesce(t.http_route, '${UNMATCHED_ROUTE}')`;
+    // One pass: the window's spans once, their children summed once per parent.
+    const rows = await this.rows<WindowKindSqlRow>(
       `WITH win AS (
-         SELECT s.trace_id, s.span_id, s.kind, s.attributes, s.class_name, s.duration_ns
+         SELECT s.trace_id, s.span_id, s.kind, s.attributes, s.class_name, s.duration_ns,
+                s.start_time >= ${from} AND ${inScope} AS counted,
+                ${routes ? `t.http_method AS method, CASE WHEN t.trace_id IS NOT NULL THEN ${route} END AS route` : "NULL::text AS method, NULL::text AS route"}
            FROM spans s
+           ${routes ? `LEFT JOIN traces t ON t.trace_id = s.trace_id AND ${rootsOf(p.add)}` : ""}
           WHERE ${where.join(" AND ")}
        ), kids AS (
          SELECT c.trace_id, c.parent_span_id, sum(c.duration_ns) AS child_ns
@@ -241,28 +272,42 @@ export class OverviewService {
             AND c.start_time >= ${skewFrom}
           GROUP BY c.trace_id, c.parent_span_id
        )
-       SELECT s.kind,
-              lower(coalesce(s.attributes->>'db.system.name', s.attributes->>'db.system')) AS db_system,
-              (s.attributes ? 'messaging.system') AS messaging,
-              (s.attributes ?| array['http.request.method', 'http.method', 'url.full']) AS http,
-              (s.class_name IS NOT NULL OR s.attributes ? 'nestrix.component') AS nest,
+       SELECT ${factsSql},
+              s.counted, s.method, s.route,
               (sum(greatest(0, s.duration_ns - coalesce(ch.child_ns, 0)))::float8 / 1e6) AS own_ms
          FROM win s
          LEFT JOIN kids ch ON ch.trace_id = s.trace_id AND ch.parent_span_id = s.span_id
-        GROUP BY 1, 2, 3, 4, 5`,
+        GROUP BY 1, 2, 3, 4, 5, 6, 7, 8`,
       p.values,
     );
-    return rows.map((r) => ({
-      facts: {
-        kind: r.kind,
-        dbSystem:
-          r.db_system === null || r.db_system === "" ? undefined : r.db_system,
-        messaging: r.messaging,
-        http: r.http,
-        nest: r.nest,
-      },
+    const toKindRow = (r: KindSqlRow): KindRow => ({
+      facts: factsOfRow(r),
       ms: Number(r.own_ms),
-    }));
+    });
+    const kinds = rows.filter((r) => r.counted).map(toKindRow);
+    if (!routes) return { kinds, routeKinds: [] };
+
+    const byRoute = new Map<string, RouteKinds & { kinds: KindRow[] }>();
+    const q = new Params();
+    const counts = await this.rows<{
+      method: string;
+      route: string;
+      traces: number;
+    }>(
+      `SELECT t.http_method AS method, ${route} AS route, count(*)::int AS traces
+         FROM traces t
+        WHERE ${rootsOf(q.add)}
+        GROUP BY 1, 2`,
+      q.values,
+    );
+    for (const c of counts) {
+      byRoute.set(`${c.method}\u0000${c.route}`, { ...c, kinds: [] });
+    }
+    for (const r of rows) {
+      if (r.method === null) continue;
+      byRoute.get(`${r.method}\u0000${r.route}`)?.kinds.push(toKindRow(r));
+    }
+    return { kinds, routeKinds: [...byRoute.values()] };
   }
 
   /** Releases whose first stored trace started in the window. */

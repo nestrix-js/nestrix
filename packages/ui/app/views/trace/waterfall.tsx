@@ -10,18 +10,28 @@ import {
   ScrollText,
 } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
-
-import { Section } from "@/components/kit";
+import { CATEGORY_BG } from "@/components/kit/category-style";
+import { SourceLabel } from "@/components/kit/source-label";
 import { formatDuration } from "@/lib/format";
-import { isSlowDbSpan, repeatedQueries } from "@/lib/trace-insights";
+import {
+  firstFailure,
+  isSlowDbSpan,
+  repeatedQueries,
+} from "@/lib/trace-insights";
 import {
   logsBySpan,
   logTone,
   type SpanLogSummary,
   toneClass,
 } from "@/lib/trace-logs";
-import { omittedLabel } from "@/lib/trace-omitted";
-import { categoryOf, criticalPath, timeBreakdown } from "@/lib/trace-time";
+import { type OmittedSummary, omittedLabel } from "@/lib/trace-omitted";
+import {
+  CATEGORIES,
+  CATEGORY_LABELS,
+  categoryOf,
+  criticalPath,
+  timeBreakdown,
+} from "@/lib/trace-time";
 import {
   barLayout,
   buildTree,
@@ -33,8 +43,9 @@ import {
   scaleTicks,
 } from "@/lib/trace-tree";
 import { cn, SELECTED_ROW } from "@/lib/utils";
-import { CATEGORY_BG } from "@/views/trace/category-style";
 import { LogsPanel } from "@/views/trace/logs-panel";
+import { OmittedBanner } from "@/views/trace/omitted-banner";
+import { FailedBanner, RepeatedBanner } from "@/views/trace/problems";
 import { QueriesPanel } from "@/views/trace/queries-panel";
 import { SpanDetail } from "@/views/trace/span-detail";
 import { TimeSummary } from "@/views/trace/time-summary";
@@ -75,13 +86,20 @@ const MAX_LOG_TICKS = 50;
 export function Waterfall({
   trace,
   logs,
-  omitted,
+  omittedSummary,
+  failed,
+  durationMs,
 }: {
   trace: TraceResponse;
   logs?: TraceLogsResponse | undefined;
-  /** Spans counted but not recorded (`droppedSpans.total`): adds the "(omitted N spans)" row under the root. */
-  omitted?: number | undefined;
+  /** Spans counted but not recorded: the banner, and the "(omitted N spans)" row under the root. */
+  omittedSummary?: OmittedSummary | null;
+  /** The request itself failed (5xx or thrown). */
+  failed: boolean;
+  /** The request's duration. */
+  durationMs: number;
 }) {
+  const omitted = omittedSummary?.total;
   const tree = useMemo(
     () => buildTree(trace.spans, trace.rootSpanId),
     [trace.spans, trace.rootSpanId],
@@ -102,6 +120,15 @@ export function Waterfall({
   const scrollRef = useRef<HTMLDivElement>(null);
   const queries = useMemo(() => repeatedQueries(trace.spans), [trace.spans]);
   const picked = queries.find((q) => q.text === pickedQuery);
+  const worst = queries[0];
+  const failure = useMemo(
+    () => (failed ? firstFailure(trace.spans) : undefined),
+    [failed, trace.spans],
+  );
+  const used = useMemo(
+    () => new Set(trace.spans.map(categoryOf)),
+    [trace.spans],
+  );
   const highlighted = useMemo(() => new Set(picked?.spanIds ?? []), [picked]);
   const logLines = logs?.items;
   const spanLogs = useMemo(() => logsBySpan(logLines ?? []), [logLines]);
@@ -224,47 +251,49 @@ export function Waterfall({
 
   return (
     <div className="space-y-4">
-      <TimeSummary
-        breakdown={breakdown}
-        criticalPathOn={criticalOn}
-        onToggleCriticalPath={() => setCriticalOn((on) => !on)}
-      />
-      {queries.length > 0 ? (
-        <QueriesPanel
-          queries={queries}
-          pickedText={pickedQuery}
-          onPick={pickQuery}
+      {failed && (
+        <FailedBanner
+          spanName={failure?.span.name}
+          message={failure?.message}
+          onShow={failure && (() => showSpan(failure.span.spanId))}
         />
-      ) : null}
+      )}
+      {worst && (
+        <RepeatedBanner
+          query={worst}
+          durationMs={durationMs}
+          shown={pickedQuery === worst.text}
+          onShow={() => pickQuery(worst.text)}
+        />
+      )}
+      {omittedSummary ? <OmittedBanner summary={omittedSummary} /> : null}
       <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
-        <Section
-          flush
-          testId="waterfall-card"
-          title="Waterfall"
-          description="Every span on a shared time axis; click a row for details, arrow keys to move"
-          source="from this trace's spans"
-          className="flex-1"
-          actions={
+        <section
+          data-testid="waterfall-card"
+          aria-label="What happened, in order"
+          className="min-w-0 flex-1 space-y-2"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+            <div className="flex flex-wrap items-baseline gap-x-2">
+              <h3
+                className="text-base font-semibold"
+                title="Click a row for details; arrow keys move between rows"
+              >
+                What happened, in order
+              </h3>
+              <SourceLabel>from this trace's spans</SourceLabel>
+            </div>
             <ul
               data-testid="waterfall-legend"
               className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground"
             >
-              {(
-                [
-                  ["code", "Code"],
-                  ["database", "Database"],
-                  ["cache", "Cache"],
-                  ["http", "HTTP out"],
-                  ["messaging", "Messaging"],
-                  ["other", "Other"],
-                ] as const
-              ).map(([category, label]) => (
+              {CATEGORIES.filter((c) => used.has(c)).map((category) => (
                 <li key={category} className="flex items-center gap-1">
                   <span
                     aria-hidden
                     className={cn("size-2 rounded-sm", CATEGORY_BG[category])}
                   />
-                  {label}
+                  {CATEGORY_LABELS[category]}
                 </li>
               ))}
               <li className="flex items-center gap-1">
@@ -279,8 +308,7 @@ export function Waterfall({
                 Error
               </li>
             </ul>
-          }
-        >
+          </div>
           <div
             ref={scrollRef}
             role="treegrid"
@@ -292,7 +320,7 @@ export function Waterfall({
             }
             tabIndex={0}
             onKeyDown={onKeyDown}
-            className="overflow-auto border-t border-border outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+            className="overflow-auto rounded-lg border border-border outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
             style={{ height: viewport }}
           >
             <div className="min-w-[420px] sm:min-w-[640px]">
@@ -389,7 +417,7 @@ export function Waterfall({
               </div>
             </div>
           </div>
-        </Section>
+        </section>
         {detailOpen && selected ? (
           <SpanDetail
             span={selected.span}
@@ -402,6 +430,18 @@ export function Waterfall({
           />
         ) : null}
       </div>
+      <TimeSummary
+        breakdown={breakdown}
+        criticalPathOn={criticalOn}
+        onToggleCriticalPath={() => setCriticalOn((on) => !on)}
+      />
+      {queries.length > 1 ? (
+        <QueriesPanel
+          queries={queries}
+          pickedText={pickedQuery}
+          onPick={pickQuery}
+        />
+      ) : null}
       {logLines !== undefined && logLines.length > 0 ? (
         <LogsPanel
           logs={logLines}
@@ -537,7 +577,7 @@ function WaterfallRow({
         </span>
         <span
           data-testid="span-kind"
-          className="shrink-0 rounded bg-muted px-1 text-[10px] uppercase tracking-wide text-muted-foreground"
+          className="hidden shrink-0 rounded bg-muted px-1 text-[10px] uppercase tracking-wide text-muted-foreground sm:inline"
         >
           {span.kind}
         </span>

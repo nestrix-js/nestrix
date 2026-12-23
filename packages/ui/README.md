@@ -1,4 +1,4 @@
-# @nestrix-js/ui
+# <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nestrix-js/nestrix/main/docs/images/logo-dark.svg"><img src="https://raw.githubusercontent.com/nestrix-js/nestrix/main/docs/images/logo-light.svg" width="30" height="30" alt=""></picture> @nestrix-js/ui
 
 The prebuilt dashboard for [`@nestrix-js/nestjs`](../nestjs/README.md): a static single-page app (React, hash routing) that shows a Nest application's recent requests, trace waterfalls with their log lines, error groups, per-route statistics and latency histograms, classes, the app map, dependencies, slow queries, the process runtime and an on-demand CPU profiler. The same build is served by the standalone server, which adds SLO and API-token pages.
 
@@ -25,18 +25,18 @@ The API the app reads is served by `@nestrix-js/nestjs`, not by this package. Th
 
 ## Design rules and the kit
 
-Every page is built from the kit in `app/components/kit/` (import from `@/components/kit`, or a file in it). The Requests page (`app/views/requests/`) is the reference page; the Overview and the route detail page show the look. Do not write one-off cards, tiles or charts in a page: add to the kit.
+Every page is built from the kit in `app/components/kit/` (import from `@/components/kit`, or a file in it). The Overview and the route detail page show the look. Do not write one-off cards, tiles or charts in a page: add to the kit.
 
 ### The rules
 
 1. **One page header**: `PageHeader` with the title, one line saying what the page answers (no trailing period), the source ("counted before sampling" or "from sampled traces"), and on the right the page's controls. The header says the source once: a card or tile whose source line is the same words leaves them out (`withoutPageSource`), and one that differs ("estimated from sampled traces" on a counted page) keeps its line. The one explanatory paragraph under a header is `PageNote`, never a bordered box.
-2. **A KPI strip first** where the page has numbers: three to five `StatTile`s in a `KpiStrip`. Never invent a change the API does not give: omit `delta` (or pass `"—"`: nothing is drawn, and `deltaTitle` becomes the tooltip of the label). A bare dash in a tile corner or a "change" column says nothing, so a table drops the column when no row has a change.
+2. **A KPI strip first** where the page is about its numbers (the Requests page starts with the list and a single request with its waterfall): three to five `StatTile`s in a `KpiStrip`. Never invent a change the API does not give: omit `delta` (or pass `"—"`: nothing is drawn, and `deltaTitle` becomes the tooltip of the label). A bare dash in a tile corner or a "change" column says nothing, so a table drops the column when no row has a change.
 3. **Charts before tables.** Answer the page's main question with a chart; put the table below for detail.
 4. **Tables**: `BarCell` for a value with a proportional bar, `Chip` for statuses (with words), monospace for numbers, routes, statements and ids, numbers right-aligned, sticky header (`containerClassName="max-h-[70vh]"` on `DataTable`), row hover, and the whole row clickable (`onRowClick`) when it opens something, with a real link kept inside the row.
 5. **Colour** only from the tokens in `app/styles.css` (add a token there with light and dark values when needed). Worse is destructive or warning, better is success, neutral is muted. An arrow follows the sign and the colour says good or bad. Text must keep 4.5:1 contrast on its background in both themes: use `text-destructive-text`, `text-warning-text` and `text-info` for text, not `--destructive` or `--warning`.
    - **Chart colours** (`--chart-1` to `--chart-5`, `--chart-neutral`) are a categorical palette with no red or green: red and green mean bad and good and are never a series colour. A series has the same colour on every page: p50 `--chart-1`, p95 `--chart-4`, p99 `--chart-5` (`PERCENTILE_COLOR` in `kit/series-colors.ts`), the previous window dashed `--muted-foreground`. An amount (a `BarCell`, a bar in `BarChart`) is `--chart-1`; it is red or green only through an explicit tone (`BarCell tone="worse"`, a `--destructive` segment). Stacked fills are opaque, so a legend swatch is the colour on the chart. Graphics keep 3:1 against the page in both themes, and the three percentile colours stay apart under simulated colour blindness (the numbers are in `styles.css`).
 6. **States**: `SkeletonKpiStrip`, `SkeletonChart`, `SkeletonList` or `DataTableSkeleton` while loading (shaped like the content, no spinners); `EmptyState` says how to get data; `ErrorState` says what failed and offers "Try again".
-7. **Phone width (390 px)**: no horizontal page scroll. The section menu scrolls inside its own box, tables scroll inside their card, KPI strips are two columns on a phone.
+7. **Phone width (390 px)**: no horizontal page scroll. The section menu is folded behind its button, tables scroll inside their card, KPI strips are two columns on a phone.
 8. **Accessibility**: real buttons and links, a label on every icon button, `role="img"` and an `aria-label` that states the takeaway on every chart, keyboard focus visible (the base layer in `styles.css` outlines anything focusable).
 9. **No new runtime dependency**, and the package stays under its 1.25 MB budget (`scripts/check-size.mjs`, D-79).
 10. **Tests**: keep unit and Playwright tests passing; add a screenshot pair per page, `p14-<page>-dark.png` and `p14-<page>-light.png` (and `p14-<page>-phone.png` where phone layout matters), written to `packages/ui/test-results/` by a Playwright test (see `e2e/p14-kit.pw.ts`); run `pnpm build && pnpm --filter e2e test` as well.
@@ -79,7 +79,7 @@ Built from `kit/form.tsx` and `components/ui/` (round 3):
 
 Pure helpers (all unit tested in `format.test.ts`): `barPercent`, `niceMax`, `compactNumber`, `stackHeights`, `heatLevel`, `heatOpacity`, `donutSlices`, `ringDasharray`, `linePath`, `areaPath`, `cumulativeSeries`; the axis helpers in `chart-axis.test.ts` (`hhmm`, `timeAxisLabels`, `yTickLabel`, `gridTicks`, `assignLabelRows`) and `series-colors.test.ts`.
 
-The shell (`app/components/app-shell.tsx`) is the same everywhere: brand and service, the live state, the sampling chip ("traces sampled at 25%", with a tooltip; hidden on Logs, Runtime, Metrics, SLOs, Alerts and Settings), "Pause live", and the section menu. `PAGE_COLUMN` is the page width and gutters (`max-w-7xl`); pages render inside `main` and use `space-y-6` between their blocks.
+The shell (`app/components/app-shell.tsx`) is the same everywhere: the section menu on the left (the logo, `components/logo.tsx`, and the service, the pages in groups, the number of error kinds beside Errors; it folds to icons and remembers that in the browser), and a bar with the live state, the sampling chip ("traces sampled at 25%", with a tooltip; hidden on Logs, Runtime, Metrics, SLOs, Alerts and Settings), and "Pause live". `PAGE_COLUMN` is the page width and gutters (`max-w-7xl`); pages render inside `main` and use `space-y-6` between their blocks.
 
 ## Third-party notices
 

@@ -2,7 +2,7 @@
 
 Each phase is a vertical slice that ends with something a user can run. A phase is done when its acceptance criteria pass in CI, not when the code is written. Under delivery mode (owner, 2026-11-11) phases no longer stop for review; each ends with a phase report.
 
-All phases (0 to 15) are complete. Phases 3 to 14 ran under delivery mode (owner, 2026-11-11), each with a report: [phase-3-report.md](phase-3-report.md) to [phase-14-report.md](phase-14-report.md). `@nestrix-js/nestjs`, `@nestrix-js/ui` and `@nestrix-js/mcp` are published and share one version (`0.6.0` in this tree) and the server image is on GHCR. Phases 1 and 2 were approved by the owner on 2026-11-11; phase 0 is complete ([phase-0-report.md](phase-0-report.md)). Phase 15 ([backlog/phase-15.md](backlog/phase-15.md): the data behind the redesigned pages) is done. In progress: issue #49 batch 2 on the local branch `feat/49-batch-2` (unreleased; see AGENTS.md), then the optimisation pass (deferred benchmarks listed in the reports) and the road to 1.0, an owner decision.
+All phases (0 to 16) are complete. Phases 3 to 14 ran under delivery mode (owner, 2026-11-11), each with a report: [phase-3-report.md](phase-3-report.md) to [phase-14-report.md](phase-14-report.md). `@nestrix-js/nestjs`, `@nestrix-js/ui` and `@nestrix-js/mcp` are published and share one version (`0.6.0` in this tree) and the server image is on GHCR. Phases 1 and 2 were approved by the owner on 2026-11-11; phase 0 is complete ([phase-0-report.md](phase-0-report.md)). Phase 15 ([backlog/phase-15.md](backlog/phase-15.md): the data behind the redesigned pages) is done, and so is phase 16 ([backlog/phase-16.md](backlog/phase-16.md): the simpler dashboard). In progress: issue #49 batch 2 on the local branch `feat/49-batch-2` (unreleased; see AGENTS.md), then the optimisation pass (deferred benchmarks listed in the reports) and the road to 1.0, an owner decision.
 
 ## Phase 0: foundations and spikes
 
@@ -222,3 +222,13 @@ Attribute names follow the OpenTelemetry HTTP semantic conventions current at im
 **Depends on.** Phases 11 to 13.
 
 **Acceptance as delivered.** Every existing unit and Playwright test kept passing; a screenshot pair per page; no horizontal scroll at 390 px on the pages' own content; the UI package stays under its 1.25 MB budget. Results in [backlog/phase-14.md](backlog/phase-14.md) and [phase-14-report.md](phase-14-report.md).
+
+## Phase 16: the simpler dashboard
+
+**Objective.** Someone who opens the dashboard for the first time sees what to fix, not everything there is (option F, D-121).
+
+**Deliverables.** A section menu on the left, an Overview that starts with what to fix in plain words, a Requests page that starts with the list, a request page that starts with what is wrong and the waterfall, and the three API fields behind the time bars, on both backends.
+
+**Depends on.** Phases 11, 14 and 15.
+
+**Acceptance as delivered.** Checked with the demo application on a real Postgres and in the Playwright tests, light and dark, at 1440 and 390 px. Results in [backlog/phase-16.md](backlog/phase-16.md).

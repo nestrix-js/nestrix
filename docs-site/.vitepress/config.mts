@@ -5,7 +5,9 @@ export default defineConfig({
   description:
     "Nest-aware OpenTelemetry tracing for NestJS 12+, with an optional dashboard.",
   cleanUrls: true,
+  head: [["link", { rel: "icon", type: "image/svg+xml", href: "/icon.svg" }]],
   themeConfig: {
+    logo: { light: "/logo-light.svg", dark: "/logo-dark.svg", alt: "" },
     nav: [
       { text: "Guide", link: "/guide/getting-started" },
       { text: "Reference", link: "/reference/configuration" },

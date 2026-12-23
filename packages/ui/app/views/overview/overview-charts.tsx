@@ -10,7 +10,7 @@ import { PERCENTILE_COLOR } from "@/components/kit/series-colors";
 import { formatDuration } from "@/lib/format";
 
 /**
- * p50, p95 and p99 of the current window as lines, the previous window's p95 in grey (aligned
+ * p50 (typical) and p95 (slowest 5%) of the current window as lines, the previous window's p95 in grey (aligned
  * by bucket), and a vertical marker where a release first appeared. The kit's `AreaChart` with
  * the Overview's series.
  */
@@ -25,21 +25,21 @@ export function LatencyChart({
   releases: readonly OverviewRelease[];
   current: CompareRange;
 }) {
-  const value = (p: OverviewSeriesPoint, key: "p50Ms" | "p95Ms" | "p99Ms") =>
+  const value = (p: OverviewSeriesPoint, key: "p50Ms" | "p95Ms") =>
     p.count > 0 ? (p[key] ?? null) : null;
   const p50 = series.map((p) => value(p, "p50Ms"));
   const p95 = series.map((p) => value(p, "p95Ms"));
-  const p99 = series.map((p) => value(p, "p99Ms"));
   const prev = series.map((_, i) => {
     const p = previousSeries[i];
     return p ? value(p, "p95Ms") : null;
   });
   const peak = Math.max(
     1,
-    ...[...p50, ...p95, ...p99, ...prev].filter((v): v is number => v !== null),
+    ...[...p50, ...p95, ...prev].filter((v): v is number => v !== null),
   );
   return (
     <AreaChart
+      heightClass="h-44"
       testId="latency-chart"
       markerTestId="release-marker"
       markerLabelTestId="release-label"
@@ -50,14 +50,17 @@ export function LatencyChart({
       previous={prev}
       series={[
         {
-          id: "p99",
-          label: "p99",
-          color: PERCENTILE_COLOR.p99,
-          values: p99,
-          width: 1.5,
+          id: "p95",
+          label: "Slowest 5%",
+          color: PERCENTILE_COLOR.p95,
+          values: p95,
         },
-        { id: "p95", label: "p95", color: PERCENTILE_COLOR.p95, values: p95 },
-        { id: "p50", label: "p50", color: PERCENTILE_COLOR.p50, values: p50 },
+        {
+          id: "p50",
+          label: "Typical",
+          color: PERCENTILE_COLOR.p50,
+          values: p50,
+        },
       ]}
       markers={releases.map((r) => ({
         id: r.version,
@@ -83,6 +86,7 @@ export function ThroughputBars({
   const max = Math.max(1, ...series.map((p) => p.count));
   return (
     <BarChart
+      heightClass="h-44"
       testId="throughput-bars"
       barTestId="throughput-bar"
       label={`Requests per bucket, peak ${max}; errors stacked on top`}

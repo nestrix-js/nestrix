@@ -1,36 +1,30 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { ArrowLeft } from "lucide-react";
 
 import {
   Chip,
   EmptyState,
   ErrorState,
   SkeletonChart,
-  SkeletonKpiStrip,
   SourceLabel,
 } from "@/components/kit";
 import { ApiRequestError, getMeta, getTrace, getTraceLogs } from "@/lib/api";
 import { formatClockTime, formatZone } from "@/lib/clock-time";
 import { useEnvironment } from "@/lib/environment";
 import { formatDuration } from "@/lib/format";
+import { resultOf } from "@/lib/result";
 import { useService } from "@/lib/service";
 import { summarizeDropped } from "@/lib/trace-omitted";
 import { metricsHrefAroundTrace } from "@/views/metrics/metrics-format";
 import { routeDetailHref } from "@/views/route/route-detail";
 import { CopyButton } from "@/views/trace/copy-button";
-import { OmittedBanner } from "@/views/trace/omitted-banner";
 import { summarizeTrace } from "@/views/trace/trace-summary";
 import { Waterfall } from "@/views/trace/waterfall";
 
 function BackLink() {
   return (
-    <Link
-      to="/requests"
-      className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
-    >
-      <ArrowLeft className="size-3.5" aria-hidden />
-      Back to requests
+    <Link to="/requests" className="text-sm underline underline-offset-4">
+      All requests
     </Link>
   );
 }
@@ -43,26 +37,6 @@ function TraceId({ id }: { id: string }) {
       </span>
       <CopyButton label="Copy trace id" text={id} />
     </span>
-  );
-}
-
-/** One labelled fact of the summary header; the value is monospace when it is an id or a number. */
-function Fact({
-  label,
-  testId,
-  children,
-}: {
-  label: string;
-  testId?: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="min-w-0 space-y-0.5">
-      <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd data-testid={testId} className="break-words font-mono text-sm">
-        {children}
-      </dd>
-    </div>
   );
 }
 
@@ -98,7 +72,7 @@ export function TracePage({ traceId }: { traceId: string }) {
     return (
       <div className="space-y-6" data-testid="trace-loading">
         <BackLink />
-        <SkeletonKpiStrip count={4} />
+        <SkeletonChart heightClass="h-20" />
         <SkeletonChart heightClass="h-64" />
       </div>
     );
@@ -155,37 +129,69 @@ export function TracePage({ traceId }: { traceId: string }) {
   const trace = query.data;
   const summary = summarizeTrace(trace);
   const omitted = summarizeDropped(trace.droppedSpans);
+  const result = resultOf(summary.statusCode, summary.error);
+  const started = new Date(summary.startMs).toISOString();
   return (
-    <div className="space-y-6">
-      <BackLink />
-      <header data-testid="trace-header" className="space-y-4">
-        <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
-          <div className="min-w-0 space-y-0.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2
-                className="break-all text-xl font-semibold tracking-tight"
-                data-testid="trace-title"
-              >
-                {summary.title}
-              </h2>
-              {summary.statusCode !== undefined ? (
-                <Chip
-                  tone={summary.error ? "worse" : "better"}
-                  data-testid="trace-status"
-                >
-                  {summary.statusCode}
-                </Chip>
-              ) : summary.error ? (
-                <Chip tone="worse" data-testid="trace-status">
-                  error
-                </Chip>
-              ) : null}
-            </div>
-            <p className="text-sm text-muted-foreground">
-              One request and everything it called <span aria-hidden>·</span>{" "}
-              <SourceLabel kind="traces" className="text-sm" />
-            </p>
-          </div>
+    <div className="space-y-4">
+      <header data-testid="trace-header" className="space-y-1">
+        <BackLink />
+        <div className="flex flex-wrap items-baseline gap-x-4">
+          <h2
+            className="break-all text-2xl font-bold tracking-tight"
+            data-testid="trace-title"
+          >
+            {summary.title}
+          </h2>
+          <span
+            data-testid="trace-duration"
+            title="How long the request took"
+            className="text-lg font-semibold tabular-nums"
+          >
+            {formatDuration(summary.durationMs)}
+          </span>
+        </div>
+        <p className="text-sm text-muted-foreground">
+          <span
+            data-testid="trace-status"
+            className={
+              result.failed ? "font-semibold text-destructive-text" : undefined
+            }
+          >
+            {result.word}
+            {result.code !== undefined && ` ${result.code}`}
+          </span>
+          {summary.user !== undefined && (
+            <>
+              , <span data-testid="trace-user">{summary.user}</span>
+            </>
+          )}
+          ,{" "}
+          <time dateTime={started} title={started}>
+            {formatClockTime(summary.startMs)} ({formatZone(summary.startMs)})
+          </time>
+          {summary.release !== undefined && (
+            <>
+              , release{" "}
+              <span data-testid="trace-release">{summary.release}</span>
+            </>
+          )}
+          {summary.service !== undefined && (
+            <>
+              , service{" "}
+              <span data-testid="trace-service">{summary.service}</span>
+            </>
+          )}
+        </p>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
+          <TraceId id={trace.traceId} />
+          <span data-testid="trace-span-count">
+            {trace.spans.length} {trace.spans.length === 1 ? "span" : "spans"}
+          </span>
+          {omitted ? (
+            <Chip tone="warn" data-testid="trace-omitted-chip">
+              {omitted.total} omitted
+            </Chip>
+          ) : null}
           {summary.route !== undefined && (
             <Link
               to={
@@ -195,73 +201,35 @@ export function TracePage({ traceId }: { traceId: string }) {
                 }) as "/"
               }
               data-testid="trace-route-link"
-              className="text-sm underline underline-offset-4"
+              className="text-foreground underline underline-offset-4"
             >
               Route details
             </Link>
           )}
-        </div>
-        <div className="space-y-3 rounded-lg border border-border p-4">
-          <dl className="grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-3 lg:grid-cols-6">
-            <div className="min-w-0 space-y-0.5">
-              <dt className="text-xs text-muted-foreground">Duration</dt>
-              <dd
-                data-testid="trace-duration"
-                className="font-mono text-2xl font-semibold leading-tight tabular-nums"
-              >
-                {formatDuration(summary.durationMs)}
-              </dd>
-            </div>
-            <Fact label="Spans" testId="trace-span-count">
-              {trace.spans.length} {trace.spans.length === 1 ? "span" : "spans"}
-            </Fact>
-            <Fact label="Started">
-              <time
-                dateTime={new Date(summary.startMs).toISOString()}
-                title={new Date(summary.startMs).toISOString()}
-              >
-                {formatClockTime(summary.startMs)}{" "}
-                <span className="text-muted-foreground">
-                  ({formatZone(summary.startMs)})
-                </span>
-              </time>
-            </Fact>
-            <Fact label="Service" testId="trace-service">
-              {summary.service ?? "—"}
-            </Fact>
-            <Fact label="Release" testId="trace-release">
-              {summary.release ?? "—"}
-            </Fact>
-            <Fact label="User" testId="trace-user">
-              {summary.user ?? "—"}
-            </Fact>
-          </dl>
-          <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
-            {omitted ? (
-              <Chip tone="warn" data-testid="trace-omitted-chip">
-                {omitted.total} omitted
-              </Chip>
-            ) : null}
-            <TraceId id={trace.traceId} />
-            {metricsOn && (
-              <Link
-                to={
-                  metricsHrefAroundTrace(
-                    { service: summary.service ?? service, environment },
-                    summary,
-                  ) as "/"
-                }
-                data-testid="trace-metrics-link"
-                className="ml-auto text-sm underline underline-offset-4"
-              >
-                Metrics around this time
-              </Link>
-            )}
-          </div>
+          {metricsOn && (
+            <Link
+              to={
+                metricsHrefAroundTrace(
+                  { service: summary.service ?? service, environment },
+                  summary,
+                ) as "/"
+              }
+              data-testid="trace-metrics-link"
+              className="text-foreground underline underline-offset-4"
+            >
+              Metrics around this time
+            </Link>
+          )}
+          <SourceLabel kind="traces" />
         </div>
       </header>
-      {omitted ? <OmittedBanner summary={omitted} /> : null}
-      <Waterfall trace={trace} logs={logs.data} omitted={omitted?.total} />
+      <Waterfall
+        trace={trace}
+        logs={logs.data}
+        omittedSummary={omitted}
+        failed={summary.error}
+        durationMs={summary.durationMs}
+      />
     </div>
   );
 }

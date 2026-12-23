@@ -12,12 +12,15 @@ import {
   valueAxis,
 } from "@/components/kit/uplot-preset";
 import { Button } from "@/components/ui/button";
-import { bucketTotal as total } from "@/views/requests/requests-stats";
 import {
   formatClock,
   rangeOfBuckets,
   type TimeRange,
 } from "@/views/requests/timeline-range";
+
+type Bucket = TraceTimelineResponse["buckets"][number];
+/** Sampled requests in one bucket, whatever the outcome. */
+const total = (b: Bucket): number => b.ok + b.clientError + b.serverError;
 
 /** A drag shorter than this many pixels is a click. */
 const MIN_DRAG_PX = 4;

@@ -51,7 +51,7 @@ async function mainFlow(
   await page.goto(app.link);
   await expect(page).toHaveURL(/\/_nestrix\/(#.*)?$/);
   // The home page is the Overview (phase 11), served by the real `overview` endpoint.
-  await expect(page.getByTestId("health")).toBeVisible();
+  await expect(page.getByTestId("card-throughput")).toBeVisible();
   await page
     .getByRole("navigation", { name: "Sections" })
     .getByRole("link", { name: "Requests", exact: true })
@@ -69,14 +69,14 @@ async function mainFlow(
       [...tr.querySelectorAll("td")].map((td) => td.textContent?.trim()),
     ),
   );
-  const byRoute = new Map(rows.map((cells) => [cells[2], cells]));
-  expect(byRoute.get(`${p}/hello`)?.[3]).toBe("200");
-  expect(byRoute.get(`${p}/boom`)?.[3]).toBe("500");
-  expect(byRoute.get(`${p}/boom`)?.[6]).toBe("error");
-  expect(byRoute.get(`${p}/out`)?.[5]).toBe("5");
+  // Cells: time, request, result, where the time went, took, spans.
+  const byRequest = new Map(rows.map((cells) => [cells[1], cells]));
+  expect(byRequest.get(`GET ${p}/hello`)?.[2]).toMatch(/^OK\s*200$/);
+  expect(byRequest.get(`GET ${p}/boom`)?.[2]).toMatch(/^Failed\s*500$/);
+  expect(byRequest.get(`GET ${p}/out`)?.[5]).toBe("5");
   // The self-call's inner /hello server spans are not roots: no /hello row has more than one span.
   expect(
-    rows.filter((cells) => cells[2] === `${p}/hello`).map((c) => c[5]),
+    rows.filter((cells) => cells[1] === `GET ${p}/hello`).map((c) => c[5]),
   ).toEqual(["1"]);
 
   // Open the /out trace: five rows, three levels.

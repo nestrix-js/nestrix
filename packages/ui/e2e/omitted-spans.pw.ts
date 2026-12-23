@@ -60,7 +60,7 @@ test("app-only: banner, kinds and the omitted row right under the root", async (
   ]);
   await expect(page.getByTestId("omitted-docs-link")).toHaveAttribute(
     "href",
-    /packages\/nestjs\/README\.md/,
+    /packages\/nestjs\/REFERENCE\.md/,
   );
   const omitted = page.getByTestId("omitted-row");
   await expect(omitted).toHaveText("(omitted 12 spans)");

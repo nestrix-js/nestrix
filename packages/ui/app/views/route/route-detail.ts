@@ -7,6 +7,7 @@ import type {
   RouteStats,
 } from "@nestrix-js/protocol";
 
+import type { Tone } from "@/components/kit/format";
 import type { QueryParams } from "@/lib/api";
 import { formatDuration } from "@/lib/format";
 import {
@@ -16,7 +17,6 @@ import {
   formatRate,
   relativeChange,
   TIME_KINDS,
-  type Tone,
   toneOf,
 } from "@/views/overview/overview-format";
 import { formatDeltaMs } from "@/views/routes/route-insights";

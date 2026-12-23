@@ -1,8 +1,8 @@
 import { Section } from "@/components/kit";
+import { CATEGORY_BG } from "@/components/kit/category-style";
 import { formatDuration } from "@/lib/format";
 import { CATEGORY_LABELS, type TimeBreakdown } from "@/lib/trace-time";
 import { cn } from "@/lib/utils";
-import { CATEGORY_BG } from "@/views/trace/category-style";
 
 const pctText = (pct: number) =>
   pct > 0 && pct < 1 ? "<1%" : `${Math.round(pct)}%`;
