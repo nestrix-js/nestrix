@@ -62,7 +62,7 @@ Wire contract: `TraceResponse.droppedSpans` and `DroppedSpans` in `packages/prot
 
 - `packages/ui/app/lib/trace-omitted.ts` (helpers, unit-tested) and `views/trace/omitted-banner.tsx`. The banner (`data-testid="omitted-banner"`) sits above the waterfall: headline, app/server split (only the non-zero side is named; app = `total - byServer`), the app-side per-kind counts with the Overview's labels (`TIME_KINDS`), and a docs link.
 - The "(omitted N spans)" row (`data-testid="omitted-row"`) is a synthetic row in the virtualised list right after the root row: italic, muted, not selectable, outside keyboard navigation. It stays when the root is collapsed.
-- Docs link: `packages/nestjs/README.md#options`, because the README has no `maxSpansPerTrace` heading yet (P13-01). Point it at the option's own anchor once that lands.
+- Docs link: `packages/nestjs/REFERENCE.md#options`, because the README has no `maxSpansPerTrace` heading yet (P13-01). Point it at the option's own anchor once that lands.
 - The banner does not print the configured limits (the API carries counts, not limits), so the split line says "over the app's span limit" / "over the server's".
 - Trace list: no indicator; `TraceSummary` does not carry the dropped count and API shapes stay unchanged.
 - Tests: `app/lib/trace-omitted.test.ts`; `e2e/omitted-spans.pw.ts` (app-only, server-only, both, absent, light and dark screenshots).

@@ -23,7 +23,7 @@ Pass Nestrix's `instrument` object to `NestFactory.create`. This is Nest's own `
 ```ts
 import { NestFactory } from "@nestjs/core";
 import { NestrixInstrument } from "@nestrix-js/nestjs";
-import { AppModule } from "./app.module";
+import { AppModule } from "./app.module.js";
 
 const app = await NestFactory.create(AppModule, {
   instrument: NestrixInstrument,
@@ -38,7 +38,7 @@ With `NESTRIX_ENABLED=false`, or when every `NestrixModule` in the process is `f
 ```ts
 import { NestFactory } from "@nestjs/core";
 import { nestrixInstrumentIf } from "@nestrix-js/nestjs";
-import { AppModule } from "./app.module";
+import { AppModule } from "./app.module.js";
 
 const tracing = process.env.TRACING !== "off";
 const app = await NestFactory.create(AppModule, {
