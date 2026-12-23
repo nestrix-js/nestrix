@@ -1,9 +1,12 @@
-// A method span that starts only when something needs it (`methods.minDurationMs`, D-119).
+// A method span that starts only when something needs it (`methods.minDurationMs`, D-119, and every
+// ordinary method in a trace whose tail decision is open, D-120).
 //
 // It stands in the context as the active span. The first use of it (a child span or a log line
 // reading its context, the app setting an attribute) starts the real span with the call's own start
 // time. A call that ends sooner than the minimum with nothing having used it never starts one, so
-// there is no span to drop: the sampler, the span limit and the processors never see it.
+// there is no span to drop: the sampler, the span limit and the processors never see it. In an
+// undecided trace an unused call is held as this object, and starts and ends its span only if the
+// trace is kept.
 //
 // Imports `@opentelemetry/api` only (rule 5).
 import {
@@ -17,16 +20,44 @@ import {
   trace,
 } from "@opentelemetry/api";
 import { diagnostics } from "../diagnostics.js";
-import { endNestrixSpan, startNestrixSpan } from "../trace-limit.js";
+import {
+  type HeldCall,
+  holdTailCall,
+  releaseTailCall,
+} from "../tail-sampling.js";
+import {
+  endNestrixSpan,
+  reserveSpan,
+  startNestrixSpan,
+  startReserved,
+} from "../trace-limit.js";
+
+/**
+ * Unstarted callers in a row before a call starts them. Work that calls itself again before it ends
+ * (`async poll() { await tick(); void this.poll(); }`) would otherwise keep every call before it.
+ */
+const MAX_DEPTH = 100;
 
 /** Set while a stand-in starts its span: the context of that span's parent. */
 let starting: SpanContext | undefined;
 
-export class LazySpan implements Span {
+export class LazySpan implements Span, HeldCall {
+  /**
+   * The trace id, when the tail decision on the trace was open at the call (D-120). The call's place
+   * under `maxSpansPerTrace` is then reserved: before it starts, or with a minimum duration once it
+   * turns out long enough, so short calls take none.
+   */
+  readonly undecidedTrace: string | undefined;
+  #reserved: boolean;
+  #held = false;
   readonly #tracerName: string;
   readonly #name: string;
   readonly #attributes: Attributes;
-  #parent: Context;
+  /** The context of the call; `undefined` once the call is over or its span started. */
+  #parent: Context | undefined;
+  /** After an unused call: its caller's span, all that is needed to start the span later. */
+  #caller: Span | undefined;
+  readonly #depth: number;
   readonly #minDurationMs: number;
   // As the SDK does: the wall clock at the start, the monotonic clock for the duration.
   readonly #startTime = Date.now();
@@ -40,7 +71,12 @@ export class LazySpan implements Span {
     attributes: Attributes,
     parent: Context,
     minDurationMs: number,
+    undecidedTrace: string | undefined,
+    caller: LazySpan | undefined,
   ) {
+    this.#depth = caller === undefined ? 0 : caller.#depth + 1;
+    this.undecidedTrace = undecidedTrace;
+    this.#reserved = undecidedTrace !== undefined && minDurationMs === 0;
     this.#tracerName = tracerName;
     this.#name = name;
     this.#attributes = attributes;
@@ -49,12 +85,21 @@ export class LazySpan implements Span {
   }
 
   /**
-   * The call is running and nothing has used the span. Reading this does not start it. False once
-   * the call is over: work it left behind starts it, so each stand-in lets go of the one before
-   * and a method that reschedules itself does not build an endless chain.
+   * The call is running and nothing has used the span, so a call under it can stand in too. Reading
+   * this does not start it. False once the call is over, and at every {@link MAX_DEPTH}th in a row:
+   * the next call then starts it and those above, which lets go of them.
    */
   get pending(): boolean {
-    return this.#span === undefined && this.#endTime === undefined;
+    return (
+      this.#span === undefined &&
+      this.#endTime === undefined &&
+      this.#depth < MAX_DEPTH
+    );
+  }
+
+  /** The trace is kept: starts the real span, and ends it when the call is over. Never throws. */
+  start(): void {
+    this.#real();
   }
 
   /**
@@ -71,7 +116,7 @@ export class LazySpan implements Span {
       let up: Span | undefined = this;
       while (up instanceof LazySpan && up.#span === undefined) {
         chain.push(up);
-        up = trace.getSpan(up.#parent);
+        up = up.#callerSpan();
       }
       starting = up?.spanContext() ?? INVALID_SPAN_CONTEXT;
       for (let next = chain.pop(); next !== undefined; next = chain.pop()) {
@@ -85,19 +130,30 @@ export class LazySpan implements Span {
     return this.#span ?? trace.wrapSpanContext(INVALID_SPAN_CONTEXT);
   }
 
+  #callerSpan(): Span | undefined {
+    return this.#parent === undefined
+      ? this.#caller
+      : trace.getSpan(this.#parent);
+  }
+
   /** Starts this one span, whose parent has started, and returns its context. */
   #start(parent: SpanContext): SpanContext {
     try {
-      this.#span = startNestrixSpan(
-        trace.getTracer(this.#tracerName),
-        this.#name,
-        {
-          kind: SpanKind.INTERNAL,
-          attributes: this.#attributes,
-          startTime: this.#startTime,
-        },
-        this.#parent,
-      );
+      const start = () =>
+        startNestrixSpan(
+          trace.getTracer(this.#tracerName),
+          this.#name,
+          {
+            kind: SpanKind.INTERNAL,
+            attributes: this.#attributes,
+            startTime: this.#startTime,
+          },
+          this.#parent ??
+            (this.#caller === undefined
+              ? ROOT_CONTEXT
+              : trace.setSpan(ROOT_CONTEXT, this.#caller)),
+        );
+      this.#span = this.#reserved ? startReserved(start) : start();
     } catch (error) {
       // The app's own stack is full: leave this one unstarted, a caller further up tries again.
       if (error instanceof RangeError) throw error;
@@ -105,17 +161,61 @@ export class LazySpan implements Span {
       diagnostics.countFailure("methods.start-span", error);
       this.#span = trace.wrapSpanContext(parent);
     }
-    this.#parent = ROOT_CONTEXT; // it holds the caller's span
+    if (this.#held && this.undecidedTrace !== undefined) {
+      this.#held = false;
+      releaseTailCall(this.undecidedTrace, this);
+    }
+    // Both hold the caller's span.
+    this.#parent = undefined;
+    this.#caller = undefined;
     if (this.#endTime !== undefined) endNestrixSpan(this.#span, this.#endTime);
     return this.#span.spanContext();
   }
 
-  /** The call is over: ends the span, or starts none when it was short and nothing used it. */
+  /**
+   * The call is over: ends the span. When nothing used it: starts none if the call was short, holds
+   * the call while its trace is undecided, else starts and ends it.
+   */
   finish(): void {
     const duration = performance.now() - this.#t0;
     this.#endTime = this.#startTime + duration;
-    if (this.#span !== undefined) endNestrixSpan(this.#span, this.#endTime);
-    else if (duration >= this.#minDurationMs) this.#real(); // starts and ends it
+    if (this.#span !== undefined) {
+      endNestrixSpan(this.#span, this.#endTime);
+      return;
+    }
+    const traceId = this.undecidedTrace;
+    if (duration >= this.#minDurationMs) {
+      if (traceId !== undefined) {
+        this.#reserve(traceId);
+        this.#held = this.#reserved && holdTailCall(traceId, this) === "held";
+      }
+      if (!this.#held) {
+        // Starts and ends it. At the limit the sampler counts it as dropped; in a dropped trace it
+        // records nothing and lets go of the caller.
+        this.#real();
+        return;
+      }
+    }
+    // Keep the caller's span and not the context, which may hold the app's own values.
+    if (this.#parent !== undefined) this.#caller = trace.getSpan(this.#parent);
+    this.#parent = undefined;
+  }
+
+  /**
+   * Takes places for this call and the unstarted callers above it that have none, outermost first:
+   * callees finish first, and at the limit would otherwise leave none for their callers.
+   */
+  #reserve(traceId: string): void {
+    const chain: LazySpan[] = [];
+    let up: Span | undefined = this;
+    while (up instanceof LazySpan && up.#span === undefined && !up.#reserved) {
+      chain.push(up);
+      up = up.#callerSpan();
+    }
+    for (let next = chain.pop(); next !== undefined; next = chain.pop()) {
+      if (!reserveSpan(traceId)) return;
+      next.#reserved = true;
+    }
   }
 
   /** What `recordExceptionEvent` reads from an SDK span to follow an error upwards. */

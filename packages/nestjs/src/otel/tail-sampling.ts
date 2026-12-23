@@ -240,7 +240,10 @@ export function createSamplingProcessor(
         }
         if (registry === undefined) return;
         registry.setRootDecision(sc.traceId, keep);
-        if (keep) span.setAttribute(ATTR_SAMPLING_PROBABILITY, 1);
+        if (keep) {
+          span.setAttribute(ATTR_SAMPLING_PROBABILITY, 1);
+          registry.startCalls(sc.traceId);
+        }
       } catch (error) {
         diagnostics.countFailure("tail-sampling.onEnding", error);
       }
@@ -282,6 +285,7 @@ export function createSamplingProcessor(
               );
             }
           }
+          if (keep) registry.startCalls(sc.traceId); // an SDK without onEnding
           const released = registry.rootEnded(sc.traceId, keep);
           if (released === undefined) {
             // The trace was evicted at the bound: its spans were counted, and so is its root.

@@ -200,6 +200,10 @@ export class TraceSpanCounter {
     kind: SpanKind | undefined,
     attributes: Attributes | undefined,
   ): boolean {
+    if (prepaid) {
+      prepaid = false;
+      return true;
+    }
     const found = this.traces.get(traceId);
     let entry: Entry;
     if (found === undefined) entry = this.create(traceId, this.now());
@@ -211,6 +215,16 @@ export class TraceSpanCounter {
       this.addDrop(entry, kind, attributes);
       return false;
     }
+    entry.recorded++;
+    return true;
+  }
+
+  /** Takes a place for a call whose span may start later; `false`, counting nothing, at the limit. */
+  reserve(traceId: string): boolean {
+    const entry = this.traces.get(traceId);
+    if (entry === undefined) return true;
+    this.touch(entry);
+    if (entry.recorded >= this.limit) return false;
     entry.recorded++;
     return true;
   }
@@ -348,6 +362,32 @@ function writeCounts(entry: Entry, span: Pick<Span, "setAttribute">): void {
 // ---- the installed counter -------------------------------------------------------------------
 
 type Mode = "provider" | "host";
+
+/** Set while a span with a reserved place starts: the sampler's next question is about it. */
+let prepaid = false;
+
+/**
+ * Takes a place under `maxSpansPerTrace` for a method call held without a span (D-120), so it counts
+ * as a span does. `false`: the trace is at the limit. Never throws.
+ */
+export function reserveSpan(traceId: string): boolean {
+  try {
+    return installed?.counter.reserve(traceId) ?? true;
+  } catch (error) {
+    diagnostics.countFailure("trace-limit.reserve", error);
+    return true;
+  }
+}
+
+/** Runs `start`, which starts one span whose place is already reserved. */
+export function startReserved(start: () => Span): Span {
+  prepaid = installed !== undefined;
+  try {
+    return start();
+  } finally {
+    prepaid = false;
+  }
+}
 
 let installed:
   | { counter: TraceSpanCounter; mode: Mode; refs: number }

@@ -42,11 +42,19 @@ export function heldLogBytes(log: TraceLogInput): number {
   return HELD_LOG_OVERHEAD_BYTES + 2 * (body + context);
 }
 
+/** A finished method call held without a span (`methods/lazy-span.ts`, D-120). */
+export interface HeldCall {
+  /** Starts and ends its span. Never throws. */
+  start(): void;
+}
+
 interface Pending<S> {
   /** Recorded local roots started and not yet ended. */
   liveRoots: number;
   /** Ended spans waiting for the decision. */
   spans: S[];
+  /** Ended method calls without a span, waiting for the decision; they count as spans (D-120). */
+  calls: Set<HeldCall>;
   /** Log lines written under the trace's recording spans, waiting for the decision. */
   logs: TraceLogInput[];
   /** {@link heldLogBytes} of `logs`. */
@@ -127,12 +135,56 @@ export class TailRegistry<S> {
     this.pending.set(traceId, {
       liveRoots: 1,
       spans: [],
+      calls: new Set(),
       logs: [],
       logBytes: 0,
       failed: false,
       keep: false,
       rootDecision: undefined,
     });
+  }
+
+  /** Whether `traceId` is recorded for a decision that is still open. */
+  isUndecided(traceId: string): boolean {
+    return this.pending.get(traceId)?.keep === false;
+  }
+
+  /**
+   * A method call of an undecided trace ended with nothing having used its span (D-120). `held`:
+   * kept in the place of a span; `start`: the trace is kept, start it now; `drop`: the trace was
+   * dropped or evicted.
+   */
+  holdCall(traceId: string, call: HeldCall): "held" | "start" | "drop" {
+    const entry = this.pending.get(traceId);
+    if (entry === undefined) {
+      return this.decided.get(traceId) === true ? "start" : "drop";
+    }
+    if (entry.keep) return "start";
+    if (!this.makeRoom(traceId, entry)) {
+      this.countDropped(1);
+      return "drop";
+    }
+    entry.calls.add(call);
+    this.bufferedSpans++;
+    return "held";
+  }
+
+  /** The span of a held call starts, so it takes a span's place from now on and not both. */
+  releaseCall(traceId: string, call: HeldCall): void {
+    if (this.pending.get(traceId)?.calls.delete(call)) this.bufferedSpans--;
+  }
+
+  /**
+   * The trace is about to be kept: starts and ends the spans of its held calls, which are then held
+   * as spans until {@link rootEnded}.
+   */
+  startCalls(traceId: string): void {
+    const entry = this.pending.get(traceId);
+    if (entry === undefined || entry.calls.size === 0) return;
+    const calls = entry.calls;
+    entry.calls = new Set();
+    this.bufferedSpans -= calls.size;
+    for (const call of calls) call.start();
   }
 
   /** Whether a span of the trace failed so far (for the root's decision). */
@@ -289,9 +341,11 @@ export class TailRegistry<S> {
 
   /** Takes what `entry` holds off the totals and empties it (the arrays are not mutated). */
   private release(entry: Pending<S>): void {
-    this.bufferedSpans -= entry.spans.length + entry.logs.length;
+    this.bufferedSpans -=
+      entry.spans.length + entry.calls.size + entry.logs.length;
     this.totalLogBytes -= entry.logBytes;
     entry.spans = [];
+    entry.calls = new Set();
     entry.logs = [];
     entry.logBytes = 0;
   }
@@ -312,7 +366,8 @@ export class TailRegistry<S> {
   private evictOldest(holding = false): boolean {
     let found: [string, Pending<S>] | undefined;
     for (const item of this.pending) {
-      if (!holding || item[1].spans.length + item[1].logs.length > 0) {
+      const { spans, calls, logs } = item[1];
+      if (!holding || spans.length + calls.size + logs.length > 0) {
         found = item;
         break;
       }
@@ -320,7 +375,7 @@ export class TailRegistry<S> {
     if (found === undefined) return false;
     const [traceId, entry] = found;
     this.pending.delete(traceId);
-    const spans = entry.spans.length;
+    const spans = entry.spans.length + entry.calls.size;
     const logs = entry.logs.length;
     this.release(entry);
     // Its later spans are not recorded (the sampler asks `isRecording`), and any that end are dropped.
@@ -381,6 +436,38 @@ export function isTailRecording(traceId: string): boolean {
   } catch (error) {
     diagnostics.countFailure("tail-sampling.recording", error);
     return false;
+  }
+}
+
+/** Whether `traceId` is recorded for a tail decision that is still open. Never throws. */
+export function isTailUndecided(traceId: string): boolean {
+  try {
+    return installed?.isUndecided(traceId) === true;
+  } catch (error) {
+    diagnostics.countFailure("tail-sampling.recording", error);
+    return false;
+  }
+}
+
+/** What to do with an unused method call that ended (see `TailRegistry.holdCall`). Never throws. */
+export function holdTailCall(
+  traceId: string,
+  call: HeldCall,
+): "held" | "start" | "drop" {
+  try {
+    return installed?.holdCall(traceId, call) ?? "drop";
+  } catch (error) {
+    diagnostics.countFailure("tail-sampling.call", error);
+    return "start";
+  }
+}
+
+/** The span of a held call starts (see `TailRegistry.releaseCall`). Never throws. */
+export function releaseTailCall(traceId: string, call: HeldCall): void {
+  try {
+    installed?.releaseCall(traceId, call);
+  } catch (error) {
+    diagnostics.countFailure("tail-sampling.call", error);
   }
 }
 
