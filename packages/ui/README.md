@@ -8,7 +8,7 @@ You do not import this package. Install it next to `@nestrix-js/nestjs`, at the 
 pnpm add @nestrix-js/ui
 ```
 
-How the dashboard is opened, secured and limited is documented in the [Dashboard section of the `@nestrix-js/nestjs` README](../nestjs/README.md#dashboard).
+How the dashboard is opened, secured and limited is documented in the [Dashboard section of the `@nestrix-js/nestjs` README](../nestjs/REFERENCE.md#dashboard).
 
 ## What is in the package
 

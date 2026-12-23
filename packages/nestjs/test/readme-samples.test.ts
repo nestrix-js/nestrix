@@ -1,24 +1,26 @@
-// The code samples in packages/nestjs/README.md live in test/readme-samples/*.ts, where
-// `pnpm typecheck` compiles them against the real exports. This test keeps the README text and
-// those files identical, and checks that the README documents every option.
+// The code samples in packages/nestjs/README.md and REFERENCE.md live in test/readme-samples/*.ts,
+// where `pnpm typecheck` compiles them against the real exports. This test keeps the text and those
+// files identical, and checks that REFERENCE.md documents every option.
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 const here = new URL(".", import.meta.url);
 const readme = readFileSync(new URL("../README.md", here), "utf8");
+const reference = readFileSync(new URL("../REFERENCE.md", here), "utf8");
+const docs = `${readme}\n${reference}`;
 
-// The README shows the package name and `./app.module`; the files import the source tree.
+// The docs show the package name and `./app.module.js`; the files import the source tree.
 function forReadme(source: string): string {
   return source
     .replaceAll("../../src/index.js", "@nestrix-js/nestjs")
-    .replaceAll("./for-root.js", "./app.module")
+    .replaceAll("./for-root.js", "./app.module.js")
     .trimEnd();
 }
 
 function readmeSamples(): Map<string, string> {
   const found = new Map<string, string>();
   const pattern = /<!-- sample: ([a-z-]+) -->\n\n```ts\n([\s\S]*?)\n```/g;
-  for (const match of readme.matchAll(pattern)) {
+  for (const match of docs.matchAll(pattern)) {
     found.set(match[1] as string, match[2] as string);
   }
   return found;
@@ -44,13 +46,13 @@ describe("README samples", () => {
   });
 
   it("has no unlabelled TypeScript block", () => {
-    const blocks = readme.match(/```ts\n/g)?.length ?? 0;
+    const blocks = docs.match(/```ts\n/g)?.length ?? 0;
     expect(blocks).toBe(samples.size);
   });
 });
 
 // Every key of NestrixModuleOptions and its parts (src/options.ts). A type cannot be listed at
-// run time, so a new option means adding it here, which fails until the README documents it.
+// run time, so a new option means adding it here, which fails until REFERENCE.md documents it.
 const OPTIONS = [
   "enabled",
   "serviceName",
@@ -108,9 +110,9 @@ const OPTIONS = [
   "errors.expected",
 ];
 
-describe("README options", () => {
+describe("reference options", () => {
   it.each(OPTIONS)("documents `%s`", (option) => {
-    expect(readme).toContain(`| \`${option}\` |`);
+    expect(reference).toContain(`| \`${option}\` |`);
   });
 
   it("lists every environment variable Nestrix reads", () => {
@@ -135,7 +137,7 @@ describe("README options", () => {
       "OTEL_EXPORTER_OTLP_METRICS_HEADERS_FILE",
       "OTEL_METRIC_EXPORT_INTERVAL",
     ]) {
-      expect(readme).toContain(`| \`${name}\` |`);
+      expect(reference).toContain(`| \`${name}\` |`);
     }
   });
 });

@@ -357,7 +357,7 @@ Added by D-52: TanStack Table, with filtering and sorting done by the server; nu
 
 ## 7. Developer experience
 
-Phases 1 to 4 settled the API below (names and shapes are `packages/nestjs/src/options.ts` and the "Public API" sections of `docs/backlog/phase-1.md` to `phase-4.md`); it freezes at 1.0. What the user reads is `packages/nestjs/README.md`, whose code samples are typechecked against the real exports.
+Phases 1 to 4 settled the API below (names and shapes are `packages/nestjs/src/options.ts` and the "Public API" sections of `docs/backlog/phase-1.md` to `phase-4.md`); it freezes at 1.0. What the user reads is `packages/nestjs/README.md` (short: install, first run, common options) and `packages/nestjs/REFERENCE.md` (every option and behaviour); the code samples in both are typechecked against the real exports.
 
 ```bash
 pnpm add @nestrix-js/nestjs @opentelemetry/api@~1.10.0    # headless: tracing and OTLP export
@@ -443,7 +443,7 @@ NestrixModule.forRoot({
 new TracerProvider({ spanProcessors: [exportProcessor, nestrixSpanProcessor()] });
 ```
 
-Phases 3 and 4 add the following (shapes in `packages/nestjs/src/options.ts`; the README samples are typechecked):
+Phases 3 and 4 add the following (shapes in `packages/nestjs/src/options.ts`; the samples in `REFERENCE.md` are typechecked):
 
 ```ts
 // Level 2 (§4.3): spans for the app's own controllers, services, repositories, processors and scheduled methods

@@ -16,7 +16,7 @@ The CI jobs are defined in `.github/workflows/ci.yml` (`verify`, `consume`, `jae
 | Node.js 22 and 24 | Not supported | Dropped by D-55; `engines` declares it; whether an install is refused or only warned depends on the package manager's engine-strict setting. Not run on them. |
 | Module format | ESM-only package | `check:tla` requires every built file from CommonJS; `consume (esm)` and `consume (cjs)` boot a fresh Nest 12 app in each format from packed tarballs. |
 | CommonJS Nest 12 app | Tested | `consume (cjs)`; it loads the package with `require()` (no top-level `await` anywhere an entry point imports). |
-| Bundlers, serverless runtimes, Deno, Bun | Expected to work at best | Not run. AWS Lambda's Node runtimes disable `require(esm)`; see the CommonJS notes in the README. |
+| Bundlers, serverless runtimes, Deno, Bun | Expected to work at best | Not run. AWS Lambda's Node runtimes disable `require(esm)`; see the CommonJS notes in `packages/nestjs/REFERENCE.md`. |
 
 ## NestJS
 
