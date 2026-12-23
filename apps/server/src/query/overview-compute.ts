@@ -20,10 +20,12 @@ import type {
   OverviewHealth,
   OverviewRelease,
   OverviewResponse,
+  OverviewRouteTime,
   OverviewSeriesPoint,
   OverviewStatusMix,
   OverviewTimeShare,
   OverviewTotals,
+  TimeByKind,
 } from "@nestrix-js/protocol";
 
 export const MINUTE_MS = 60_000;
@@ -90,6 +92,14 @@ export interface KindRow {
   ms: number;
 }
 
+/** One route's sampled traces of the current window: their spans' own time. */
+export interface RouteKinds {
+  method: string;
+  route: string;
+  traces: number;
+  kinds: readonly KindRow[];
+}
+
 /** An SLO whose budget is burning (standalone server only). */
 export interface SloBurnInput {
   id: string;
@@ -116,6 +126,8 @@ export interface OverviewInput {
   /** `null` when the previous window has no traces to compare with. */
   previousKinds: readonly KindRow[] | null;
   releases: readonly OverviewRelease[];
+  /** One entry per route, in any order; `computeOverview` sorts and limits them. */
+  routeKinds?: readonly RouteKinds[];
   errorGroups: {
     current: readonly ErrorGroup[];
     previous: readonly ErrorGroup[];
@@ -294,6 +306,37 @@ function sumKinds(rows: readonly KindRow[]): Record<TimeKey, number> {
     if (Number.isFinite(r.ms) && r.ms > 0) out[timeKeyOf(r.facts)] += r.ms;
   }
   return out;
+}
+
+/** Own time per kind, rounded; a kind without time is absent. */
+export function timeByKindOf(rows: readonly KindRow[]): TimeByKind {
+  const sums = sumKinds(rows);
+  const out: TimeByKind = {};
+  for (const key of TIME_KEYS) {
+    const ms = round3(sums[key]);
+    if (ms > 0) out[key] = ms;
+  }
+  return out;
+}
+
+const MAX_ROUTE_TIMES = 50;
+
+function routeTimesOf(routes: readonly RouteKinds[]): OverviewRouteTime[] {
+  const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+  return routes
+    .map(({ method, route, traces, kinds }) => {
+      const timeByKind = timeByKindOf(kinds);
+      const total = Object.values(timeByKind).reduce((s, ms) => s + ms, 0);
+      return { total, time: { method, route, traces, timeByKind } };
+    })
+    .sort(
+      (a, b) =>
+        b.total - a.total ||
+        compare(a.time.method, b.time.method) ||
+        compare(a.time.route, b.time.route),
+    )
+    .slice(0, MAX_ROUTE_TIMES)
+    .map((r) => r.time);
 }
 
 function timeByKind(
@@ -914,6 +957,9 @@ export function computeOverview(input: OverviewInput): OverviewResponse {
     releases: input.releases.map((r) => ({ ...r })),
     status: { ...input.status },
     timeByKind: timeByKind(input.kinds, input.previousKinds),
+    ...(input.routeKinds === undefined
+      ? {}
+      : { routeTimes: routeTimesOf(input.routeKinds) }),
     attention,
     better,
   };

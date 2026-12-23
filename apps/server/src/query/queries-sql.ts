@@ -65,7 +65,8 @@ agg AS (
     FROM q GROUP BY stmt, sys
 ),
 per_trace AS (
-  SELECT stmt, sys, trace_id, count(*) AS c, max(duration_ns) AS mx
+  SELECT stmt, sys, trace_id, count(*) AS c, max(duration_ns) AS mx,
+         min(start_time) AS first_at
     FROM q GROUP BY stmt, sys, trace_id
 ),
 tr AS (
@@ -73,11 +74,21 @@ tr AS (
          count(*) FILTER (WHERE c >= ${REPEAT_THRESHOLD})::int AS repeated,
          (array_agg(trace_id ORDER BY mx DESC, trace_id))[1:${MAX_EXAMPLES}] AS examples
     FROM per_trace GROUP BY stmt, sys
+),
+-- The trace that repeated each statement the most; of equals, the one that ran it last.
+rep AS (
+  SELECT DISTINCT ON (stmt, sys) stmt, sys, trace_id, c::int AS times
+    FROM per_trace WHERE c >= ${REPEAT_THRESHOLD}
+   ORDER BY stmt, sys, c DESC, first_at DESC, trace_id
 )
 SELECT agg.stmt, agg.sys, agg.n, agg.total_ns, agg.max_ns, agg.p95_ns, agg.errors,
        tr.traces, tr.repeated, tr.examples,
-       (SELECT count(*) FROM q_all) > ${MAX_QUERY_SPANS} AS truncated
+       (SELECT count(*) FROM q_all) > ${MAX_QUERY_SPANS} AS truncated,
+       rep.trace_id AS rep_trace, rep.times AS rep_times,
+       t.http_method AS rep_method, t.http_route AS rep_route
   FROM agg JOIN tr ON tr.stmt = agg.stmt AND tr.sys = agg.sys
+  LEFT JOIN rep ON rep.stmt = agg.stmt AND rep.sys = agg.sys
+  LEFT JOIN traces t ON t.trace_id = rep.trace_id
  ORDER BY agg.${ORDER[opts.sort]} DESC, agg.stmt, agg.sys
  LIMIT ${limit}`;
   return { text, values };

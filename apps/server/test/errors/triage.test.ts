@@ -15,6 +15,7 @@ import type {
   ErrorGroup,
   ErrorGroupsResponse,
   ErrorGroupTriageResponse,
+  OverviewResponse,
 } from "@nestrix-js/protocol";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { AlertEvaluator } from "../../src/alerts/evaluator.js";
@@ -401,10 +402,12 @@ describe.skipIf(noDatabase)(`error triage ${skipReason}`, () => {
       "ignored",
     );
     // Overview counts leave it out as well.
-    const overview = await server.json<{ errors?: unknown }>(
+    const { routeTimes, ...overview } = await server.json<OverviewResponse>(
       "/api/v1/overview?windowMinutes=15",
     );
     expect(JSON.stringify(overview)).not.toContain("noisy");
+    // Time per route is about requests, not errors: the route stays.
+    expect(routeTimes?.map((r) => r.route)).toContain("/noisy");
 
     const reopened = await act("reopen", g.key);
     expect(

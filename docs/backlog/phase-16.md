@@ -14,7 +14,7 @@ The owner chose option F from six mockups on 2026-12-23: today's black and white
 | ID | Task | Status |
 |---|---|---|
 | P16-01 | Shared contract: protocol fields, the kit's `TimeStrip` and `TimeLegend` | done |
-| P16-02 | Both backends fill the new fields | in progress |
+| P16-02 | Both backends fill the new fields | done |
 | P16-03 | Sidebar in the app shell | in progress |
 | P16-04 | Overview: what to fix, two charts, routes with time bars, healthy state | in progress |
 | P16-05 | Requests: search and list first, everything else behind "More filters" | in progress |

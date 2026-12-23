@@ -86,7 +86,9 @@ import {
   type ReleaseCount,
 } from "./error-insights.js";
 import { occurrenceSql, TRACE_HAS_ERRORS_SQL } from "./error-sql.js";
+import { type FactsRow, factsOfRow, factsSql } from "./kind-sql.js";
 import { QUERY_OPTIONS, type ResolvedQueryOptions } from "./options.js";
+import { type KindRow, timeByKindOf } from "./overview-compute.js";
 import { attributeFiltersOf, type Values } from "./params.js";
 import {
   uncovered,
@@ -626,11 +628,51 @@ export class QueryService {
     const more = rows.length > limit;
     const headSeq = head[0]?.seq;
     return {
-      items: page.map(summaryOf),
+      items: await this.withTimeByKind(page),
       head: headSeq == null ? null : traceCursor(headSeq),
       older: more && last ? traceCursor(last.seq) : null,
       reset,
     };
+  }
+
+  /** The page's summaries with where their time went: one query for all of them. */
+  private async withTimeByKind(
+    page: readonly SummaryRow[],
+  ): Promise<TraceSummary[]> {
+    const items = page.map(summaryOf);
+    if (items.length === 0) return items;
+    // Bounded by the oldest root, less another host's clock skew, so older partitions are skipped.
+    // No upper bound: a job's spans can start long after its request.
+    const from = Math.min(...items.map((i) => i.startTimeUnixMs)) - SKEW_MS;
+    const rows = await this.rows<
+      FactsRow & { trace_id: string; own_ms: number }
+    >(
+      `WITH win AS (
+         SELECT trace_id, span_id, parent_span_id, kind, attributes, class_name, duration_ns
+           FROM spans
+          WHERE trace_id = ANY($1::text[]) AND start_time >= $2
+       ), kids AS (
+         SELECT trace_id, parent_span_id, sum(duration_ns) AS child_ns
+           FROM win WHERE parent_span_id IS NOT NULL
+          GROUP BY trace_id, parent_span_id
+       )
+       SELECT s.trace_id, ${factsSql},
+              (sum(greatest(0, s.duration_ns - coalesce(ch.child_ns, 0)))::float8 / 1e6) AS own_ms
+         FROM win s
+         LEFT JOIN kids ch ON ch.trace_id = s.trace_id AND ch.parent_span_id = s.span_id
+        GROUP BY 1, 2, 3, 4, 5, 6`,
+      [items.map((i) => i.traceId), new Date(from)],
+    );
+    const byTrace = new Map<string, KindRow[]>();
+    for (const r of rows) {
+      const list = byTrace.get(r.trace_id) ?? [];
+      list.push({ facts: factsOfRow(r), ms: Number(r.own_ms) });
+      byTrace.set(r.trace_id, list);
+    }
+    for (const item of items) {
+      item.timeByKind = timeByKindOf(byTrace.get(item.traceId) ?? []);
+    }
+    return items;
   }
 
   async getTrace(traceId: string): Promise<TraceResponse> {
@@ -1830,6 +1872,10 @@ export class QueryService {
       repeated: number;
       examples: string[];
       truncated: boolean;
+      rep_trace: string | null;
+      rep_times: number | null;
+      rep_method: string | null;
+      rep_route: string | null;
     }>(text, values);
     return {
       windowMinutes,
@@ -1850,6 +1896,16 @@ export class QueryService {
         traces: Number(r.traces),
         repeatedTraces: Number(r.repeated),
         exampleTraceIds: r.examples,
+        ...(r.rep_trace === null
+          ? {}
+          : {
+              repeatedIn: {
+                traceId: r.rep_trace,
+                times: Number(r.rep_times),
+                ...(r.rep_method === null ? {} : { method: r.rep_method }),
+                ...(r.rep_route === null ? {} : { route: r.rep_route }),
+              },
+            }),
       })),
     };
   }

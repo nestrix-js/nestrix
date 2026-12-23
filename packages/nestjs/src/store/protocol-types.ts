@@ -71,8 +71,19 @@ export interface TraceSummary {
   hasErrors?: boolean;
   release?: string;
   user?: string;
+  timeByKind?: TimeByKind;
   cursor: string;
 }
+
+export type TimeKind =
+  | "db"
+  | "http-out"
+  | "redis"
+  | "messaging"
+  | "app"
+  | "other";
+
+export type TimeByKind = Partial<Record<TimeKind, number>>;
 
 export type TraceType = "http" | "job" | "scheduled" | "other";
 
@@ -374,6 +385,12 @@ export interface QueryStatement {
   errors: number;
   traces: number;
   repeatedTraces: number;
+  repeatedIn?: {
+    traceId: string;
+    method?: string;
+    route?: string;
+    times: number;
+  };
   exampleTraceIds: string[];
 }
 
