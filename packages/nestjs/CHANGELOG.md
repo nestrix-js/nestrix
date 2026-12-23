@@ -1,5 +1,24 @@
 # @nestrix-js/nestjs
 
+## 0.14.0
+
+### Minor Changes
+
+- [#111](https://github.com/nestrix-js/nestrix/pull/111) [`f56fd00`](https://github.com/nestrix-js/nestrix/commit/f56fd001327ecacdc1c7f448b9840aee90375b63) Thanks [@lamberto15](https://github.com/lamberto15)! - Far fewer spans and log records are lost under load, and what is lost is reported ([#109](https://github.com/nestrix-js/nestrix/issues/109), D-125, D-123).
+  
+  Nestrix sent one batch at a time and waited for the answer, at most 512 spans per round trip. It now sends up to four at a time while exports succeed, and one at a time after a failure until one succeeds. In three load tests against an endpoint 300 ms away, 0.13.0 lost 29% to 63% of the spans and this version none, with the same default queue. `forceFlush()` now also waits for the exports already on the network.
+  
+  Spans lost to a full export queue are no longer silent while exports succeed. Nestrix logs one warning when the queue starts dropping and one line with the count when it stops, `getExportStatus()` has `dropping` per signal, and `degraded` is `true` meanwhile. The docs say how to size `export.queue`, and how to put an OpenTelemetry Collector with a queue on disk in front of the server.
+
+- [#112](https://github.com/nestrix-js/nestrix/pull/112) [`8a78222`](https://github.com/nestrix-js/nestrix/commit/8a78222fec9599312f4522954e83e78783713c35) Thanks [@lamberto15](https://github.com/lamberto15)! - A trace that lost spans to a full export queue says so ([#109](https://github.com/nestrix-js/nestrix/issues/109), D-126). The next span of the trace that is exported carries the count, and the trace page shows how many spans are missing and why. Before, such a trace looked complete. Upgrade the standalone server too: an older one shows the right number but blames `maxSpansPerTrace`.
+
+- [#111](https://github.com/nestrix-js/nestrix/pull/111) [`f56fd00`](https://github.com/nestrix-js/nestrix/commit/f56fd001327ecacdc1c7f448b9840aee90375b63) Thanks [@lamberto15](https://github.com/lamberto15)! - `integrations.pg.transactions: false` also leaves out a `BEGIN` sent in one query with only `SET LOCAL` or `SELECT set_config('…', '…', true)`, the usual start of a transaction with row-level security ([#110](https://github.com/nestrix-js/nestrix/issues/110), D-124). Sent with any other statement, or when it fails, it keeps its span.
+
+### Patch Changes
+
+- Updated dependencies [[`8a78222`](https://github.com/nestrix-js/nestrix/commit/8a78222fec9599312f4522954e83e78783713c35)]:
+  - @nestrix-js/ui@0.14.0
+
 ## 0.13.0
 
 ### Minor Changes
