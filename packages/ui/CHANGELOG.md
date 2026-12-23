@@ -1,5 +1,13 @@
 # @nestrix-js/ui
 
+## 0.13.0
+
+### Minor Changes
+
+- [#105](https://github.com/nestrix-js/nestrix/pull/105) [`337736d`](https://github.com/nestrix-js/nestrix/commit/337736d640481f2971f482a418a769a6a5d8d408) Thanks [@lamberto15](https://github.com/lamberto15)! - A simpler dashboard. The sections are in a menu on the left that folds to icons, with the number of error kinds beside Errors. The Overview starts with what to fix, in plain words: failing routes, what got slower, repeated queries and slow routes, each with a button to the place to look; then two charts and the routes with where their time goes. The score, the tiles, the donuts and the runtime card are gone from the Overview. Nestrix has a logo: it is in the menu, on the browser tab and in the READMEs.
+
+- [#105](https://github.com/nestrix-js/nestrix/pull/105) [`337736d`](https://github.com/nestrix-js/nestrix/commit/337736d640481f2971f482a418a769a6a5d8d408) Thanks [@lamberto15](https://github.com/lamberto15)! - Dashboard: the Requests page starts with search and the list (other filters and the timeline are behind "More filters", the summary tiles are gone), and a single request says what went wrong before its waterfall.
+
 ## 0.12.0
 
 ### Patch Changes
