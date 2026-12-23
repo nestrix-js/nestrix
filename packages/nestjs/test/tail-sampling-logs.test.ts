@@ -19,13 +19,16 @@ import { captureOutput } from "./logs/helpers.js";
 const seen: { ok: string[]; boom: string[] } = { ok: [], boom: [] };
 const currentTraceId = () =>
   trace.getActiveSpan()?.spanContext().traceId as string;
+// Even at this rate one request in 10,000 is sampled at its start, and keeps its lines.
+const sampledAtStart = () =>
+  ((trace.getActiveSpan()?.spanContext().traceFlags ?? 0) & 1) === 1;
 
 @Controller("work")
 class WorkController {
   private readonly logger = new Logger("Work");
   @Get("ok")
   ok(): string {
-    seen.ok.push(currentTraceId());
+    if (!sampledAtStart()) seen.ok.push(currentTraceId());
     this.logger.log("fine");
     this.logger.log("still fine");
     return "ok";
@@ -89,8 +92,8 @@ describe("log lines below sampleRate 1", () => {
       "it failed",
     ]);
 
-    // Every ok request was dropped (rate 0.0001): none has a store entry, not even log-only.
-    expect(seen.ok).toHaveLength(60);
+    // Every other ok request was dropped: none has a store entry, not even log-only.
+    expect(seen.ok.length).toBeGreaterThan(50);
     for (const traceId of seen.ok) {
       const r = (
         await get(`${api}/trace/logs?id=${traceId}`, BEARER)
