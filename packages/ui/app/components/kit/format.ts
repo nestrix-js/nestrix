@@ -204,7 +204,13 @@ const point = (
   return [x, y];
 };
 
-/** `values` as `M`/`L` path commands in chart space; a `null` ends the segment (a gap). */
+/** Half the width of the mark for a value with a gap on both sides, which has no line to be on. */
+const LONE = 5;
+
+/**
+ * `values` as `M`/`L` path commands in chart space; a `null` ends the segment (a gap). A value
+ * alone between gaps (an app's first minute) is a short flat mark, or nothing would show.
+ */
 export function linePath(
   values: readonly (number | null)[],
   max: number,
@@ -217,6 +223,12 @@ export function linePath(
       return;
     }
     const [x, y] = point(values, i, max);
+    if (!open && (values[i + 1] ?? null) === null) {
+      const from = Math.max(0, Number(x) - LONE).toFixed(1);
+      const to = Math.min(CHART_W, Number(x) + LONE).toFixed(1);
+      d += `M${from} ${y} L${to} ${y} `;
+      return;
+    }
     d += `${open ? "L" : "M"}${x} ${y} `;
     open = true;
   });

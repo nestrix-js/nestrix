@@ -39,6 +39,7 @@ export function LatencyChart({
   );
   return (
     <AreaChart
+      heightClass="h-44"
       testId="latency-chart"
       markerTestId="release-marker"
       markerLabelTestId="release-label"
@@ -85,6 +86,7 @@ export function ThroughputBars({
   const max = Math.max(1, ...series.map((p) => p.count));
   return (
     <BarChart
+      heightClass="h-44"
       testId="throughput-bars"
       barTestId="throughput-bar"
       label={`Requests per bucket, peak ${max}; errors stacked on top`}

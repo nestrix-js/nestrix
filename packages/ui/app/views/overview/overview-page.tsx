@@ -107,10 +107,12 @@ function FixRow({ item }: { item: FixItem }) {
       </div>
       <Link
         to={item.action.href as "/"}
-        className={buttonVariants({
-          variant: failing ? "default" : "outline",
-          size: "lg",
-        })}
+        className={cn(
+          buttonVariants({
+            variant: failing ? "default" : "outline",
+            size: "lg",
+          }),
+        )}
       >
         {item.action.label}
       </Link>
@@ -378,7 +380,7 @@ function RoutesTable({
                   data-testid="overview-route"
                   className="border-t border-border hover:bg-muted/50"
                 >
-                  <td className="px-3 py-2.5 font-mono">
+                  <td className="px-3 py-2.5 font-mono whitespace-nowrap">
                     <Link
                       to={
                         routeDetailHref(row.method, row.route, {

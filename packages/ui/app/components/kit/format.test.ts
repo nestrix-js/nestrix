@@ -105,8 +105,15 @@ describe("linePath, areaPath and cumulativeSeries", () => {
     expect(linePath([null, null], 1)).toBe("");
   });
   it("puts the maximum at the top and zero at the baseline", () => {
-    expect(linePath([3], 3)).toBe(`M${CHART_W / 2}.0 8.0`);
-    expect(linePath([0], 3)).toBe(`M${CHART_W / 2}.0 ${CHART_H - 4}.0`);
+    expect(linePath([3, 0], 3)).toBe(`M0.0 8.0 L${CHART_W}.0 ${CHART_H - 4}.0`);
+  });
+  it("marks a value alone between gaps, inside the chart", () => {
+    expect(linePath([null, 3, null], 3)).toBe(
+      `M${CHART_W / 2 - 5}.0 8.0 L${CHART_W / 2 + 5}.0 8.0`,
+    );
+    expect(linePath([null, null, 3], 3)).toBe(
+      `M${CHART_W - 5}.0 8.0 L${CHART_W}.0 8.0`,
+    );
   });
   it("closes an area down to the baseline, one shape per run", () => {
     const d = areaPath([1, 2, null, 3, 3], 3);

@@ -1,7 +1,6 @@
 import type { TraceSummary } from "@nestrix-js/protocol";
 import { Link } from "@tanstack/react-router";
 import { createColumnHelper } from "@tanstack/react-table";
-
 import { DataTableColumnHeader } from "@/components/data-table/data-table-column-header";
 import type { DataTableFeatures } from "@/components/data-table/features";
 import { Chip } from "@/components/kit/chip";
@@ -10,6 +9,7 @@ import { RelativeTimeCard } from "@/components/relative-time-card";
 import { formatDuration } from "@/lib/format";
 import { resultOf } from "@/lib/result";
 import { cn } from "@/lib/utils";
+import { UNMATCHED_ROUTE } from "@/views/routes/route-stats";
 
 const helper = createColumnHelper<DataTableFeatures, TraceSummary>();
 
@@ -44,38 +44,43 @@ const buildColumns = (maxDurationMs: number) =>
       enableHiding: false,
       cell: (info) => <RelativeTimeCard timeUnixMs={info.getValue()} />,
     }),
-    helper.accessor((row) => row.route ?? row.name, {
-      id: "route",
-      header: ({ column }) => (
-        <DataTableColumnHeader column={column} title="Request" />
-      ),
-      enableSorting: false,
-      enableHiding: false,
-      cell: (info) => {
-        const { method, traceId, hasJob } = info.row.original;
-        return (
-          <span className="inline-flex items-center gap-2">
-            <Link
-              to="/traces/$traceId"
-              params={{ traceId }}
-              className="max-w-[22rem] truncate font-mono font-medium underline-offset-4 hover:underline"
-              title={traceId}
-            >
-              {method ? `${method} ${info.getValue()}` : info.getValue()}
-            </Link>
-            {hasJob ? (
-              <Chip
-                tone="info"
-                data-testid="job-badge"
-                title="This trace includes job processing"
+    // A request no route matched is named after its method alone; "GET GET" would say nothing.
+    helper.accessor(
+      (row) =>
+        row.route ?? (row.name === row.method ? UNMATCHED_ROUTE : row.name),
+      {
+        id: "route",
+        header: ({ column }) => (
+          <DataTableColumnHeader column={column} title="Request" />
+        ),
+        enableSorting: false,
+        enableHiding: false,
+        cell: (info) => {
+          const { method, traceId, hasJob } = info.row.original;
+          return (
+            <span className="inline-flex items-center gap-2">
+              <Link
+                to="/traces/$traceId"
+                params={{ traceId }}
+                className="max-w-[22rem] truncate font-mono font-medium underline-offset-4 hover:underline"
+                title={traceId}
               >
-                job
-              </Chip>
-            ) : null}
-          </span>
-        );
+                {method ? `${method} ${info.getValue()}` : info.getValue()}
+              </Link>
+              {hasJob ? (
+                <Chip
+                  tone="info"
+                  data-testid="job-badge"
+                  title="This trace includes job processing"
+                >
+                  job
+                </Chip>
+              ) : null}
+            </span>
+          );
+        },
       },
-    }),
+    ),
     helper.accessor((row) => row.statusCode, {
       id: "status",
       header: ({ column }) => (

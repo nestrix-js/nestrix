@@ -206,6 +206,9 @@ function InstanceRow({
           <span className="font-mono" title={instance.instanceId}>
             {shortInstanceId(instance.instanceId)}
           </span>
+          <span className="text-xs text-muted-foreground">
+            {formatRelative(instance.lastSeenUnixMs, now)}
+          </span>
           {suggestion && (
             <Chip
               tone="info"
@@ -256,9 +259,6 @@ function InstanceRow({
             {formatRuntimeBytes(sample?.rssBytes)}
           </span>
         </span>
-      </TableCell>
-      <TableCell className="text-muted-foreground">
-        {formatRelative(instance.lastSeenUnixMs, now)}
       </TableCell>
       <TableCell className="min-w-52">
         <div className="flex items-center justify-end gap-3">
@@ -463,7 +463,7 @@ export function StandaloneProfilerPage() {
             <TableHeader>
               <TableRow className="border-border">
                 <TableHead>Service / Version</TableHead>
-                <TableHead>Instance</TableHead>
+                <TableHead>Instance / Last seen</TableHead>
                 <TableHead>Host / PID</TableHead>
                 <TableHead
                   className="text-right"
@@ -483,7 +483,6 @@ export function StandaloneProfilerPage() {
                 >
                   Heap / RSS
                 </TableHead>
-                <TableHead>Last seen</TableHead>
                 <TableHead className="text-right">Capture</TableHead>
               </TableRow>
             </TableHeader>
