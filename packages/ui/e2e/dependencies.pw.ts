@@ -1,7 +1,12 @@
 import type { Server } from "node:http";
 import { expect, type Page, test } from "@playwright/test";
 
-import { recordViolations, violations, watch } from "./helpers.ts";
+import {
+  openMoreFilters,
+  recordViolations,
+  violations,
+  watch,
+} from "./helpers.ts";
 import type { MockApi } from "./mock-api.ts";
 import { BASE_PATH, startServer } from "./serve.ts";
 
@@ -122,6 +127,7 @@ test("timeline: dragging over the chart sets a time range on the list, clear rem
   page,
 }) => {
   await page.goto(url("requests"));
+  await openMoreFilters(page);
   await expect(page.getByTestId("timeline")).toHaveAttribute(
     "data-buckets",
     "15",
@@ -164,6 +170,7 @@ test("timeline: dragging over the chart sets a time range on the list, clear rem
 
 test("timeline: clicking a bar selects its bucket", async ({ page }) => {
   await page.goto(url("requests"));
+  await openMoreFilters(page);
   await expect(page.getByTestId("timeline")).toHaveAttribute(
     "data-buckets",
     "15",

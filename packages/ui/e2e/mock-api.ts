@@ -409,6 +409,8 @@ export class MockApi {
         hasJob: override.type === "job",
         release: seq % 2 === 0 ? "1.4.2" : "1.4.1",
         ...(seq % 3 === 0 ? { user: `u-${seq % 10}` } : {}),
+        // Every fourth request has no times, as from a backend that does not send them.
+        ...(seq % 4 === 0 ? {} : { timeByKind: { db: seq % 7, app: 2 } }),
         cursor: this.cursor(seq),
         ...(environment === undefined ? {} : { environment }),
         ...override,

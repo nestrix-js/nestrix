@@ -1,21 +1,20 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
-import type { ColumnFiltersState } from "@tanstack/react-table";
+import { useNavigate } from "@tanstack/react-router";
 import { useTable } from "@tanstack/react-table";
-import { RefreshCw } from "lucide-react";
+import { RefreshCw, SlidersHorizontal, X } from "lucide-react";
 import { useQueryStates } from "nuqs";
 import { useMemo, useState } from "react";
 
 import { DataTable } from "@/components/data-table/data-table";
 import { DataTableFacetedFilter } from "@/components/data-table/data-table-faceted-filter";
 import { DataTableSkeleton } from "@/components/data-table/data-table-skeleton";
-import { DataTableToolbar } from "@/components/data-table/data-table-toolbar";
+import { DataTableViewOptions } from "@/components/data-table/data-table-view-options";
 import { dataTableFeatures } from "@/components/data-table/features";
 import { PageHeader } from "@/components/kit/page-header";
 import { SegmentedControl } from "@/components/kit/segmented-control";
-import { SkeletonChart, SkeletonKpiStrip } from "@/components/kit/skeletons";
-import { KpiStrip, StatTile } from "@/components/kit/stat-tile";
+import { SkeletonChart } from "@/components/kit/skeletons";
 import { EmptyState, ErrorState } from "@/components/kit/states";
+import { TimeLegend } from "@/components/kit/time-strip";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import {
@@ -26,7 +25,6 @@ import {
   getTraces,
   type QueryParams,
 } from "@/lib/api";
-import { formatDuration } from "@/lib/format";
 import { pollInterval, usePaused } from "@/lib/live";
 import {
   attributeParams,
@@ -35,17 +33,12 @@ import {
 } from "@/lib/params";
 import { useService } from "@/lib/service";
 import { useCursorList } from "@/lib/use-cursor-list";
-import { windowChoices, windowLabel } from "@/lib/windows";
+import { windowChoices } from "@/lib/windows";
 import { AttributeFilter } from "@/views/requests/attribute-filter";
 import { columnLabels, columnsFor } from "@/views/requests/columns";
 import { DebouncedInput } from "@/views/requests/debounced-input";
+import { panelFilterCount } from "@/views/requests/panel-filters";
 import { RequestTimeline } from "@/views/requests/request-timeline";
-import {
-  formatErrorShare,
-  percentile,
-  slowestInWindow,
-  timelineTotals,
-} from "@/views/requests/requests-stats";
 import { SavedFiltersMenu } from "@/views/requests/saved-filters-menu";
 
 const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
@@ -67,9 +60,6 @@ const ERROR_FILTERS = [
   { label: "No errors", value: "false", title: "No span failed" },
 ];
 const DEFAULT_WINDOW = 15;
-// The request list has no previous window to compare with, so the tiles show an honest dash.
-const NO_PREVIOUS = "The request list does not compare with a previous window.";
-const SOURCE_TRACES = "from sampled traces";
 const STATUSES = [
   { label: "ok", value: "ok" },
   { label: "error", value: "error" },
@@ -127,13 +117,21 @@ export function RequestsPage() {
     fetchPage: getTraces,
   });
 
-  // The window is shared by the tiles and the timeline, so it lives here.
+  // "More filters" starts folded; the first time the URL carries one of its filters it opens,
+  // and it stays as the user left it from then on.
+  const panelCount = panelFilterCount(filters);
+  const [panelChoice, setPanelChoice] = useState<boolean | null>(null);
+  if (panelChoice === null && panelCount > 0) setPanelChoice(true);
+  const panelOpen = panelChoice ?? false;
+
+  // The window outlives the panel, so folding it does not reset the choice.
   const meta = useQuery({ queryKey: ["meta"], queryFn: getMeta });
   const [windowMinutes, setWindowMinutes] = useState<number>(DEFAULT_WINDOW);
   const [paused] = usePaused();
   const timeline = useQuery({
     queryKey: ["timeline", windowMinutes, timelineParams],
     queryFn: () => getTimeline({ windowMinutes, ...timelineParams }),
+    enabled: panelOpen,
     refetchInterval: pollInterval(paused),
     refetchIntervalInBackground: false,
     placeholderData: keepPreviousData,
@@ -154,14 +152,6 @@ export function RequestsPage() {
     [routeStats.data],
   );
 
-  const columnFilters = useMemo<ColumnFiltersState>(
-    () =>
-      (["route", "method", "status"] as const).flatMap((id) =>
-        filters[id] === null ? [] : [{ id, value: filters[id] }],
-      ),
-    [filters],
-  );
-
   const hasRelease = list.items.some((i) => i.release);
   const hasUser = list.items.some((i) => i.user);
   // Duration bars are relative to the slowest row on screen.
@@ -179,60 +169,40 @@ export function RequestsPage() {
     columns,
     data: list.items,
     getRowId: (row) => row.cursor,
-    // The server filters and orders (newest first); the table only holds the state.
-    manualFiltering: true,
-    manualSorting: true,
+    // The server filters and orders (newest first).
     enableSorting: false,
-    state: { columnFilters },
-    onColumnFiltersChange: (updater) => {
-      const next =
-        typeof updater === "function" ? updater(columnFilters) : updater;
-      const value = (id: string) => {
-        const found = next.find((f) => f.id === id)?.value;
-        return typeof found === "string" ? found : null;
-      };
-      const status = value("status");
-      void setFilters({
-        route: value("route"),
-        method: value("method"),
-        status: STATUSES.some((s) => s.value === status)
-          ? (status as RequestFilters["status"])
-          : null,
-      });
-    },
   });
 
   const filtered = isFiltered(filters);
-  const toolbar = (
-    <DataTableToolbar
-      table={table}
-      labels={columnLabels}
-      isFiltered={filtered}
-      onReset={() => void setFilters(null)}
-      className="rounded-lg border border-border bg-muted/30 p-2"
+  const failedOnly = filters.hasErrors === "true";
+  const panel = (
+    <div
+      id="more-filters"
+      data-testid="more-filters"
+      className="space-y-4 rounded-lg border border-border p-3"
     >
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <DebouncedInput
-          aria-label="Search"
-          placeholder="Search name, route or request id"
-          className="h-7 w-full min-w-40 sm:w-64"
-          value={filters.search ?? ""}
-          onCommit={(v) => void setFilters({ search: v === "" ? null : v })}
-        />
+      <div className="flex flex-wrap items-center gap-2">
         <DataTableFacetedFilter
-          column={table.getColumn("route")}
           title="Route"
           options={routeOptions}
+          selected={filters.route ?? undefined}
+          onSelect={(v) => void setFilters({ route: v ?? null })}
         />
         <DataTableFacetedFilter
-          column={table.getColumn("method")}
           title="Method"
           options={METHODS.map((m) => ({ label: m, value: m }))}
+          selected={filters.method ?? undefined}
+          onSelect={(v) => void setFilters({ method: v ?? null })}
         />
         <DataTableFacetedFilter
-          column={table.getColumn("status")}
           title="Status"
           options={STATUSES}
+          selected={filters.status ?? undefined}
+          onSelect={(v) =>
+            void setFilters({
+              status: (v ?? null) as RequestFilters["status"],
+            })
+          }
         />
         <Select
           aria-label="Type"
@@ -331,181 +301,157 @@ export function RequestsPage() {
         </span>
       </div>
       <SavedFiltersMenu filters={filters} onApply={(f) => void setFilters(f)} />
-    </DataTableToolbar>
+      <div className="space-y-2 border-t border-border pt-3">
+        <SegmentedControl
+          label="Timeline window"
+          options={windowChoices(meta.data?.statistics.windowMinutesOptions)}
+          value={windowMinutes}
+          onChange={setWindowMinutes}
+        />
+        {timeline.data === undefined && !timeline.isError ? (
+          <SkeletonChart heightClass="h-36" />
+        ) : (
+          <RequestTimeline
+            data={timeline.data}
+            error={timeline.isError ? timeline.error : null}
+            range={
+              filters.fromUnixMs !== null && filters.toUnixMs !== null
+                ? { fromUnixMs: filters.fromUnixMs, toUnixMs: filters.toUnixMs }
+                : null
+            }
+            onRange={(r) =>
+              void setFilters({
+                fromUnixMs: r?.fromUnixMs ?? null,
+                toUnixMs: r?.toUnixMs ?? null,
+              })
+            }
+          />
+        )}
+      </div>
+    </div>
   );
-
-  const totals = timelineTotals(timeline.data);
-  const windowEnd = timeline.data
-    ? timeline.data.fromUnixMs +
-      timeline.data.buckets.length * timeline.data.bucketMs
-    : 0;
-  const slowest = timeline.data
-    ? slowestInWindow(list.items, timeline.data.fromUnixMs, windowEnd)
-    : null;
-  const p95 = percentile(
-    list.items.map((i) => i.durationMs),
-    0.95,
-  );
-  const p95Parts = p95 === null ? null : formatDuration(p95).split(" ");
-  const slowestParts = slowest
-    ? formatDuration(slowest.durationMs).split(" ")
-    : null;
-  const kpisReady = timeline.data !== undefined;
 
   return (
-    <section className="space-y-6" aria-label="Requests">
+    <section className="space-y-4" aria-label="Requests">
       <PageHeader
         title="Requests"
         description="Every request the app handled, newest first"
         source="traces"
         controls={
-          <>
-            <SegmentedControl
-              label="Timeline window"
-              options={windowChoices(
-                meta.data?.statistics.windowMinutesOptions,
-              )}
-              value={windowMinutes}
-              onChange={setWindowMinutes}
-            />
-            <Button
-              variant="ghost"
-              size="sm"
-              aria-label="Reload"
-              onClick={list.reload}
-            >
-              <RefreshCw />
-              Reload
-            </Button>
-          </>
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label="Reload"
+            onClick={list.reload}
+          >
+            <RefreshCw />
+            Reload
+          </Button>
         }
       />
-      {kpisReady && (
-        <KpiStrip>
-          <StatTile
-            testId="kpi-requests"
-            label="Requests"
-            value={totals.total.toLocaleString("en")}
-            unit={`in ${windowLabel(windowMinutes)}`}
-            delta="—"
-            deltaTitle={NO_PREVIOUS}
-            series={totals.perBucket}
-            seriesColor="--chart-1"
-            source={SOURCE_TRACES}
-          />
-          <StatTile
-            testId="kpi-error-rate"
-            label="Error rate"
-            value={formatErrorShare(totals)}
-            unit={
-              totals.total > 0
-                ? `${totals.serverErrors.toLocaleString("en")} of ${totals.total.toLocaleString("en")}`
-                : undefined
-            }
-            delta="—"
-            deltaTitle={NO_PREVIOUS}
-            series={totals.serverPerBucket}
-            seriesColor="--destructive"
-            source={`5xx or thrown · ${SOURCE_TRACES}`}
-          />
-          <StatTile
-            testId="kpi-p95"
-            label="p95 duration"
-            value={p95Parts?.[0] ?? "—"}
-            unit={p95Parts?.[1]}
-            delta="—"
-            deltaTitle={NO_PREVIOUS}
-            source={`of the ${list.items.length} requests listed`}
-          />
-          <StatTile
-            testId="kpi-slowest"
-            label="Slowest request"
-            value={slowestParts?.[0] ?? "—"}
-            unit={slowestParts?.[1]}
-            footer={
-              slowest ? (
-                <Link
-                  to="/traces/$traceId"
-                  params={{ traceId: slowest.traceId }}
-                  data-testid="kpi-slowest-link"
-                  className="truncate font-mono text-xs underline-offset-4 hover:underline"
-                >
-                  {slowest.route ?? slowest.name}
-                </Link>
-              ) : undefined
-            }
-            source="in the window, among those listed"
-          />
-        </KpiStrip>
-      )}
-      {!kpisReady && !timeline.isError && (
-        <>
-          <SkeletonKpiStrip />
-          <SkeletonChart heightClass="h-36" />
-        </>
-      )}
-      {(kpisReady || timeline.isError) && (
-        <RequestTimeline
-          data={timeline.data}
-          error={timeline.isError ? timeline.error : null}
-          range={
-            filters.fromUnixMs !== null && filters.toUnixMs !== null
-              ? { fromUnixMs: filters.fromUnixMs, toUnixMs: filters.toUnixMs }
-              : null
+      <div
+        role="toolbar"
+        aria-label="Filters"
+        className="flex flex-wrap items-center gap-2"
+      >
+        <DebouncedInput
+          aria-label="Search"
+          placeholder="Search name, route or request id"
+          className="h-9 w-full min-w-0 sm:w-auto sm:flex-1"
+          value={filters.search ?? ""}
+          onCommit={(v) => void setFilters({ search: v === "" ? null : v })}
+        />
+        <Button
+          variant="outline"
+          size="lg"
+          aria-pressed={failedOnly}
+          title="Requests where anything failed"
+          className="aria-pressed:border-primary aria-pressed:bg-primary/10"
+          onClick={() =>
+            void setFilters({ hasErrors: failedOnly ? null : "true" })
           }
-          onRange={(r) =>
-            void setFilters({
-              fromUnixMs: r?.fromUnixMs ?? null,
-              toUnixMs: r?.toUnixMs ?? null,
-            })
+        >
+          Failed only
+        </Button>
+        <Button
+          variant="outline"
+          size="lg"
+          aria-expanded={panelOpen}
+          aria-controls="more-filters"
+          onClick={() => setPanelChoice(!panelOpen)}
+        >
+          <SlidersHorizontal />
+          More filters
+          {panelCount > 0 && (
+            <span
+              data-testid="filter-count"
+              className="rounded-md bg-primary px-1.5 text-xs tabular-nums text-primary-foreground"
+            >
+              {panelCount}
+              <span className="sr-only"> active</span>
+            </span>
+          )}
+        </Button>
+        {filtered && (
+          <Button
+            variant="ghost"
+            size="lg"
+            onClick={() => void setFilters(null)}
+          >
+            Reset
+            <X />
+          </Button>
+        )}
+      </div>
+      {panelOpen && panel}
+      {list.status === "loading" && <DataTableSkeleton columnCount={6} />}
+      {list.status === "error" && (
+        <ErrorState
+          title="Could not load requests."
+          message={
+            // D-94: a backend from before the Errors filter rejects it as an unknown parameter.
+            filters.hasErrors !== null &&
+            list.error instanceof ApiRequestError &&
+            list.error.status === 400
+              ? "This backend is too old for the Errors filter. Update it, or clear the filter."
+              : list.error?.message
           }
+          onRetry={list.reload}
         />
       )}
-      {list.status === "loading" && (
-        <>
-          {toolbar}
-          <DataTableSkeleton columnCount={7} />
-        </>
-      )}
-      {list.status === "error" && (
-        <>
-          {toolbar}
-          <ErrorState
-            title="Could not load requests."
-            message={
-              // D-94: a backend from before the Errors filter rejects it as an unknown parameter.
-              filters.hasErrors !== null &&
-              list.error instanceof ApiRequestError &&
-              list.error.status === 400
-                ? "This backend is too old for the Errors filter. Update it, or clear the filter."
-                : list.error?.message
-            }
-            onRetry={list.reload}
-          />
-        </>
-      )}
-      {list.status === "ready" && list.items.length === 0 && (
-        <>
-          {toolbar}
-          {filtered ? (
-            <EmptyState title="No requests match these filters.">
-              Widen the time range or reset the filters.
-            </EmptyState>
-          ) : (
-            <EmptyState title="No requests yet.">
-              They appear here as the app handles them. Send a request to your
-              app and it shows up within a few seconds.
-            </EmptyState>
-          )}
-        </>
-      )}
+      {list.status === "ready" &&
+        list.items.length === 0 &&
+        (filtered ? (
+          <EmptyState title="No requests match these filters.">
+            Widen the time range or reset the filters.
+          </EmptyState>
+        ) : (
+          <EmptyState title="No requests yet.">
+            They appear here as the app handles them. Send a request to your app
+            and it shows up within a few seconds.
+          </EmptyState>
+        ))}
       {list.status === "ready" && list.items.length > 0 && (
         <DataTable
           table={table}
           testId="requests"
-          toolbar={toolbar}
-          // The header and 16 whole rows (2.6875rem each: the duration cell has its bar under the number), so the box never cuts a row in half.
-          containerClassName="max-h-[calc(2.25rem+16*2.6875rem)]"
+          toolbar={
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p
+                data-testid="request-count"
+                className="text-sm text-muted-foreground"
+              >
+                Newest {list.items.length}{" "}
+                {list.items.length === 1 ? "request" : "requests"}
+              </p>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                <TimeLegend rows={list.items.map((i) => i.timeByKind)} />
+                <DataTableViewOptions table={table} labels={columnLabels} />
+              </div>
+            </div>
+          }
+          // The header and 16 whole rows, so the box never cuts a row in half.
+          containerClassName="max-h-[calc(2.25rem+16*2.75rem)] [&_td]:h-11 [&_td]:px-3 [&_th]:px-3"
           onRowClick={(row) =>
             void navigate({
               to: "/traces/$traceId",

@@ -1,11 +1,9 @@
 // Modelled on tablecn's faceted filter and Dice UI's faceted (MIT, (c) sadmann7), without
 // cmdk (D-52 keeps it conditional): a popover with a search box and a list of options.
 // The query API takes one value per parameter, so this is single-select.
-import type { Column, RowData } from "@tanstack/react-table";
 import { Check, PlusCircle } from "lucide-react";
 import { useState } from "react";
 
-import type { DataTableFeatures } from "@/components/data-table/features";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -21,18 +19,19 @@ export interface FacetOption {
   value: string;
 }
 
-export function DataTableFacetedFilter<TData extends RowData, TValue>({
-  column,
+export function DataTableFacetedFilter({
+  selected,
+  onSelect,
   title,
   options,
 }: {
-  column: Column<DataTableFeatures, TData, TValue> | undefined;
+  selected: string | undefined;
+  onSelect: (value: string | undefined) => void;
   title: string;
   options: FacetOption[];
 }) {
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
-  const selected = column?.getFilterValue() as string | undefined;
   // A value from the URL that the options do not list is still shown, so it can be cleared.
   const all =
     selected !== undefined && !options.some((o) => o.value === selected)
@@ -42,7 +41,7 @@ export function DataTableFacetedFilter<TData extends RowData, TValue>({
     o.label.toLowerCase().includes(query.trim().toLowerCase()),
   );
   const choose = (value: string) => {
-    column?.setFilterValue(value === selected ? undefined : value);
+    onSelect(value === selected ? undefined : value);
     setOpen(false);
     setQuery("");
   };
@@ -126,7 +125,7 @@ export function DataTableFacetedFilter<TData extends RowData, TValue>({
               size="sm"
               className="w-full"
               onClick={() => {
-                column?.setFilterValue(undefined);
+                onSelect(undefined);
                 setOpen(false);
               }}
             >

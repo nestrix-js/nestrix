@@ -67,18 +67,42 @@ test("database spans over 100 ms are highlighted, others are not", async ({
   expect(await violations(page)).toEqual([]);
 });
 
-test("the Queries panel lists repeated statements with count and total time", async ({
+test("the Queries panel lists repeated statements when there is more than one", async ({
   page,
 }) => {
+  // A second statement, run three times but faster than the first.
+  const extra = dbTrace.spans.slice(2, 5).map((s, i) => ({
+    ...s,
+    spanId: `${i}`.padStart(16, "e"),
+    durationMs: 1,
+    attributes: { ...s.attributes, "db.query.text": "SELECT 1" },
+  }));
   await openDbTrace(page);
+  // One repeated statement is told by the banner alone.
+  await expect(page.getByTestId("repeated-banner")).toBeVisible();
+  await expect(page.getByTestId("queries-panel")).toHaveCount(0);
+
+  await page.route("**/api/v1/trace?*", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ...dbTrace, spans: [...dbTrace.spans, ...extra] }),
+    }),
+  );
+  await page.reload();
   const items = page.getByTestId("query-item");
-  // Three identical queries repeat; the statement run twice does not.
-  await expect(items).toHaveCount(1);
+  // The statement run twice does not count.
+  await expect(items).toHaveCount(2);
   await expect(items.first().getByTestId("query-text")).toHaveText(
     REPEATED_SQL,
   );
   await expect(items.first().getByTestId("query-count")).toHaveText("3x");
   await expect(items.first().getByTestId("query-total")).toHaveText("30 ms");
+  await items.nth(1).click();
+  await expect(items.nth(1)).toHaveAttribute("aria-pressed", "true");
+  await expect(
+    page.locator('[data-testid="span-row"][data-highlighted="true"]'),
+  ).toHaveCount(3);
   expect(OTHER_SQL).not.toBe(REPEATED_SQL);
 });
 
@@ -90,7 +114,7 @@ test("picking a statement highlights its spans and opens the first; picking agai
     '[data-testid="span-row"][data-highlighted="true"]',
   );
   await expect(highlighted).toHaveCount(0);
-  await page.getByTestId("query-item").click();
+  await page.getByRole("button", { name: "Show the 3 queries" }).click();
   const ids = await highlighted.evaluateAll((els) =>
     els.map((el) => el.getAttribute("data-span-id")),
   );
@@ -100,7 +124,7 @@ test("picking a statement highlights its spans and opens the first; picking agai
     "true",
   );
   await expect(page.getByTestId("detail-name")).toHaveText("SELECT users");
-  await page.getByTestId("query-item").click();
+  await page.getByRole("button", { name: "Show the 3 queries" }).click();
   await expect(highlighted).toHaveCount(0);
 });
 
@@ -108,7 +132,7 @@ test("picking a statement expands collapsed ancestors", async ({ page }) => {
   await openDbTrace(page);
   await row(page, DB_SPANS.linked).getByTestId("span-toggle").click();
   await expect(row(page, DB_SPANS.repeated[0] as string)).toHaveCount(0);
-  await page.getByTestId("query-item").click();
+  await page.getByRole("button", { name: "Show the 3 queries" }).click();
   await expect(row(page, DB_SPANS.repeated[0] as string)).toBeVisible();
 });
 

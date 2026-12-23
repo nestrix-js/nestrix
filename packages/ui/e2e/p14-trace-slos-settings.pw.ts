@@ -109,7 +109,7 @@ for (const scheme of SCHEMES) {
     const header = page.getByTestId("trace-header");
     await expect(header).toBeVisible();
     await expect(page.getByTestId("trace-title")).toHaveText("GET /orders");
-    await expect(page.getByTestId("trace-status")).toHaveText("200");
+    await expect(page.getByTestId("trace-status")).toHaveText("OK 200");
     await expect(page.getByTestId("trace-service")).toHaveText("orders");
     await expect(page.getByTestId("trace-release")).toHaveText("2.4.1");
     await expect(page.getByTestId("trace-user")).toHaveText("u-1042");

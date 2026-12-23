@@ -1,7 +1,7 @@
 import type { Server } from "node:http";
 import { expect, test } from "@playwright/test";
 
-import { requestRows, watch } from "./helpers.ts";
+import { openMoreFilters, requestRows, watch } from "./helpers.ts";
 import type { MockApi } from "./mock-api.ts";
 import { BASE_PATH, startServer } from "./serve.ts";
 
@@ -23,7 +23,7 @@ test.beforeEach(() => {
 });
 
 for (const scheme of ["dark", "light"] as const) {
-  test(`requests in ${scheme} mode: tiles, timeline and rows (screenshot)`, async ({
+  test(`requests in ${scheme} mode: rows and timeline (screenshot)`, async ({
     page,
   }) => {
     const problems = watch(page);
@@ -31,29 +31,14 @@ for (const scheme of ["dark", "light"] as const) {
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto(url("requests"));
     await expect(requestRows(page).first()).toBeVisible();
+    await openMoreFilters(page);
     await expect(page.getByTestId("timeline")).toHaveAttribute(
       "data-buckets",
       "15",
     );
     await expect(page.getByTestId("timeline").locator("canvas")).toHaveCount(1);
 
-    // The header, then four tiles built from what the page loads.
     await expect(page.getByTestId("page-header")).toContainText("Requests");
-    await expect(
-      page.getByTestId("kpi-strip").getByTestId("kpi-value"),
-    ).toHaveCount(4);
-    await expect(
-      page.getByTestId("kpi-requests").getByTestId("kpi-value"),
-    ).not.toHaveText("");
-    // The API gives no previous window here, so no change is drawn.
-    await expect(
-      page.getByTestId("kpi-requests").getByTestId("delta"),
-    ).toHaveCount(0);
-    // The slowest request links to its trace.
-    await expect(page.getByTestId("kpi-slowest-link")).toHaveAttribute(
-      "href",
-      /\/traces\/[0-9a-f]{32}$/,
-    );
 
     // Dark and light really differ; the tokens switch with the scheme.
     const background = await page.evaluate(
@@ -108,6 +93,7 @@ test("phone width: no sideways page scroll, the section menu scrolls in its own 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(url("requests"));
   await expect(requestRows(page).first()).toBeVisible();
+  await openMoreFilters(page);
   await expect(page.getByTestId("timeline").locator("canvas")).toHaveCount(1);
 
   const metrics = await page.evaluate(() => {
@@ -138,6 +124,7 @@ test("phone width: no sideways page scroll, the section menu scrolls in its own 
   // Only the fresh load counts: the reload itself aborts requests in flight.
   const problems = watch(page);
   await expect(requestRows(page).first()).toBeVisible();
+  await openMoreFilters(page);
   await expect(page.getByTestId("timeline").locator("canvas")).toHaveCount(1);
   await page.screenshot({ path: `${SHOTS}/p14-shell-phone.png` });
   expect(problems).toEqual([]);

@@ -1,7 +1,12 @@
 import type { SpanRecord } from "@nestrix-js/protocol";
 import { describe, expect, it } from "vitest";
 
-import { isDbSpan, isSlowDbSpan, repeatedQueries } from "@/lib/trace-insights";
+import {
+  firstFailure,
+  isDbSpan,
+  isSlowDbSpan,
+  repeatedQueries,
+} from "@/lib/trace-insights";
 
 const span = (
   id: string,
@@ -69,5 +74,56 @@ describe("repeatedQueries", () => {
   });
   it("returns nothing when no statement repeats", () => {
     expect(repeatedQueries([db("1", 1, "A"), db("2", 1, "A")])).toEqual([]);
+  });
+});
+
+describe("firstFailure", () => {
+  const span = (
+    spanId: string,
+    parentSpanId: string | undefined,
+    start: number,
+    durationMs: number,
+    code: "ok" | "error",
+    message?: string,
+  ) =>
+    ({
+      spanId,
+      parentSpanId,
+      startTimeUnixMs: start,
+      durationMs,
+      status: { code, ...(message === undefined ? {} : { message }) },
+      events: [],
+      attributes: {},
+    }) as unknown as SpanRecord;
+
+  it("takes the failed span that ended first, not the root around it", () => {
+    const found = firstFailure([
+      span("a", undefined, 0, 100, "error", "outer"),
+      span("b", "a", 10, 20, "error", "inner"),
+      span("c", "a", 50, 10, "error", "later"),
+    ]);
+    expect(found?.span.spanId).toBe("b");
+    expect(found?.message).toBe("inner");
+  });
+  it("breaks a tie in favour of the deeper span", () => {
+    const found = firstFailure([
+      span("a", undefined, 0, 10, "error"),
+      span("b", "a", 0, 10, "error"),
+    ]);
+    expect(found?.span.spanId).toBe("b");
+  });
+  it("reads the exception event when the status has no message", () => {
+    const thrown = span("a", undefined, 0, 1, "error");
+    thrown.events = [
+      {
+        name: "exception",
+        timeUnixMs: 0,
+        attributes: { "exception.message": "boom" },
+      },
+    ];
+    expect(firstFailure([thrown])?.message).toBe("boom");
+  });
+  it("is undefined without a failed span", () => {
+    expect(firstFailure([span("a", undefined, 0, 1, "ok")])).toBeUndefined();
   });
 });

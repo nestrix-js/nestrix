@@ -1,6 +1,8 @@
 // Pure logic of the trace insights: slow database spans and repeated statements. No React.
 import type { SpanRecord } from "@nestrix-js/protocol";
 
+import { isErrorSpan } from "@/lib/trace-tree";
+
 /** A database span longer than this is highlighted in the waterfall. */
 export const SLOW_DB_MS = 100;
 /** A statement seen this many times in one trace is listed as repeated. */
@@ -54,4 +56,35 @@ export function repeatedQueries(
         b.count - a.count ||
         (a.text < b.text ? -1 : a.text > b.text ? 1 : 0),
     );
+}
+
+/**
+ * The failed span that ended first: where the failure started, since the spans around it end
+ * after it. A tie goes to the deeper span.
+ */
+export function firstFailure(
+  spans: readonly SpanRecord[],
+): { span: SpanRecord; message: string | undefined } | undefined {
+  const byId = new Map(spans.map((s) => [s.spanId, s]));
+  const depth = (span: SpanRecord): number => {
+    const seen = new Set([span.spanId]);
+    for (
+      let id = span.parentSpanId;
+      id !== undefined && byId.has(id) && !seen.has(id);
+      id = byId.get(id)?.parentSpanId
+    )
+      seen.add(id);
+    return seen.size;
+  };
+  const end = (s: SpanRecord) => s.startTimeUnixMs + s.durationMs;
+  const span = spans
+    .filter(isErrorSpan)
+    .sort((a, b) => end(a) - end(b) || depth(b) - depth(a))[0];
+  if (!span) return undefined;
+  const thrown = span.events.find((e) => e.name === "exception")?.attributes?.[
+    "exception.message"
+  ];
+  const message =
+    span.status.message ?? (typeof thrown === "string" ? thrown : undefined);
+  return { span, message: message || undefined };
 }

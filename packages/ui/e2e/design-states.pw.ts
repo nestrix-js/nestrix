@@ -1,6 +1,7 @@
 import type { Server } from "node:http";
 import type { ProfileSummary, TraceResponse } from "@nestrix-js/protocol";
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { openMoreFilters } from "./helpers.ts";
 import type { MockApi } from "./mock-api.ts";
 import { degraded } from "./mock-overview.ts";
 import { richProfile } from "./mock-rich-profile.ts";
@@ -216,6 +217,7 @@ test("one style for errors: the Overview and the request timeline use the kit st
 
   mock.failing.add("traces/timeline");
   await page.goto(url("requests"));
+  await openMoreFilters(page);
   await expect(page.getByTestId("timeline-error")).toContainText(
     "Could not load the timeline.",
   );

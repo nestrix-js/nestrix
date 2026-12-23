@@ -25,12 +25,12 @@ The API the app reads is served by `@nestrix-js/nestjs`, not by this package. Th
 
 ## Design rules and the kit
 
-Every page is built from the kit in `app/components/kit/` (import from `@/components/kit`, or a file in it). The Requests page (`app/views/requests/`) is the reference page; the Overview and the route detail page show the look. Do not write one-off cards, tiles or charts in a page: add to the kit.
+Every page is built from the kit in `app/components/kit/` (import from `@/components/kit`, or a file in it). The Overview and the route detail page show the look. Do not write one-off cards, tiles or charts in a page: add to the kit.
 
 ### The rules
 
 1. **One page header**: `PageHeader` with the title, one line saying what the page answers (no trailing period), the source ("counted before sampling" or "from sampled traces"), and on the right the page's controls. The header says the source once: a card or tile whose source line is the same words leaves them out (`withoutPageSource`), and one that differs ("estimated from sampled traces" on a counted page) keeps its line. The one explanatory paragraph under a header is `PageNote`, never a bordered box.
-2. **A KPI strip first** where the page has numbers: three to five `StatTile`s in a `KpiStrip`. Never invent a change the API does not give: omit `delta` (or pass `"—"`: nothing is drawn, and `deltaTitle` becomes the tooltip of the label). A bare dash in a tile corner or a "change" column says nothing, so a table drops the column when no row has a change.
+2. **A KPI strip first** where the page is about its numbers (the Requests page starts with the list and a single request with its waterfall): three to five `StatTile`s in a `KpiStrip`. Never invent a change the API does not give: omit `delta` (or pass `"—"`: nothing is drawn, and `deltaTitle` becomes the tooltip of the label). A bare dash in a tile corner or a "change" column says nothing, so a table drops the column when no row has a change.
 3. **Charts before tables.** Answer the page's main question with a chart; put the table below for detail.
 4. **Tables**: `BarCell` for a value with a proportional bar, `Chip` for statuses (with words), monospace for numbers, routes, statements and ids, numbers right-aligned, sticky header (`containerClassName="max-h-[70vh]"` on `DataTable`), row hover, and the whole row clickable (`onRowClick`) when it opens something, with a real link kept inside the row.
 5. **Colour** only from the tokens in `app/styles.css` (add a token there with light and dark values when needed). Worse is destructive or warning, better is success, neutral is muted. An arrow follows the sign and the colour says good or bad. Text must keep 4.5:1 contrast on its background in both themes: use `text-destructive-text`, `text-warning-text` and `text-info` for text, not `--destructive` or `--warning`.
