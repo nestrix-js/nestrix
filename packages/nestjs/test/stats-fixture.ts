@@ -236,9 +236,13 @@ export async function bootOwned(
     pathToFileURL(fromTesting.resolve(pkg)).href
   )) as Record<string, new () => never>;
   const Adapter = mod[name] as new () => never;
-  const app = await NestFactory.create(module, new Adapter(), {
-    logger: false,
-  });
+  const app: INestApplication = await NestFactory.create(
+    module,
+    new Adapter(),
+    {
+      logger: false,
+    },
+  );
   await app.listen(0, "127.0.0.1");
   const address = app.getHttpServer().address() as AddressInfo;
   return { app, baseUrl: `http://127.0.0.1:${address.port}` };

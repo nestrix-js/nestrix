@@ -10,7 +10,16 @@ In unit and e2e tests you usually want no dashboard, no export and no global Ope
 
 ## What runs under `@nestjs/testing`
 
-HTTP server spans, outbound-call spans and your own `withSpan` spans work. Level 2 method spans do not (D-48): Nest gives `Test.createTestingModule` no `instrument` option and no public way to decorate instances there. `@Span()` and `withSpan()` are explicit, so they still produce spans. For method spans from `methods.include`, boot the app with `NestFactory.create` and `instrument: NestrixInstrument` in an e2e test.
+HTTP server spans, outbound-call spans and your own `withSpan` spans work. Method spans (level 2) work from Nest 12.7, when you pass `instrument` to the testing module:
+
+```ts
+const moduleRef = await Test.createTestingModule(
+  { imports: [AppModule] },
+  { instrument: NestrixInstrument },
+).compile();
+```
+
+Before 12.7 the testing module has no such option, so only `@Span()` and `withSpan()` produce spans from your own classes there. For the rest, boot the app with `NestFactory.create` and `instrument: NestrixInstrument` in an e2e test.
 
 ## Capturing spans: `@nestrix-js/nestjs/testing`
 

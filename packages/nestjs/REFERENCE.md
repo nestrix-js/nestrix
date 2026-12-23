@@ -762,7 +762,7 @@ Things to know:
 
 - The wrappers are installed as each instance is created, before Nest reads your routes, so a method-level `@UseGuards` keeps applying and a guarded route still returns 403. There is no `Proxy`: `this` stays the real instance (`#private` members work) and the class's prototype is untouched.
 - **The promise a traced method returns must be handled by its caller.** The caller gets a promise derived from the original. A method that handles its own promise (`p.catch(log); return p`) while its caller ignores the return value turns a rejection into an unhandled one, and under Node's default `--unhandled-rejections=throw` the process exits where it would not have without the span. A method that returns a memoised promise returns a new promise object on each call. Observables and other thenables are returned untouched, and their span ends when the method returns.
-- **`@nestjs/testing` is not supported.** Nest gives the testing module no `instrument` option, so under `Test.createTestingModule` there are no method spans (HTTP spans still work), and the classes view stays empty.
+- **Under `@nestjs/testing`, method spans need Nest 12.7 or later:** pass `{ instrument: NestrixInstrument }` as the second argument of `Test.createTestingModule`. Before 12.7 the testing module has no such option, so there are no method spans (HTTP spans still work) and the classes view stays empty.
 
 ## Database and cache spans (level 3)
 
