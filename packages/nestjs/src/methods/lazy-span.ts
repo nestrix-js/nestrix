@@ -124,6 +124,11 @@ export class LazySpan implements Span {
       .parentSpanContext;
   }
 
+  /** An SDK span's own field: a host's span processor may copy a parent's attributes to its children. */
+  get attributes(): Attributes | undefined {
+    return (this.#real() as { attributes?: Attributes }).attributes;
+  }
+
   spanContext(): SpanContext {
     return this.#real().spanContext();
   }

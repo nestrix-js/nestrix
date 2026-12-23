@@ -149,6 +149,21 @@ describe("methods.minDurationMs", () => {
     expect(methodSpans()[1]?.attributes["app.key"]).toBe("v");
   });
 
+  it("the span in the context has an SDK span's attributes, for processors that copy them down", () => {
+    class Reader {
+      read(): unknown {
+        const span = trace.getActiveSpan()?.setAttribute("tenant", "t1");
+        return (span as { attributes?: unknown } | undefined)?.attributes;
+      }
+    }
+    configure([Reader], 40);
+    const reader = decorate(new Reader());
+    expect(inParent(() => reader.read())).toMatchObject({
+      tenant: "t1",
+      "nestrix.method": "read",
+    });
+  });
+
   it("work that outlives a left-out call still gets its parent, ended with the call's duration", async () => {
     const { leaf } = boot();
     const { go } = inParent(() => leaf.later());
