@@ -241,7 +241,7 @@ describe("export status", () => {
       recordExportSuccess("traces");
       expect(warn).toHaveBeenCalledTimes(1);
       expect(warn.mock.calls[0]?.[0]).toMatch(
-        /^The export queue is full and dropping spans \(3 so far\).*export\.queue\.maxQueueSize/,
+        /^The export queue is full and dropping spans \(3 so far\).*export\.queue\.maxExportBatchSize and maxQueueSize/,
       );
       expect(info).not.toHaveBeenCalled();
       expect(getExportStatus().degraded).toBe(true);
