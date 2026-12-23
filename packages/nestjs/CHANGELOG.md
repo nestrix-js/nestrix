@@ -1,5 +1,21 @@
 # @nestrix-js/nestjs
 
+## 0.12.0
+
+### Minor Changes
+
+- [#99](https://github.com/nestrix-js/nestrix/pull/99) [`28550fe`](https://github.com/nestrix-js/nestrix/commit/28550fef824b609c3eee6b701e45cad9be66a155) Thanks [@lamberto15](https://github.com/lamberto15)! - Two options for apps that record many small spans per request ([#98](https://github.com/nestrix-js/nestrix/issues/98), D-119), both off by default. `methods.minDurationMs` leaves out the span of a call that was shorter, did not fail and had no child span, log line or attribute; the Classes page still counts it. `integrations.pg.transactions: false` leaves out `BEGIN`, `COMMIT` and other transaction control unless it fails.
+
+- [#101](https://github.com/nestrix-js/nestrix/pull/101) [`0c7c152`](https://github.com/nestrix-js/nestrix/commit/0c7c1524d1b209801ef72c05d45497695f3377c9) Thanks [@lamberto15](https://github.com/lamberto15)! - Below `sampleRate` 1, a request the ratio leaves out costs less CPU and memory ([#98](https://github.com/nestrix-js/nestrix/issues/98), D-120). A method call in it that did not fail and whose span nothing used is held as a small record and becomes a span only if the trace is kept, for example because the request failed. Kept traces are exported whole, as before.
+
+### Patch Changes
+
+- [#99](https://github.com/nestrix-js/nestrix/pull/99) [`28550fe`](https://github.com/nestrix-js/nestrix/commit/28550fef824b609c3eee6b701e45cad9be66a155) Thanks [@lamberto15](https://github.com/lamberto15)! - A failed BullMQ job attempt has one `exception` event on its `process` span again with BullMQ 6.7.14 and later, which record the error themselves ([#96](https://github.com/nestrix-js/nestrix/issues/96)). It now carries the error's type and stack, a job that fails on a 4xx still counts as a failure, and attempts that throw the same error object each count.
+
+- [#102](https://github.com/nestrix-js/nestrix/pull/102) [`98ffe4c`](https://github.com/nestrix-js/nestrix/commit/98ffe4c9b923bf03b2f235f92124fc6a331e5960) Thanks [@lamberto15](https://github.com/lamberto15)! - A short README that gets you from install to your first trace. Everything it used to hold is in [REFERENCE.md](https://github.com/nestrix-js/nestrix/blob/main/packages/nestjs/REFERENCE.md), and the dashboard's "omitted spans" link points there.
+- Updated dependencies [[`98ffe4c`](https://github.com/nestrix-js/nestrix/commit/98ffe4c9b923bf03b2f235f92124fc6a331e5960)]:
+  - @nestrix-js/ui@0.12.0
+
 ## 0.11.0
 
 ### Patch Changes
