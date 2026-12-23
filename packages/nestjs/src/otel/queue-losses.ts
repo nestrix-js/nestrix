@@ -32,7 +32,7 @@ export interface QueueLosses {
 export function createQueueLosses(): QueueLosses {
   const losses = new Map<string, Counts>();
   /** Everything behind it is deleted, so it always stands at the oldest trace. */
-  const oldest = losses.keys();
+  let oldest = losses.keys();
 
   const countsOf = (traceId: string): Counts => {
     let counts = losses.get(traceId);
@@ -63,6 +63,8 @@ export function createQueueLosses(): QueueLosses {
     },
     mark(spans) {
       if (losses.size === 0) return spans;
+      // An iterator that rests keeps every table the map has outgrown since in memory.
+      oldest = losses.keys();
       return spans.map((span) => {
         const { traceId } = span.spanContext();
         const counts = losses.get(traceId);
