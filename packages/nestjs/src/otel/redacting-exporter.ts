@@ -62,8 +62,9 @@ export function createRedactingExporter(
     onExported: (count) => {
       counters.exportedSpans += count;
     },
-    onFailed: (count) => {
-      counters.exportFailedSpans += count;
+    onFailed: (spans) => {
+      counters.exportFailedSpans += spans.length;
+      losses?.carry(spans);
     },
   });
 }

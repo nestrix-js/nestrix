@@ -28,8 +28,15 @@ function span(traceId: string, name: string, attributes = {}): ReadableSpan {
 
 function chain(redact?: (s: { attributes: object }) => void) {
   const exported: ReadableSpan[] = [];
+  /** Exports left to fail. */
+  const outage = { failures: 0 };
   const exporter: SpanExporter = {
     export(spans, done) {
+      if (outage.failures > 0) {
+        outage.failures--;
+        done({ code: ExportResultCode.FAILED });
+        return;
+      }
       exported.push(...spans);
       done({ code: ExportResultCode.SUCCESS });
     },
@@ -54,7 +61,7 @@ function chain(redact?: (s: { attributes: object }) => void) {
     },
     diagnostics: recordingDiagnostics(),
   });
-  return { exported, processor };
+  return { exported, outage, processor };
 }
 
 const marks = (spans: ReadableSpan[]) =>
@@ -85,6 +92,18 @@ describe("traces that lose spans to a full queue", () => {
     await processor.shutdown();
   });
 
+  it("keep the mark when the export that carried it fails", async () => {
+    const { exported, outage, processor } = chain();
+    for (let i = 0; i < 10; i++) processor.onEnd(span("a", `a-${i}`));
+    outage.failures = 1; // the four queued spans, the first of them marked
+    await processor.forceFlush();
+    expect(marks(exported)).toEqual([]);
+    processor.onEnd(span("a", "later"));
+    await processor.forceFlush();
+    expect(marks(exported)).toEqual([["later", 2, 2]]);
+    await processor.shutdown();
+  });
+
   it("keep the mark when the redact hook clears the attributes", async () => {
     const { exported, processor } = chain((s) => {
       s.attributes = {};
@@ -97,9 +116,21 @@ describe("traces that lose spans to a full queue", () => {
 });
 
 describe("createQueueLosses", () => {
+  it("keeps the counts a lost root carried itself", () => {
+    const losses = createQueueLosses();
+    const limited = { [TOTAL]: 5, "nestrix.trace.spans_dropped.db": 5 };
+    losses.lost(span("a", "root", limited));
+    const [marked] = losses.mark([span("a", "s")]);
+    expect(marked?.attributes).toEqual({
+      [TOTAL]: 6,
+      "nestrix.trace.spans_dropped.db": 5,
+      [QUEUE_FULL]: 1,
+    });
+  });
+
   it("adds to the counts maxSpansPerTrace left on the span", () => {
     const losses = createQueueLosses();
-    losses.lost("a");
+    losses.lost(span("a", "lost"));
     const [marked] = losses.mark([span("a", "root", { [TOTAL]: 5 })]);
     expect(marked?.attributes).toEqual({ [TOTAL]: 6, [QUEUE_FULL]: 1 });
   });
@@ -108,7 +139,8 @@ describe("createQueueLosses", () => {
     const losses = createQueueLosses();
     const batch = [span("0", "s")];
     expect(losses.mark(batch)).toBe(batch);
-    for (let i = 0; i <= MAX_LOSSY_TRACES; i++) losses.lost(String(i));
+    for (let i = 0; i <= MAX_LOSSY_TRACES; i++)
+      losses.lost(span(String(i), "lost"));
     expect(marks(losses.mark(batch))).toEqual([]);
     expect(marks(losses.mark([span("1", "s")]))).toEqual([["s", 1, 1]]);
   });

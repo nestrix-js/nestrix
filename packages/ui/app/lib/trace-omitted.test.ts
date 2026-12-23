@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   bannerHeadline,
   omittedLabel,
+  queueLine,
   splitLine,
   summarizeDropped,
 } from "@/lib/trace-omitted";
@@ -67,8 +68,9 @@ describe("texts", () => {
     expect(splitLine({ ...base, app: 6, server: 4 })).toBe(
       "6 over the app's span limit, 4 over the server's",
     );
-    expect(splitLine({ ...base, app: 0, server: 0, queue: 10 })).toBe(
-      "10 lost to the app's full export queue",
-    );
+    const queueOnly = { ...base, app: 0, server: 0, queue: 10 };
+    expect(splitLine(queueOnly)).toBe("");
+    expect(queueLine(queueOnly)).toBe("10 lost to the app's full export queue");
+    expect(queueLine({ ...base, app: 10, server: 0 })).toBe("");
   });
 });

@@ -4,6 +4,7 @@
  * The queue is first in, first out, so when a span is dropped, earlier ones of its trace are
  * usually still in it.
  */
+import type { Attributes } from "@opentelemetry/api";
 import type { ReadableSpan } from "@opentelemetry/sdk-trace";
 import {
   ATTR_SPANS_DROPPED,
@@ -16,44 +17,75 @@ const ATTR_QUEUE_FULL = `${ATTR_SPANS_DROPPED_PREFIX}queue_full`;
 /** Traces remembered at most; the oldest is forgotten past this. */
 export const MAX_LOSSY_TRACES = 10_000;
 
+/** Counts by attribute: the total, `queue_full`, and what a lost span itself carried. */
+type Counts = Record<string, number>;
+
 export interface QueueLosses {
-  /** A span of `traceId` was dropped. */
-  lost(traceId: string): void;
+  /** The queue dropped `span`. */
+  lost(span: ReadableSpan): void;
+  /** These spans were not delivered: the counts they carried go on a later span of their trace. */
+  carry(spans: readonly ReadableSpan[]): void;
   /** The batch, with the counts on the first span of each trace that lost some since its last mark. */
   mark(spans: ReadableSpan[]): ReadableSpan[];
 }
 
 export function createQueueLosses(): QueueLosses {
-  const losses = new Map<string, number>();
-  return {
-    lost(traceId) {
-      const count = losses.get(traceId);
-      if (count === undefined && losses.size >= MAX_LOSSY_TRACES) {
-        losses.delete(losses.keys().next().value as string);
+  const losses = new Map<string, Counts>();
+  /** Everything behind it is deleted, so it always stands at the oldest trace. */
+  const oldest = losses.keys();
+
+  const countsOf = (traceId: string): Counts => {
+    let counts = losses.get(traceId);
+    if (counts === undefined) {
+      if (losses.size >= MAX_LOSSY_TRACES) {
+        losses.delete(oldest.next().value as string);
       }
-      losses.set(traceId, (count ?? 0) + 1);
+      counts = {};
+      losses.set(traceId, counts);
+    }
+    return counts;
+  };
+
+  const carry = (span: ReadableSpan): void => {
+    // Every span that carries counts carries the total.
+    if (span.attributes[ATTR_SPANS_DROPPED] === undefined) return;
+    addCounts(countsOf(span.spanContext().traceId), span.attributes);
+  };
+
+  return {
+    lost(span) {
+      const counts = countsOf(span.spanContext().traceId);
+      addCounts(counts, { [ATTR_SPANS_DROPPED]: 1, [ATTR_QUEUE_FULL]: 1 });
+      carry(span);
+    },
+    carry(spans) {
+      for (const span of spans) carry(span);
     },
     mark(spans) {
       if (losses.size === 0) return spans;
       return spans.map((span) => {
         const { traceId } = span.spanContext();
-        const count = losses.get(traceId);
-        if (count === undefined) return span;
+        const counts = losses.get(traceId);
+        if (counts === undefined) return span;
         losses.delete(traceId);
         // The root may carry the counts of `maxSpansPerTrace` already.
-        const before = span.attributes[ATTR_SPANS_DROPPED];
+        addCounts(counts, span.attributes);
         return {
           ...copySpan(span),
-          attributes: {
-            ...span.attributes,
-            [ATTR_SPANS_DROPPED]:
-              (typeof before === "number" ? before : 0) + count,
-            [ATTR_QUEUE_FULL]: count,
-          },
+          attributes: { ...span.attributes, ...counts },
         };
       });
     },
   };
+}
+
+function addCounts(counts: Counts, attributes: Attributes): void {
+  for (const key of Object.keys(attributes)) {
+    const value = attributes[key];
+    if (key.startsWith(ATTR_SPANS_DROPPED) && typeof value === "number") {
+      counts[key] = (counts[key] ?? 0) + value;
+    }
+  }
 }
 
 /** A plain object with the span's fields: the SDK's own is shared with the other processors. */

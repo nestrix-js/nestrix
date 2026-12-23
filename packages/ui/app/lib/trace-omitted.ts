@@ -76,6 +76,10 @@ export function splitLine(s: OmittedSummary): string {
   const parts: string[] = [];
   if (s.app > 0) parts.push(`${s.app} over the app's span limit`);
   if (s.server > 0) parts.push(`${s.server} over the server's`);
-  if (s.queue > 0) parts.push(`${s.queue} lost to the app's full export queue`);
   return parts.join(", ");
+}
+
+/** "3 lost to the app's full export queue"; empty when none were. */
+export function queueLine(s: OmittedSummary): string {
+  return s.queue > 0 ? `${s.queue} lost to the app's full export queue` : "";
 }

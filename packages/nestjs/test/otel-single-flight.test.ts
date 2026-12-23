@@ -408,7 +408,7 @@ describe("export gate (fault injection)", () => {
       {
         diagnostics: recordingDiagnostics(),
         onExported: (n) => reported.push(`exported ${n}`),
-        onFailed: (n) => reported.push(`failed ${n}`),
+        onFailed: (items) => reported.push(`failed ${items.length}`),
       },
     );
     const turn = () => new Promise((r) => setImmediate(r));

@@ -300,7 +300,7 @@ export function createProcessorChain(
     selfObsMeterProvider: createDropCountingMeterProvider((count) => {
       counters.droppedSpans += count;
       recordQueueFull("traces", count);
-      if (ending) losses.lost(ending.spanContext().traceId);
+      if (ending) losses.lost(ending);
     }),
   });
   // Tells the export gate when the processor flushes or shuts down, so those exports are not
