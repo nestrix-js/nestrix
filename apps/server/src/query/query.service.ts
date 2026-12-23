@@ -18,7 +18,7 @@
  * is not delivered to a poller that is already past it.
  */
 import { randomBytes } from "node:crypto";
-import { Inject, Injectable } from "@nestjs/common";
+import { Inject, Injectable, Logger } from "@nestjs/common";
 import type {
   AppMapResponse,
   Attributes,
@@ -138,6 +138,11 @@ export const MAX_DEPENDENCIES = 200;
  * queries, own time of classes): the newest this many. A range with more answers `truncated`.
  */
 export const MAX_SPANS_READ = 200_000;
+/**
+ * Spans one trace list page reads for `timeByKind`, by the traces' stored `span_count`; a row
+ * that does not fit has no split, so large traces cannot hold a connection long.
+ */
+export const MAX_SPLIT_SPANS = 100_000;
 /** Clock skew allowed between a calling span and its remote child when joining them. */
 const SKEW_MS = MINUTE_MS;
 const CLASS_KINDS: ReadonlySet<string> = new Set<ClassKind>([
@@ -380,6 +385,8 @@ function depthsOf(spans: readonly SpanRecord[]): Map<SpanRecord, number> {
 
 @Injectable()
 export class QueryService {
+  private readonly logger = new Logger("NestrixQuery");
+
   /** Random per process, like the embedded store's. Cursors do not carry it. */
   readonly processId = randomBytes(8).toString("hex");
   private statsCache: { at: number; value: MetaResponse["store"] } | undefined;
@@ -635,42 +642,55 @@ export class QueryService {
     };
   }
 
-  /** The page's summaries with where their time went: one query for all of them. */
+  /**
+   * The page's summaries with where their time went: one query for all of them, over at most
+   * {@link MAX_SPLIT_SPANS} spans. The split is optional, so a failed query does not fail the list.
+   */
   private async withTimeByKind(
     page: readonly SummaryRow[],
   ): Promise<TraceSummary[]> {
     const items = page.map(summaryOf);
-    if (items.length === 0) return items;
+    let left = MAX_SPLIT_SPANS;
+    const split = items.filter((item) => {
+      if (item.spanCount > left) return false;
+      left -= item.spanCount;
+      return true;
+    });
+    if (split.length === 0) return items;
     // Bounded by the oldest root, less another host's clock skew, so older partitions are skipped.
     // No upper bound: a job's spans can start long after its request.
-    const from = Math.min(...items.map((i) => i.startTimeUnixMs)) - SKEW_MS;
-    const rows = await this.rows<
-      FactsRow & { trace_id: string; own_ms: number }
-    >(
-      `WITH win AS (
-         SELECT trace_id, span_id, parent_span_id, kind, attributes, class_name, duration_ns
-           FROM spans
-          WHERE trace_id = ANY($1::text[]) AND start_time >= $2
-       ), kids AS (
-         SELECT trace_id, parent_span_id, sum(duration_ns) AS child_ns
-           FROM win WHERE parent_span_id IS NOT NULL
-          GROUP BY trace_id, parent_span_id
-       )
-       SELECT s.trace_id, ${factsSql},
-              (sum(greatest(0, s.duration_ns - coalesce(ch.child_ns, 0)))::float8 / 1e6) AS own_ms
-         FROM win s
-         LEFT JOIN kids ch ON ch.trace_id = s.trace_id AND ch.parent_span_id = s.span_id
-        GROUP BY 1, 2, 3, 4, 5, 6`,
-      [items.map((i) => i.traceId), new Date(from)],
-    );
-    const byTrace = new Map<string, KindRow[]>();
-    for (const r of rows) {
-      const list = byTrace.get(r.trace_id) ?? [];
-      list.push({ facts: factsOfRow(r), ms: Number(r.own_ms) });
-      byTrace.set(r.trace_id, list);
-    }
-    for (const item of items) {
-      item.timeByKind = timeByKindOf(byTrace.get(item.traceId) ?? []);
+    const from = Math.min(...split.map((i) => i.startTimeUnixMs)) - SKEW_MS;
+    try {
+      const rows = await this.rows<
+        FactsRow & { trace_id: string; own_ms: number }
+      >(
+        // Two scans and no CTE: the children need no `attributes`, and nothing is written to disk.
+        `SELECT s.trace_id, ${factsSql},
+                (sum(greatest(0, s.duration_ns - coalesce(ch.child_ns, 0)))::float8 / 1e6) AS own_ms
+           FROM spans s
+           LEFT JOIN (
+             SELECT trace_id, parent_span_id, sum(duration_ns) AS child_ns
+               FROM spans
+              WHERE trace_id = ANY($1::text[]) AND start_time >= $2 AND parent_span_id IS NOT NULL
+              GROUP BY trace_id, parent_span_id
+           ) ch ON ch.trace_id = s.trace_id AND ch.parent_span_id = s.span_id
+          WHERE s.trace_id = ANY($1::text[]) AND s.start_time >= $2
+          GROUP BY 1, 2, 3, 4, 5, 6`,
+        [split.map((i) => i.traceId), new Date(from)],
+      );
+      const byTrace = new Map<string, KindRow[]>();
+      for (const r of rows) {
+        const list = byTrace.get(r.trace_id) ?? [];
+        list.push({ facts: factsOfRow(r), ms: Number(r.own_ms) });
+        byTrace.set(r.trace_id, list);
+      }
+      for (const item of split) {
+        item.timeByKind = timeByKindOf(byTrace.get(item.traceId) ?? []);
+      }
+    } catch (error) {
+      this.logger.warn(
+        `trace list answered without timeByKind: ${error instanceof Error ? error.message : String(error)}`,
+      );
     }
     return items;
   }
