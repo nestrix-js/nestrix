@@ -229,12 +229,6 @@ export class TraceSpanCounter {
     return true;
   }
 
-  /** Gives back a place taken by {@link reserve} for a call that gets no span. */
-  unreserve(traceId: string): void {
-    const entry = this.traces.get(traceId);
-    if (entry !== undefined && entry.recorded > 0) entry.recorded--;
-  }
-
   /** A recorded local root of `traceId` started (the processor's `onStart`; after `tryRecord`). */
   rootStarted(traceId: string): void {
     const entry = this.traces.get(traceId);
@@ -374,7 +368,7 @@ let prepaid = false;
 
 /**
  * Takes a place under `maxSpansPerTrace` for a method call held without a span (D-120), so it counts
- * when it is called, as a span does. `false`: the trace is at the limit. Never throws.
+ * as a span does. `false`: the trace is at the limit. Never throws.
  */
 export function reserveSpan(traceId: string): boolean {
   try {
@@ -382,15 +376,6 @@ export function reserveSpan(traceId: string): boolean {
   } catch (error) {
     diagnostics.countFailure("trace-limit.reserve", error);
     return true;
-  }
-}
-
-/** Gives a reserved place back: the call gets no span. Never throws. */
-export function unreserveSpan(traceId: string): void {
-  try {
-    installed?.counter.unreserve(traceId);
-  } catch (error) {
-    diagnostics.countFailure("trace-limit.reserve", error);
   }
 }
 

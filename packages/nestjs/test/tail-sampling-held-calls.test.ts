@@ -4,6 +4,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import {
+  type Context,
   context,
   createContextKey,
   ROOT_CONTEXT,
@@ -19,6 +20,7 @@ import {
 } from "../src/methods/registry.js";
 import { setupTelemetry } from "../src/otel/setup.js";
 import type { TelemetryHandle } from "../src/otel/types.js";
+import { SUPPRESS_TRACING_KEY } from "../src/outbound/rules.js";
 import { ATTR_SAMPLING_PROBABILITY } from "../src/tail-sampling.js";
 import {
   config,
@@ -247,6 +249,67 @@ it("a big request under a lower limit leaves the others alone", async () => {
   await receiver.waitForSpans(5);
   expect(receiver.spans).toHaveLength(5);
   expect(handle?.counters.tailDroppedSpans).toBe(0);
+});
+
+it("a call used after it was held takes one place in the buffer, not two", async () => {
+  const { price } = setup();
+  const contexts: Context[] = [];
+  const root = request(() => {
+    for (let i = 0; i < 3_400; i++) contexts.push(price.context() as Context);
+  });
+  for (const ctx of contexts)
+    getTracer.call(trace, "app").startSpan("late", {}, ctx).end();
+  fail(root);
+  await handle?.forceFlush();
+  await receiver.waitForSpans(6_801, 10_000);
+  expect(receiver.spans).toHaveLength(6_801);
+  expect(handle?.counters.tailDroppedSpans).toBe(0);
+}, 20_000);
+
+it("calls under suppressed tracing get no span and take no place", async () => {
+  const { cart } = setup({ maxSpansPerTrace: 100 });
+  fail(
+    request(() => {
+      context.with(context.active().setValue(SUPPRESS_TRACING_KEY, true), () =>
+        cart.total(200),
+      );
+      cart.query();
+    }),
+  );
+  await handle?.forceFlush();
+  await receiver.waitForSpans(3);
+  await sleep(50);
+  expect(receiver.spans.map((s) => s.name).sort()).toEqual([
+    "Cart.query",
+    "SELECT",
+    "request",
+  ]);
+  expect(
+    one("request")?.attributes["nestrix.trace.spans_dropped"],
+  ).toBeUndefined();
+});
+
+it("short calls running at once do not push out a long one", async () => {
+  const { cart } = setup({ maxSpansPerTrace: 100 }, 100);
+  let work: Promise<unknown> | undefined;
+  const root = request(() => {
+    work = Promise.all([
+      ...Array.from({ length: 150 }, () => cart.wait(Promise.resolve())),
+      cart.wait(sleep(200)),
+    ]);
+  });
+  await work;
+  fail(root);
+  await handle?.forceFlush();
+  await receiver.waitForSpans(2);
+  await sleep(50);
+  expect(receiver.spans.map((s) => s.name).sort()).toEqual([
+    "Cart.wait",
+    "request",
+  ]);
+  expect(
+    one("request")?.attributes["nestrix.trace.spans_dropped"],
+  ).toBeUndefined();
 });
 
 it("calls left out by minDurationMs do not use up maxSpansPerTrace", async () => {

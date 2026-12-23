@@ -44,8 +44,6 @@ export function heldLogBytes(log: TraceLogInput): number {
 
 /** A finished method call held without a span (`methods/lazy-span.ts`, D-120). */
 export interface HeldCall {
-  /** Something used its span after the call, so the span is held or gone by itself. */
-  readonly started: boolean;
   /** Starts and ends its span. Never throws. */
   start(): void;
 }
@@ -56,7 +54,7 @@ interface Pending<S> {
   /** Ended spans waiting for the decision. */
   spans: S[];
   /** Ended method calls without a span, waiting for the decision; they count as spans (D-120). */
-  calls: HeldCall[];
+  calls: Set<HeldCall>;
   /** Log lines written under the trace's recording spans, waiting for the decision. */
   logs: TraceLogInput[];
   /** {@link heldLogBytes} of `logs`. */
@@ -137,7 +135,7 @@ export class TailRegistry<S> {
     this.pending.set(traceId, {
       liveRoots: 1,
       spans: [],
-      calls: [],
+      calls: new Set(),
       logs: [],
       logBytes: 0,
       failed: false,
@@ -166,9 +164,14 @@ export class TailRegistry<S> {
       this.countDropped(1);
       return "drop";
     }
-    entry.calls.push(call);
+    entry.calls.add(call);
     this.bufferedSpans++;
     return "held";
+  }
+
+  /** The span of a held call starts, so it takes a span's place from now on and not both. */
+  releaseCall(traceId: string, call: HeldCall): void {
+    if (this.pending.get(traceId)?.calls.delete(call)) this.bufferedSpans--;
   }
 
   /**
@@ -177,10 +180,10 @@ export class TailRegistry<S> {
    */
   startCalls(traceId: string): void {
     const entry = this.pending.get(traceId);
-    if (entry === undefined || entry.calls.length === 0) return;
+    if (entry === undefined || entry.calls.size === 0) return;
     const calls = entry.calls;
-    entry.calls = [];
-    this.bufferedSpans -= calls.length;
+    entry.calls = new Set();
+    this.bufferedSpans -= calls.size;
     for (const call of calls) call.start();
   }
 
@@ -339,10 +342,10 @@ export class TailRegistry<S> {
   /** Takes what `entry` holds off the totals and empties it (the arrays are not mutated). */
   private release(entry: Pending<S>): void {
     this.bufferedSpans -=
-      entry.spans.length + entry.calls.length + entry.logs.length;
+      entry.spans.length + entry.calls.size + entry.logs.length;
     this.totalLogBytes -= entry.logBytes;
     entry.spans = [];
-    entry.calls = [];
+    entry.calls = new Set();
     entry.logs = [];
     entry.logBytes = 0;
   }
@@ -364,7 +367,7 @@ export class TailRegistry<S> {
     let found: [string, Pending<S>] | undefined;
     for (const item of this.pending) {
       const { spans, calls, logs } = item[1];
-      if (!holding || spans.length + calls.length + logs.length > 0) {
+      if (!holding || spans.length + calls.size + logs.length > 0) {
         found = item;
         break;
       }
@@ -372,8 +375,7 @@ export class TailRegistry<S> {
     if (found === undefined) return false;
     const [traceId, entry] = found;
     this.pending.delete(traceId);
-    const spans =
-      entry.spans.length + entry.calls.filter((c) => !c.started).length;
+    const spans = entry.spans.length + entry.calls.size;
     const logs = entry.logs.length;
     this.release(entry);
     // Its later spans are not recorded (the sampler asks `isRecording`), and any that end are dropped.
@@ -457,6 +459,15 @@ export function holdTailCall(
   } catch (error) {
     diagnostics.countFailure("tail-sampling.call", error);
     return "start";
+  }
+}
+
+/** The span of a held call starts (see `TailRegistry.releaseCall`). Never throws. */
+export function releaseTailCall(traceId: string, call: HeldCall): void {
+  try {
+    installed?.releaseCall(traceId, call);
+  } catch (error) {
+    diagnostics.countFailure("tail-sampling.call", error);
   }
 }
 

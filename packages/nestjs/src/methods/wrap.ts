@@ -25,6 +25,7 @@ import {
   recordExceptionEvent,
   withLocalRoot,
 } from "../errors/exception.js";
+import { SUPPRESS_TRACING_KEY } from "../outbound/rules.js";
 import { isTailRecording, isTailUndecided } from "../tail-sampling.js";
 import {
   endNestrixSpan,
@@ -350,11 +351,14 @@ export function makeWrapper(
       const active = context.active();
       // D-119, D-120: a caller's span that has not started is inside a recorded trace, and asking for
       // its context would start it.
-      const caller = entry === undefined ? trace.getSpan(active) : undefined;
+      // Suppressed tracing gets no span whatever happens, so no stand-in either.
+      const canWait =
+        entry === undefined && active.getValue(SUPPRESS_TRACING_KEY) !== true;
+      const caller = canWait ? trace.getSpan(active) : undefined;
       const inPending = caller instanceof LazySpan && caller.pending;
       let undecided: string | undefined;
       if (inPending) undecided = caller.undecidedTrace;
-      else if (entry === undefined) undecided = undecidedTraceOf(active);
+      else if (canWait) undecided = undecidedTraceOf(active);
       if (scheduled) {
         // A scheduled tick always starts its own trace, linked to whatever was active (D-62): a
         // timer callback can inherit the context of whatever registered it.
@@ -377,11 +381,13 @@ export function makeWrapper(
         (inPending ||
           undecided !== undefined ||
           (plan.minDurationMs > 0 &&
-            entry === undefined &&
+            canWait &&
             hasValidSpan(active) &&
             trace.getSpanContext(active)?.isRemote !== true)) &&
         // At the limit the call goes to the sampler, which counts it as dropped.
-        (undecided === undefined || reserveSpan(undecided))
+        (undecided === undefined ||
+          plan.minDurationMs > 0 ||
+          reserveSpan(undecided))
       ) {
         // The first span of the trace in this process is never left out, so not under a remote one.
         span = new LazySpan(

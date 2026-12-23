@@ -20,13 +20,16 @@ import {
   trace,
 } from "@opentelemetry/api";
 import { diagnostics } from "../diagnostics.js";
-import { SUPPRESS_TRACING_KEY } from "../outbound/rules.js";
-import { type HeldCall, holdTailCall } from "../tail-sampling.js";
+import {
+  type HeldCall,
+  holdTailCall,
+  releaseTailCall,
+} from "../tail-sampling.js";
 import {
   endNestrixSpan,
+  reserveSpan,
   startNestrixSpan,
   startReserved,
-  unreserveSpan,
 } from "../trace-limit.js";
 
 /**
@@ -40,11 +43,13 @@ let starting: SpanContext | undefined;
 
 export class LazySpan implements Span, HeldCall {
   /**
-   * The trace id, when the tail decision on the trace was open at the call (D-120). Its place under
-   * `maxSpansPerTrace` is then already reserved.
+   * The trace id, when the tail decision on the trace was open at the call (D-120). The call's place
+   * under `maxSpansPerTrace` is then reserved: before it starts, or with a minimum duration once it
+   * turns out long enough, so short calls take none.
    */
   readonly undecidedTrace: string | undefined;
   #reserved: boolean;
+  #held = false;
   readonly #tracerName: string;
   readonly #name: string;
   readonly #attributes: Attributes;
@@ -71,7 +76,7 @@ export class LazySpan implements Span, HeldCall {
   ) {
     this.#depth = caller === undefined ? 0 : caller.#depth + 1;
     this.undecidedTrace = undecidedTrace;
-    this.#reserved = undecidedTrace !== undefined;
+    this.#reserved = undecidedTrace !== undefined && minDurationMs === 0;
     this.#tracerName = tracerName;
     this.#name = name;
     this.#attributes = attributes;
@@ -90,11 +95,6 @@ export class LazySpan implements Span, HeldCall {
       this.#endTime === undefined &&
       this.#depth < MAX_DEPTH
     );
-  }
-
-  /** Whether the real span was started. */
-  get started(): boolean {
-    return this.#span !== undefined;
   }
 
   /** The trace is kept: starts the real span, and ends it when the call is over. Never throws. */
@@ -161,6 +161,10 @@ export class LazySpan implements Span, HeldCall {
       diagnostics.countFailure("methods.start-span", error);
       this.#span = trace.wrapSpanContext(parent);
     }
+    if (this.#held && this.undecidedTrace !== undefined) {
+      this.#held = false;
+      releaseTailCall(this.undecidedTrace, this);
+    }
     // Both hold the caller's span.
     this.#parent = undefined;
     this.#caller = undefined;
@@ -180,27 +184,20 @@ export class LazySpan implements Span, HeldCall {
       return;
     }
     const traceId = this.undecidedTrace;
-    if (duration < this.#minDurationMs) {
-      if (traceId !== undefined) unreserveSpan(traceId);
-      this.#reserved = false; // used after all, it asks for a place like any span
-    } else if (
-      traceId === undefined ||
-      holdTailCall(traceId, this) !== "held"
-    ) {
-      // Starts and ends it. In a dropped trace it records nothing and lets go of the caller.
-      this.#real();
-      return;
+    if (duration >= this.#minDurationMs) {
+      if (traceId !== undefined) {
+        this.#reserved ||= reserveSpan(traceId);
+        this.#held = this.#reserved && holdTailCall(traceId, this) === "held";
+      }
+      if (!this.#held) {
+        // Starts and ends it. At the limit the sampler counts it as dropped; in a dropped trace it
+        // records nothing and lets go of the caller.
+        this.#real();
+        return;
+      }
     }
-    this.#letGo();
-  }
-
-  /** Keeps the caller's span and not the context, which may hold the app's own values. */
-  #letGo(): void {
-    const parent = this.#parent;
-    // Under suppressed tracing the span must record nothing, which only the context says.
-    if (parent === undefined || parent.getValue(SUPPRESS_TRACING_KEY) === true)
-      return;
-    this.#caller = trace.getSpan(parent);
+    // Keep the caller's span and not the context, which may hold the app's own values.
+    if (this.#parent !== undefined) this.#caller = trace.getSpan(this.#parent);
     this.#parent = undefined;
   }
 
