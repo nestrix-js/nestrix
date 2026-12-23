@@ -1,5 +1,11 @@
 # @nestrix-js/ui
 
+## 0.14.0
+
+### Minor Changes
+
+- [#112](https://github.com/nestrix-js/nestrix/pull/112) [`8a78222`](https://github.com/nestrix-js/nestrix/commit/8a78222fec9599312f4522954e83e78783713c35) Thanks [@lamberto15](https://github.com/lamberto15)! - A trace that lost spans to a full export queue says so ([#109](https://github.com/nestrix-js/nestrix/issues/109), D-126). The next span of the trace that is exported carries the count, and the trace page shows how many spans are missing and why. Before, such a trace looked complete. Upgrade the standalone server too: an older one shows the right number but blames `maxSpansPerTrace`.
+
 ## 0.13.0
 
 ### Minor Changes
