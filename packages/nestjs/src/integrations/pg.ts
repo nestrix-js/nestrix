@@ -117,7 +117,7 @@ let transactions = true;
 const TRANSACTION_CONTROL = (() => {
   const control =
     "(?:begin|start\\s+transaction|set\\s+transaction|commit|end|rollback|abort|savepoint|release)\\b[^;]*";
-  const literal = "'(?:[^';\\\\]|'')*'(?:::\\w+)?";
+  const literal = "'(?:[^';\\\\]|'')*'(?:::(?:text|varchar)\\b)?";
   const setConfig = `(?:pg_catalog\\.)?set_config\\s*\\(\\s*${literal}\\s*,\\s*${literal}\\s*,\\s*(?:true|false)\\s*\\)(?:\\s+as\\s+\\w+)?\\s*`;
   const further = `(?:${control}|set\\s+local\\b[^;]*|select\\s+${setConfig}(?:,\\s*${setConfig})*)`;
   return new RegExp(`^\\s*${control}(?:;\\s*${further})*(?:;\\s*)?$`, "i");

@@ -131,7 +131,7 @@ New export: `getExportStatus()`, a read-only snapshot per signal (state, last su
 
 ### `degraded` is also `true` while the export queue drops
 
-New in 0.14 (#109, D-123). `getExportStatus().degraded` used to stay `false` when the full queue lost spans but the exports themselves succeeded. It is now `true` for a minute after each such drop, the signal's new `dropping` field says why, and one warning is logged. If a check of yours fails on `degraded`, report it as a detail instead, or raise `export.queue.maxQueueSize`.
+New in 0.14 (#109, D-123). `getExportStatus().degraded` used to stay `false` when the full queue lost spans but the exports themselves succeeded. It is now `true` for a minute after each such drop, the signal's new `dropping` field says why, and one warning is logged. If a check of yours fails on `degraded`, report it as a detail instead, or, when it is `traces` that drops, raise `export.queue.maxQueueSize` (it does not apply to logs).
 
 ### Standard OpenTelemetry sampler and protocol variables are not read
 

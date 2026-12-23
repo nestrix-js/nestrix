@@ -177,7 +177,7 @@ An endpoint that answers 404, 405 or 501 on its metrics URL does not accept metr
 When Nestrix owns the pipeline, it tells you when telemetry is not getting through. Requests are never slowed or failed by it.
 
 - **Log lines**, through Nest's `Logger` (context `Nestrix`): one warning when exports of a signal start failing, with the reason (`unreachable`, `unauthorized` for 401/403, `rate_limited` for 429, `server_error` for 5xx, `timeout`, `not_supported` for 404/405/501, `other`), one more if the reason changes during the same outage, and one line when exports work again. Never one per batch. The warning comes when the first export after the outage gives up on its retries: for spans within `export.queue.scheduledDelayMillis` plus `export.otlp.timeoutMillis` (5 s + 10 s by default).
-  A queue that overflows while exports succeed gets one warning too, and one line with the count once nothing was dropped for a minute.
+  A queue that overflows while exports succeed gets one warning too, and one line with the count at the first export after a minute without a drop.
 - **`getExportStatus()`**, exported from `@nestrix-js/nestjs`: a frozen snapshot per signal (`traces`, `logs`, `metrics`) with `state` (`inactive`, `pending`, `ok`, `failing`, `stopped`), `lastSuccessAt`, `lastFailureAt`, `lastFailure` (`{ reason, httpStatus }`), `consecutiveFailures`, `failures` by reason, `dropped` (spans or log records dropped before export) and `dropping` (the full queue dropped some within the last minute, also while `state` is `ok`), and `degraded` (a signal is `failing`, `stopped` or `dropping`). No I/O; never throws.
 - **Two observable counters** on the registered `MeterProvider` (Nestrix's or yours): `nestrix.export.failures` (`signal`, `reason`) and `nestrix.export.dropped` (`signal`). A failing metric export reports its own failures in the next export that succeeds, and causes no extra export.
 
@@ -189,7 +189,7 @@ With Nestrix disabled, export off, or your own OpenTelemetry SDK owning the sign
 
 Spans wait in a queue of `export.queue.maxQueueSize` (2,048) and leave one batch at a time, so at most `export.queue.maxExportBatchSize` (512) per round trip: at 300 ms, about 1,700 spans a second. What does not fit is dropped, and the traces that lose spans are not marked. Your app makes requests per second × spans per request, and each method is a span: 2,048 spans is about 35 requests of 60.
 
-- **Higher only in bursts:** set `maxQueueSize` to at least the difference × the length of the burst in seconds. Queued spans are held in memory.
+- **Higher only in bursts:** set `maxQueueSize` to at least the difference × the length of the burst in seconds, plus one `maxExportBatchSize`. Queued spans are held in memory.
 - **Higher all the time:** no queue is large enough. Raise `maxExportBatchSize`, or record less with `sampleRate`, `methods.minDurationMs` or `methods.exclude`.
 
 ### In a readiness check: degraded, not down

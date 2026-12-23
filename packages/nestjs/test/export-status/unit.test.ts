@@ -263,6 +263,34 @@ describe("export status", () => {
       expect(warn).toHaveBeenCalledTimes(2); // a new episode
     });
 
+    it("a burst after a quiet hour is a new episode, with its own warning and both counts", () => {
+      activateExport("traces");
+      recordQueueFull("traces", 1904);
+      recordExportSuccess("traces");
+      vi.advanceTimersByTime(3_600_000);
+      recordQueueFull("traces", 10);
+      expect(info).not.toHaveBeenCalled(); // a span is ending: nothing is logged here
+      recordExportSuccess("traces");
+      expect(info.mock.calls).toEqual([
+        ["The export queue stopped dropping spans; 1904 were dropped."],
+      ]);
+      expect(warn).toHaveBeenCalledTimes(2);
+      expect(warn.mock.calls[1]?.[0]).toContain("(10 so far)");
+    });
+
+    it("an outage long after a burst does not count the burst's drops", () => {
+      activateExport("traces");
+      recordQueueFull("traces", 1904);
+      recordExportSuccess("traces");
+      vi.advanceTimersByTime(3_600_000);
+      recordExportFailure("traces", { reason: "timeout", httpStatus: null });
+      recordExportSuccess("traces");
+      expect(info.mock.calls.map((c) => c[0])).toEqual([
+        "The export queue stopped dropping spans; 1904 were dropped.",
+        expect.stringContaining("; 0 spans were dropped"),
+      ]);
+    });
+
     it("leaves an outage to the failing warning, whose recovery line counts every drop", () => {
       activateExport("traces");
       recordQueueFull("traces", 2);

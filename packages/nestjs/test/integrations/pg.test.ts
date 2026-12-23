@@ -76,6 +76,8 @@ describe("transaction control (D-119, D-124)", () => {
     "begin; select set_config('a', '\\'; delete from t; --', true)",
     "begin; set local x = 1 -- '\n; delete from t --'",
     "begin; set x = 1",
+    // A cast to a domain runs its CHECK, which can call a function that writes.
+    "begin; select set_config('a', 'b'::some_domain, true)",
     "select set_config('a', 'b', true)",
     "select set_config('a', 'b', true); begin",
   ])("keeps %s", (text) => {

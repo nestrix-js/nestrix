@@ -140,6 +140,8 @@ interface SignalState {
   queueDrops: number;
   /** Whether the current dropping episode has had its warning. */
   queueWarned: boolean;
+  /** Items dropped in episodes that ended and still need their stop line. */
+  stoppedDrops: number;
   /** `export.onFailure` of the app whose exporter this is (D-110). */
   listener: ExportFailureListener | undefined;
 }
@@ -170,6 +172,7 @@ function freshState(state: NestrixExportState): SignalState {
     lastQueueDropAt: 0,
     queueDrops: 0,
     queueWarned: false,
+    stoppedDrops: 0,
     listener: undefined,
   };
 }
@@ -395,30 +398,44 @@ export function deactivateExport(signal: NestrixExportSignal): void {
 }
 
 /**
- * The log lines of a dropping episode (D-123): one warning, and one line once the queue has kept
- * everything for a minute. Called when an export succeeds, so nothing is logged in a request's
- * path, and an outage, which fills the queue too, gets the failing warning instead.
+ * Ends a dropping episode that had its warning and then a minute without a drop. Its stop line
+ * waits for the next export result, because this also runs where a span ends.
  */
-function reportDropping(s: SignalState, signal: NestrixExportSignal): void {
-  if (s.queueDrops === 0) return;
+function closeQuietEpisode(s: SignalState): void {
+  if (!s.queueWarned || isDropping(s)) return;
+  s.stoppedDrops += s.queueDrops;
+  endDropping(s);
+}
+
+/**
+ * The log lines of dropping episodes (D-123): one warning, and one line once the queue has kept
+ * everything for a minute. Called with an export's result, so nothing is logged in a request's
+ * path. An outage fills the queue too, and gets the failing warning instead (`failing`).
+ */
+function reportDropping(
+  s: SignalState,
+  signal: NestrixExportSignal,
+  failing: boolean,
+): void {
+  closeQuietEpisode(s);
   const noun = NOUN[signal];
-  if (!s.queueWarned) {
-    s.queueWarned = true;
-    const advice =
-      signal === "traces"
-        ? " Traces can arrive incomplete. Raise export.queue.maxQueueSize, or record fewer spans."
-        : "";
-    safeLog(
-      "warn",
-      `The export queue is full and dropping ${noun} (${s.queueDrops} so far): they come faster than the OTLP endpoint takes them.${advice} Requests are not affected. Further drops are counted in getExportStatus(), not logged; one line follows when it stops.`,
-    );
-  } else if (!isDropping(s)) {
+  if (s.stoppedDrops > 0) {
     safeLog(
       "log",
-      `The export queue stopped dropping ${noun}; ${s.queueDrops} were dropped.`,
+      `The export queue stopped dropping ${noun}; ${s.stoppedDrops} were dropped.`,
     );
-    endDropping(s);
+    s.stoppedDrops = 0;
   }
+  if (failing || s.queueDrops === 0 || s.queueWarned) return;
+  s.queueWarned = true;
+  const advice =
+    signal === "traces"
+      ? " Traces can arrive incomplete. Raise export.queue.maxQueueSize, or record fewer spans."
+      : "";
+  safeLog(
+    "warn",
+    `The export queue is full and dropping ${noun} (${s.queueDrops} so far): they come faster than the OTLP endpoint takes them.${advice} Requests are not affected. Further drops are counted in getExportStatus(), not logged; one line follows when it stops.`,
+  );
 }
 
 /**
@@ -446,7 +463,7 @@ export function recordExportSuccess(signal: NestrixExportSignal): void {
         `Exporting ${NOUN[signal]} to the OTLP endpoint works again, after ${failed} failed export${failed === 1 ? "" : "s"}${droppedNote}.`,
       );
       endDropping(s);
-    } else reportDropping(s, signal);
+    } else reportDropping(s, signal, false);
   } catch {
     // Never throws.
   }
@@ -473,6 +490,7 @@ export function recordExportFailure(
     s.failures[failure.reason]++;
     notifyFailure(s, signal, failure, error);
     if (!wasFailing) {
+      reportDropping(s, signal, true);
       // What the queue dropped just before is part of this outage; its recovery line counts it.
       s.droppedAtEpisodeStart = s.dropped - s.queueDrops;
       s.queueDrops = 0;
@@ -522,6 +540,7 @@ export function recordQueueFull(
   try {
     if (!Number.isFinite(count) || count <= 0) return;
     const s = states[signal];
+    closeQuietEpisode(s);
     recordExportDropped(signal, count);
     s.lastQueueDropAt = Date.now();
     if (s.state !== "failing") s.queueDrops += count;
