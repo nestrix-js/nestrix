@@ -101,44 +101,40 @@ test("the table header stays in view while the rows scroll inside their card", a
   expect(Math.abs(head.y - container.y)).toBeLessThan(2);
 });
 
-test("phone width: no sideways page scroll, the section menu scrolls in its own box (screenshot)", async ({
+test("phone width: no sideways page scroll, the menu opens from its button (screenshot)", async ({
   page,
 }) => {
   await page.emulateMedia({ colorScheme: "dark" });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(url("requests"));
   await expect(requestRows(page).first()).toBeVisible();
-  await expect(page.getByTestId("timeline").locator("canvas")).toHaveCount(1);
+  const { scroll, inner } = await page.evaluate(() => ({
+    scroll: document.documentElement.scrollWidth,
+    inner: window.innerWidth,
+  }));
+  expect(scroll).toBeLessThanOrEqual(inner);
 
-  const metrics = await page.evaluate(() => {
-    const nav = document.querySelector('[data-testid="section-menu"]');
-    return {
-      page: document.documentElement.scrollWidth,
-      viewport: window.innerWidth,
-      navScroll: nav?.scrollWidth ?? 0,
-      navClient: nav?.clientWidth ?? 0,
-    };
-  });
-  expect(metrics.page).toBeLessThanOrEqual(metrics.viewport);
-  expect(metrics.navScroll).toBeGreaterThan(metrics.navClient);
-
-  // The menu follows the current section: open a far one and it scrolls into view.
-  await page.goto(url("dependencies"));
+  // The menu is folded; its button opens it, and picking a page closes it again.
+  const menu = page.getByRole("navigation", { name: "Sections" });
+  const button = page.getByRole("button", { name: "Menu", exact: true });
+  await expect(menu).toBeHidden();
+  await button.click();
+  await expect(button).toHaveAttribute("aria-expanded", "true");
+  await menu.getByRole("link", { name: "Dependencies" }).click();
   await expect(
-    page.getByRole("heading", { name: "Dependencies" }),
+    page.getByRole("heading", { name: "Dependencies", exact: true }),
   ).toBeVisible();
-  const link = page
-    .getByRole("navigation", { name: "Sections" })
-    .getByRole("link", { name: "Dependencies" });
-  await expect(link).toHaveAttribute("aria-current", "page");
-  await expect(link).toBeInViewport();
+  await expect(menu).toBeHidden();
+  await button.click();
+  await expect(
+    menu.getByRole("link", { name: "Dependencies" }),
+  ).toHaveAttribute("aria-current", "page");
 
   await page.goto(url("requests"));
   await page.reload();
   // Only the fresh load counts: the reload itself aborts requests in flight.
   const problems = watch(page);
   await expect(requestRows(page).first()).toBeVisible();
-  await expect(page.getByTestId("timeline").locator("canvas")).toHaveCount(1);
   await page.screenshot({ path: `${SHOTS}/p14-shell-phone.png` });
   expect(problems).toEqual([]);
 });
@@ -160,7 +156,7 @@ test("keyboard focus is visible on the section menu", async ({ page }) => {
 });
 
 for (const scheme of ["dark", "light"] as const) {
-  test(`the section menu marks the current page with a visible underline (${scheme})`, async ({
+  test(`the section menu marks the current page (${scheme})`, async ({
     page,
   }) => {
     await page.emulateMedia({ colorScheme: scheme });
@@ -173,18 +169,41 @@ for (const scheme of ["dark", "light"] as const) {
     const look = (el: Element) => {
       const s = getComputedStyle(el);
       return {
-        border: s.borderBottomColor,
+        background: s.backgroundColor,
         color: s.color,
         weight: s.fontWeight,
       };
     };
+    // The colours fade in, so wait for them to settle.
+    await expect
+      .poll(async () => (await other.evaluate(look)).background)
+      .toBe("rgba(0, 0, 0, 0)");
     const a = await active.evaluate(look);
     const o = await other.evaluate(look);
-    // An underline is drawn (not transparent) only on the current page.
-    expect(a.border).not.toBe("rgba(0, 0, 0, 0)");
-    expect(o.border).toBe("rgba(0, 0, 0, 0)");
+    expect(a.background).not.toBe("rgba(0, 0, 0, 0)");
     expect(a.color).not.toBe(o.color);
     expect(Number(a.weight)).toBeGreaterThan(Number(o.weight));
     await menu.screenshot({ path: `${SHOTS}/section-menu-${scheme}.png` });
   });
 }
+
+test("the section menu folds to icons with names, and stays folded", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(url("classes"));
+  const sidebar = page.getByTestId("sidebar");
+  const width = async () => (await sidebar.boundingBox())?.width ?? 0;
+  expect(await width()).toBeGreaterThan(200);
+  await page.getByRole("button", { name: "Collapse the menu" }).click();
+  await expect.poll(width).toBeLessThan(80);
+  await expect(sidebar.getByRole("link", { name: "Classes" })).toHaveAttribute(
+    "title",
+    "Classes",
+  );
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Classes" })).toBeVisible();
+  expect(await width()).toBeLessThan(80);
+  await page.getByRole("button", { name: "Expand the menu" }).click();
+  await expect.poll(width).toBeGreaterThan(200);
+});

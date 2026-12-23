@@ -54,12 +54,12 @@ test("a slower route: summary, ranked findings, KPIs and every card", async ({
   await expect(page.getByTestId("breadcrumb")).toHaveText(
     "Overview/Routes/POST /orders",
   );
-  // The Routes tab stays marked while the route page is open.
+  // The Routes link stays marked while the route page is open.
   await expect(
     page.getByRole("navigation", { name: "Sections" }).getByRole("link", {
       name: "Routes",
     }),
-  ).toHaveClass(/border-foreground/);
+  ).toHaveClass(/(^| )bg-secondary( |$)/);
 
   // What changed: the summary, then the findings in the order the API ranked them.
   const card = page.getByTestId("card-what-changed");
@@ -316,22 +316,18 @@ test("an API failure shows an error and a retry", async ({ page }) => {
   await expect(page.getByTestId("summary")).toBeVisible();
 });
 
-test("from the Overview: the top-issue button, an insight and a route row all lead here", async ({
+test("from the Overview: a thing to fix and a route row lead here", async ({
   page,
 }) => {
   mock.overview = (w) => degraded(w);
   await page.goto(url(""));
-  await page.getByTestId("investigate").click();
-  await expect(page).toHaveURL(/#\/route\?method=POST&route=%2Forders$/);
-  await expect(page.getByTestId("summary")).toBeVisible();
-
-  await page.goBack();
   await page
-    .getByTestId("card-attention")
-    .getByTestId("insight")
-    .first()
+    .getByTestId("fix-item")
+    .filter({ hasText: "POST /orders got slower" })
+    .getByRole("link", { name: "See what changed" })
     .click();
   await expect(page).toHaveURL(/#\/route\?method=POST&route=%2Forders$/);
+  await expect(page.getByTestId("summary")).toBeVisible();
 
   await page.goBack();
   await page
@@ -346,7 +342,7 @@ test("from the Overview: the top-issue button, an insight and a route row all le
     .getByTestId("breadcrumb")
     .getByRole("link", { name: "Overview" })
     .click();
-  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
+  await expect(page.getByTestId("fix-list")).toBeVisible();
 });
 
 test("from the Routes page: a Details link per row, next to the histogram panel", async ({

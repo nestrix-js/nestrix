@@ -191,7 +191,16 @@ function InstanceRow({
       data-instance={instance.instanceId}
       className="border-border"
     >
-      <TableCell className="font-mono">{instance.service}</TableCell>
+      <TableCell className="font-mono">
+        <span className="flex flex-col leading-tight">
+          <span>{instance.service}</span>
+          {instance.version && (
+            <span className="text-xs text-muted-foreground">
+              {instance.version}
+            </span>
+          )}
+        </span>
+      </TableCell>
       <TableCell>
         <span className="flex flex-col items-start gap-1">
           <span className="font-mono" title={instance.instanceId}>
@@ -208,9 +217,6 @@ function InstanceRow({
             </Chip>
           )}
         </span>
-      </TableCell>
-      <TableCell className="font-mono text-xs">
-        {instance.version ?? ""}
       </TableCell>
       <TableCell className="text-muted-foreground">
         <span className="flex flex-col leading-tight">
@@ -456,9 +462,8 @@ export function StandaloneProfilerPage() {
           <Table data-testid="instances">
             <TableHeader>
               <TableRow className="border-border">
-                <TableHead>Service</TableHead>
+                <TableHead>Service / Version</TableHead>
                 <TableHead>Instance</TableHead>
-                <TableHead>Version</TableHead>
                 <TableHead>Host / PID</TableHead>
                 <TableHead
                   className="text-right"

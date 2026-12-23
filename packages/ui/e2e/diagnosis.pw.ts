@@ -77,7 +77,7 @@ test("Where the time went: stacked bar, legend with percentages, top classes and
   await expect(legend).toHaveText([
     /Database\s*70%/,
     /Your code\s*28%/,
-    /Other\s*3%/,
+    /Framework and other\s*3%/,
   ]);
   // The segment widths are what the percentages say.
   const widths = await segments.evaluateAll((els) =>

@@ -51,7 +51,7 @@ async function mainFlow(
   await page.goto(app.link);
   await expect(page).toHaveURL(/\/_nestrix\/(#.*)?$/);
   // The home page is the Overview (phase 11), served by the real `overview` endpoint.
-  await expect(page.getByTestId("health")).toBeVisible();
+  await expect(page.getByTestId("card-throughput")).toBeVisible();
   await page
     .getByRole("navigation", { name: "Sections" })
     .getByRole("link", { name: "Requests", exact: true })

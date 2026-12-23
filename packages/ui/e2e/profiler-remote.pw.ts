@@ -32,8 +32,8 @@ test("the nav shows Profiler before SLOs on a server with remote profiling", asy
     .getByRole("link");
   await expect(links.filter({ hasText: "Profiler" })).toHaveCount(1);
   const labels = await links.allTextContents();
-  expect(labels.indexOf("Profiler")).toBe(labels.indexOf("Dependencies") + 1);
-  // Other pages (Alerts, Logs, Metrics...) may sit between Profiler and SLOs; the order holds.
+  expect(labels.indexOf("Profiler")).toBe(labels.indexOf("Classes") + 1);
+  // The Performance group ends with it; SLOs come later, under Manage.
   expect(labels.indexOf("SLOs")).toBeGreaterThan(labels.indexOf("Profiler"));
 });
 

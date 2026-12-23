@@ -1,50 +1,31 @@
 import type {
-  DependencyStats,
   Insight,
   OverviewResponse,
-  RouteStats,
-  RuntimeSample,
+  RouteCompareRow,
   Slo,
 } from "@nestrix-js/protocol";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import {
-  ArrowDown,
-  ArrowUp,
-  CircleCheck,
-  CircleX,
-  TriangleAlert,
-} from "lucide-react";
+import { CircleAlert, CircleCheck, Clock } from "lucide-react";
 import { useQueryStates } from "nuqs";
-import { useMemo } from "react";
-import { Delta, toneText } from "@/components/kit/delta";
-import {
-  DONUT_RADIUS,
-  Donut,
-  DonutLegend,
-  Swatch,
-} from "@/components/kit/donut";
+import { type ReactNode, useMemo, useState } from "react";
+
+import { Delta } from "@/components/kit/delta";
+import { Swatch } from "@/components/kit/donut";
 import { PageHeader } from "@/components/kit/page-header";
-import {
-  usePageSourceKind,
-  withoutPageSource,
-} from "@/components/kit/page-source";
-import { ScoreRing } from "@/components/kit/score-ring";
 import { Section } from "@/components/kit/section";
 import { SegmentedControl } from "@/components/kit/segmented-control";
 import { PERCENTILE_COLOR } from "@/components/kit/series-colors";
-import { SkeletonChart, SkeletonKpiStrip } from "@/components/kit/skeletons";
-import { KpiStrip, StatTile } from "@/components/kit/stat-tile";
+import { SkeletonChart, SkeletonList } from "@/components/kit/skeletons";
 import { EmptyState, ErrorState } from "@/components/kit/states";
-import { TrendLine } from "@/components/kit/trend-line";
-import { buttonVariants } from "@/components/ui/button";
+import { TimeLegend, TimeStrip } from "@/components/kit/time-strip";
+import { Button, buttonVariants } from "@/components/ui/button";
 import {
-  getDependencies,
+  getErrorGroups,
   getMeta,
   getOverview,
+  getQueries,
   getRouteCompare,
-  getRoutes,
-  getRuntime,
   getSlos,
 } from "@/lib/api";
 import { useEnvironment } from "@/lib/environment";
@@ -54,757 +35,413 @@ import { routeWindowParser } from "@/lib/params";
 import { useService } from "@/lib/service";
 import { cn } from "@/lib/utils";
 import { windowChoices, windowLabel } from "@/lib/windows";
+import {
+  buildFixList,
+  type FixItem,
+  headline,
+} from "@/views/overview/fix-list";
 import { LatencyChart, ThroughputBars } from "@/views/overview/overview-charts";
 import {
-  apdexShares,
-  buildKpis,
-  donutSlices,
   formatChange,
   formatShare,
-  formatShareChange,
   hasTraffic,
-  insightChange,
   insightHref,
-  type Kpi,
-  rankRoutes,
-  SEVERITY_LABEL,
-  SOURCE_LABEL,
-  STATUS_PARTS,
-  TIME_KINDS,
-  type Tone,
+  relativeChange,
   toneOf,
 } from "@/views/overview/overview-format";
 import { routeDetailHref } from "@/views/route/route-detail";
 import {
   describeMethod,
   describeRoute,
-  formatErrorRate,
   routeKey,
 } from "@/views/routes/route-stats";
-import {
-  formatPercent as formatCpuPercent,
-  formatMemory,
-  formatUptime,
-} from "@/views/runtime/runtime-format";
 import { BudgetRing } from "@/views/slos/budget-ring";
 import { budgetState } from "@/views/slos/slo-format";
 
 const DEFAULT_WINDOW = 15;
+/** Errors and queries are read from stored traces, which costs more than the counters. */
+const SLOW_POLL_MS = 10_000;
+const SHOWN_FIXES = 5;
+const SHOWN_ROUTES = 8;
 
-const SOURCE_STATS = "before sampling";
-const SOURCE_TRACES = "from sampled traces";
-const NOT_COVERED_HINT =
-  "Comparisons start once a full previous window is kept.";
-
-const levelStyle = {
-  healthy: { label: "Healthy", color: "--success", Icon: CircleCheck },
-  degraded: { label: "Degraded", color: "--warning", Icon: TriangleAlert },
-  critical: { label: "Critical", color: "--destructive", Icon: CircleX },
-} as const;
-
-const toneColor: Record<Tone, string> = {
-  worse: "--destructive",
-  better: "--success",
-  neutral: "--chart-1",
-};
-
-function HealthCard({ data }: { data: OverviewResponse }) {
-  const { health } = data;
-  const level = levelStyle[health.level];
-  const top = data.attention[0];
+function FixRow({ item }: { item: FixItem }) {
+  const failing = item.kind === "failing";
+  const Icon = item.kind === "faster" ? Clock : CircleAlert;
   return (
-    <section
-      data-testid="health"
-      data-level={health.level}
-      aria-label="Health"
-      className="flex flex-wrap items-center gap-6 rounded-lg border border-border p-5"
+    <li
+      data-testid="fix-item"
+      data-kind={item.kind}
+      className={cn(
+        "flex flex-wrap items-center gap-x-4 gap-y-3 border-t border-border px-4 py-3.5 first:border-t-0 sm:flex-nowrap",
+        failing && "bg-destructive/10",
+      )}
     >
-      <ScoreRing
-        score={health.score}
-        valueTestId="health-score"
-        color={level.color}
-        label={`Health score ${health.score} of 100, ${level.label}`}
+      <Icon
+        aria-hidden
+        className={cn(
+          "size-5 shrink-0",
+          failing ? "text-destructive-text" : "text-warning-text",
+        )}
       />
-      <div className="min-w-0 flex-1 basis-80 space-y-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <span
-            data-testid="health-level"
-            className="inline-flex items-center gap-1 rounded-full bg-secondary px-2 py-0.5 text-xs font-medium"
-          >
-            <level.Icon
-              className="size-3.5"
-              style={{ color: `var(${level.color})` }}
-              aria-hidden
-            />
-            {level.label}
-          </span>
-          <span className="text-xs text-muted-foreground">
-            compared with the previous {windowLabel(data.windowMinutes)}
-          </span>
-        </div>
+      <div className="min-w-0 flex-1 basis-60 space-y-0.5">
+        <h3 className="font-semibold break-words">{item.title}</h3>
         <p
-          data-testid="health-summary"
-          className="text-xl font-semibold leading-snug"
+          className={cn(
+            "text-sm break-words",
+            !failing && "text-muted-foreground",
+          )}
         >
-          {health.summary}
-        </p>
-        <p className="text-xs text-muted-foreground">
-          Score from route statistics and what changed in sampled traces.
+          {item.reason}
+          {item.code && (
+            <>
+              {" "}
+              <code
+                title={item.code}
+                className="inline-block max-w-full truncate align-bottom font-mono text-xs leading-5"
+              >
+                {item.code}
+              </code>
+            </>
+          )}
         </p>
       </div>
-      {top && (
-        <Link
-          data-testid="investigate"
-          to={insightHref(top.link) as "/"}
-          className={buttonVariants({ size: "lg" })}
-        >
-          Investigate top issue
-        </Link>
-      )}
-    </section>
-  );
-}
-
-function InsightRow({
-  insight,
-  showSource,
-}: {
-  insight: Insight;
-  showSource: boolean;
-}) {
-  const worse = insight.direction === "worse";
-  const tone: Tone = worse ? "worse" : "better";
-  const page = usePageSourceKind();
-  const own = showSource
-    ? withoutPageSource(SOURCE_LABEL[insight.source], page)
-    : "";
-  return (
-    <li data-testid="insight" data-kind={insight.kind}>
       <Link
-        to={insightHref(insight.link) as "/"}
-        className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-border py-3 hover:bg-muted/50 sm:flex-nowrap"
+        to={item.action.href as "/"}
+        className={buttonVariants({
+          variant: failing ? "default" : "outline",
+          size: "lg",
+        })}
       >
-        <span
-          data-testid="severity"
-          data-severity={insight.severity}
-          className={cn(
-            "order-1 inline-flex h-5 w-16 shrink-0 items-center justify-center gap-0.5 rounded-full text-xs font-medium sm:order-none",
-            // Words and an arrow carry the severity; the tint only adds to it.
-            "text-foreground",
-            insight.severity === "high" && "bg-destructive/20",
-            insight.severity === "medium" && "bg-warning/25",
-            insight.severity === "low" && "bg-success/20",
-          )}
-        >
-          {worse ? (
-            <ArrowUp className="size-3" aria-hidden />
-          ) : (
-            <ArrowDown className="size-3" aria-hidden />
-          )}
-          {SEVERITY_LABEL[insight.severity]}
-        </span>
-        <span className="order-3 min-w-0 basis-full break-words sm:order-none sm:flex-1 sm:basis-0">
-          <span className="block text-sm font-medium">{insight.title}</span>
-          <span className="block text-xs text-muted-foreground">
-            {insight.detail}
-            {own !== "" && ` · ${own}`}
-          </span>
-        </span>
-        <span className="hidden sm:contents">
-          <TrendLine
-            values={insight.series}
-            color={toneColor[tone]}
-            label={`${insight.title}, trend over the window`}
-          />
-        </span>
-        <span
-          data-testid="insight-change"
-          className={cn(
-            "order-2 ml-auto w-16 shrink-0 text-right font-mono text-sm sm:order-none sm:ml-0",
-            toneText[tone],
-          )}
-        >
-          {insightChange(insight)}
-        </span>
+        {item.action.label}
       </Link>
     </li>
   );
 }
 
-function InsightsCard({
-  title,
-  testId,
-  items,
-  covered,
-  note,
-  emptyText,
-}: {
-  title: string;
-  testId: string;
-  items: Insight[];
-  covered: boolean;
-  note: string | null;
-  emptyText: string;
-}) {
-  // The page says "before sampling" once. A card names its source only when every row has the
-  // same other one; when rows differ, each row that differs from the page says so.
-  const sources = new Set(items.map((i) => i.source));
-  const source =
-    sources.size === 1
-      ? SOURCE_LABEL[[...sources][0] as Insight["source"]]
-      : "";
+function FixList({ items }: { items: readonly FixItem[] }) {
+  const [all, setAll] = useState(false);
+  if (items.length === 0) return null;
+  const shown = all ? items : items.slice(0, SHOWN_FIXES);
   return (
-    <Section
-      title={title}
-      testId={testId}
-      source={source}
-      actions={
-        <span
-          data-testid="count"
-          className="inline-flex h-5 items-center rounded-full bg-secondary px-2 text-xs font-medium"
-        >
-          {items.length}
-        </span>
-      }
+    <section
+      aria-label="What to fix"
+      data-testid="fix-list"
+      className="overflow-hidden rounded-lg border border-border"
     >
-      {items.length === 0 ? (
-        <p data-testid="empty" className="py-2 text-sm text-muted-foreground">
-          {covered ? emptyText : NOT_COVERED_HINT}
-          {!covered && note ? ` ${note}` : ""}
-        </p>
-      ) : (
-        <ul>
-          {items.map((insight) => (
-            <InsightRow
-              key={insight.id}
-              insight={insight}
-              showSource={sources.size === 2}
-            />
-          ))}
-        </ul>
-      )}
-      <p className="text-xs text-muted-foreground">
-        Compared with the previous window. Ranked by impact: requests affected
-        times size of change.
-      </p>
-    </Section>
-  );
-}
-
-function KpiTile({
-  kpi,
-  hint,
-}: {
-  kpi: Kpi;
-  /** Shown as the tooltip of an unknown change. */
-  hint: string | null;
-}) {
-  return (
-    <StatTile
-      testId={`kpi-${kpi.id}`}
-      label={kpi.label}
-      value={kpi.value}
-      unit={kpi.unit}
-      delta={kpi.delta}
-      deltaTone={kpi.tone}
-      deltaTitle={hint ?? undefined}
-      series={kpi.series}
-      seriesColor={toneColor[kpi.tone]}
-      source={kpi.source === "stats" ? SOURCE_STATS : SOURCE_TRACES}
-    />
-  );
-}
-
-function slowestDependency(
-  dependencies: readonly DependencyStats[],
-): DependencyStats | null {
-  let slowest: DependencyStats | null = null;
-  for (const d of dependencies)
-    if (d.calls > 0 && (slowest === null || d.p95Ms > slowest.p95Ms))
-      slowest = d;
-  return slowest;
-}
-
-function DependencyTile({ windowMinutes }: { windowMinutes: number }) {
-  const [service] = useService();
-  const [paused] = usePaused();
-  const deps = useQuery({
-    queryKey: ["overview", "dependencies", windowMinutes, service],
-    queryFn: () => getDependencies({ windowMinutes, service }),
-    refetchInterval: pollInterval(paused),
-    refetchIntervalInBackground: false,
-    placeholderData: keepPreviousData,
-  });
-  const slowest = slowestDependency(deps.data?.dependencies ?? []);
-  const [value, unit] = slowest
-    ? formatDuration(slowest.p95Ms).split(" ")
-    : ["—", ""];
-  return (
-    <StatTile
-      testId="kpi-dependency"
-      label="Slowest dependency"
-      value={value ?? "—"}
-      unit={slowest ? `${unit} p95` : undefined}
-      series={slowest?.series.map((p) => p.p95Ms) ?? []}
-      seriesColor="--chart-4"
-      seriesLabel={`${slowest?.name ?? "Dependency"} p95 over the window`}
-      source={`${slowest ? slowest.name : "No outgoing calls"} · ${SOURCE_TRACES}`}
-    />
-  );
-}
-
-function LatencyCard({ data }: { data: OverviewResponse }) {
-  return (
-    <Section
-      title="Latency percentiles"
-      testId="card-latency"
-      source={`All routes · ${SOURCE_STATS}`}
-      className="lg:col-span-2"
-      actions={
-        <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
-          <Legend
-            color={PERCENTILE_COLOR.p50}
-            text={`p50 ${formatDuration(data.totals.p50Ms)}`}
-          />
-          <Legend
-            color={PERCENTILE_COLOR.p95}
-            text={`p95 ${formatDuration(data.totals.p95Ms)}`}
-          />
-          <Legend
-            color={PERCENTILE_COLOR.p99}
-            text={`p99 ${formatDuration(data.totals.p99Ms)}`}
-          />
-          {data.previousCovered && (
-            <Legend
-              color="--muted-foreground"
-              dashed
-              text="p95 previous window"
-            />
-          )}
+      <ul>
+        {shown.map((item) => (
+          <FixRow key={item.id} item={item} />
+        ))}
+      </ul>
+      {items.length > SHOWN_FIXES && (
+        <div className="border-t border-border p-2 text-center">
+          <Button variant="ghost" size="sm" onClick={() => setAll(!all)}>
+            {all ? "Show fewer" : `Show ${items.length - SHOWN_FIXES} more`}
+          </Button>
         </div>
-      }
-    >
-      <LatencyChart
-        series={data.series}
-        previousSeries={data.previousSeries}
-        releases={data.releases}
-        current={data.current}
-      />
-    </Section>
+      )}
+    </section>
   );
 }
 
-function Legend({
-  color,
-  text,
-  dashed = false,
+function Better({ items }: { items: readonly Insight[] }) {
+  if (items.length === 0) return null;
+  return (
+    <details data-testid="better" className="text-sm">
+      <summary className="inline-flex cursor-pointer items-center gap-2 rounded text-muted-foreground hover:text-foreground">
+        <CircleCheck className="size-4 text-success" aria-hidden />
+        {items.length} {items.length === 1 ? "thing" : "things"} got better
+      </summary>
+      <ul className="mt-2 space-y-1 pl-6">
+        {items.map((i) => (
+          <li key={i.id}>
+            <Link
+              to={insightHref(i.link) as "/"}
+              className="underline-offset-4 hover:underline"
+            >
+              {i.title}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+function Figure({
+  value,
+  label,
+  title,
 }: {
-  color: string;
-  text: string;
-  dashed?: boolean;
+  value: string;
+  label: string;
+  title?: string;
 }) {
   return (
-    <span className="inline-flex items-center gap-1.5">
-      <span
-        aria-hidden
-        className="inline-block w-3.5"
-        style={{
-          borderTop: `2px ${dashed ? "dashed" : "solid"} var(${color})`,
-        }}
-      />
-      {text}
+    <span title={title} className="inline-flex items-baseline gap-1.5">
+      <span className="font-semibold tabular-nums">{value}</span>{" "}
+      <span className="text-sm text-muted-foreground">{label}</span>
     </span>
   );
 }
 
-function StatusCard({ data }: { data: OverviewResponse }) {
-  const total = Object.values(data.status).reduce((a, b) => a + b, 0);
-  const slices = donutSlices(
-    STATUS_PARTS.map((p) => ({
-      key: p.key,
-      value: data.status[p.key],
-      color: p.color,
-    })),
-    DONUT_RADIUS,
-  );
-  return (
-    <Section
-      title="Responses by status"
-      testId="card-status"
-      source={`${total.toLocaleString("en")} traced requests · ${SOURCE_TRACES}`}
-    >
-      <div className="flex flex-wrap items-center gap-6">
-        <Donut
-          slices={slices}
-          testId="donut-status"
-          label={`Responses by status class: ${STATUS_PARTS.map((p) => `${p.label} ${data.status[p.key]}`).join(", ")}`}
-        >
-          <span className="text-xl font-semibold">
-            {total > 0 ? formatShare(data.status.ok / total) : "—"}
-          </span>
-          <span className="text-xs text-muted-foreground">success</span>
-        </Donut>
-        <DonutLegend
-          rowTestId="status-row"
-          items={STATUS_PARTS.map((p) => ({
-            key: p.key,
-            label: p.short,
-            title: p.label,
-            color: p.color,
-            value: total > 0 ? formatShare(data.status[p.key] / total) : "—",
-          }))}
-        />
-      </div>
-    </Section>
-  );
-}
-
-function TimeCard({
-  data,
-  covered,
-  note,
+function ChartBlock({
+  title,
+  testId,
+  figures,
+  legend,
+  children,
 }: {
-  data: OverviewResponse;
-  covered: boolean;
-  note: string | null;
+  title: string;
+  testId: string;
+  figures: ReactNode;
+  legend: ReactNode;
+  children: ReactNode;
 }) {
-  const parts = data.timeByKind.filter((t) => t.ms > 0);
-  const slices = donutSlices(
-    parts.map((t) => ({
-      key: t.key,
-      value: t.ms,
-      color: TIME_KINDS[t.key].color,
-    })),
-    DONUT_RADIUS,
-  );
-  const biggest = [...parts].sort((a, b) => b.share - a.share)[0];
   return (
-    <Section
-      title="Where request time goes"
-      testId="card-time"
-      source={`Share of time in spans · ${SOURCE_TRACES}`}
+    <section
+      data-testid={testId}
+      aria-label={title}
+      className="min-w-0 space-y-3"
     >
-      {parts.length === 0 ? (
-        <p data-testid="empty" className="text-sm text-muted-foreground">
-          No sampled traces in this window.
-        </p>
-      ) : (
-        <div className="flex flex-wrap items-center gap-6">
-          <Donut
-            slices={slices}
-            testId="donut-time"
-            label={`Share of time by kind: ${parts.map((t) => `${TIME_KINDS[t.key].label} ${formatShare(t.share)}`).join(", ")}`}
-          >
-            <span className="text-xl font-semibold">
-              {biggest ? formatShare(biggest.share) : "—"}
-            </span>
-            <span className="text-xs text-muted-foreground">
-              {biggest
-                ? `in ${TIME_KINDS[biggest.key].label.toLowerCase()}`
-                : ""}
-            </span>
-          </Donut>
-          <ul className="grid min-w-56 flex-1 grid-cols-[auto_minmax(0,1fr)_auto_auto] items-center gap-x-2 gap-y-2 text-sm">
-            {parts.map((t) => {
-              const change =
-                t.previousShare === null ? null : t.share - t.previousShare;
-              return (
-                <li
-                  key={t.key}
-                  data-testid="time-row"
-                  data-key={t.key}
-                  className="col-span-4 grid grid-cols-subgrid items-center"
-                >
-                  <Swatch color={TIME_KINDS[t.key].color} />
-                  <span
-                    className="min-w-0 truncate"
-                    title={TIME_KINDS[t.key].label}
-                  >
-                    {TIME_KINDS[t.key].short}
-                  </span>
-                  <span className="text-right font-mono">
-                    {formatShare(t.share)}
-                  </span>
-                  <span className="min-w-16 whitespace-nowrap text-right">
-                    <Delta
-                      text={
-                        covered
-                          ? formatShareChange(t.share, t.previousShare)
-                          : "—"
-                      }
-                      tone={toneOf(change, "up", 0.005)}
-                      title={covered ? undefined : (note ?? undefined)}
-                    />
-                  </span>
-                </li>
-              );
-            })}
-          </ul>
-        </div>
-      )}
-    </Section>
+      <div className="flex flex-wrap items-baseline gap-x-5 gap-y-1">
+        <h3 className="font-semibold">{title}</h3>
+        {figures}
+      </div>
+      {children}
+      <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+        {legend}
+      </div>
+    </section>
   );
 }
 
-function ThroughputCard({ data }: { data: OverviewResponse }) {
-  return (
-    <Section
-      title="Throughput and errors"
-      testId="card-throughput"
-      source={`Requests per ${Math.round(data.bucketMs / 60_000)} min · ${SOURCE_STATS}`}
-    >
-      <ThroughputBars series={data.series} />
-      <div className="flex gap-4 text-xs text-muted-foreground">
-        <span className="inline-flex items-center gap-1.5">
-          <Swatch color="--chart-1" />
-          Requests
-        </span>
-        <span className="inline-flex items-center gap-1.5">
-          <Swatch color="--destructive" />
-          5xx and exceptions
-        </span>
-      </div>
-    </Section>
-  );
-}
+const Key = ({ color, text }: { color: string; text: string }) => (
+  <span className="inline-flex items-center gap-1.5">
+    <Swatch color={color} />
+    {text}
+  </span>
+);
 
-function ApdexCard({
-  data,
-  kpi,
-}: {
-  data: OverviewResponse;
-  kpi: Kpi | undefined;
-}) {
-  const shares = apdexShares(data.totals);
-  const t = data.apdexMs;
-  const parts = [
-    {
-      key: "satisfied",
-      label: "Satisfied",
-      color: "--success",
-      value: shares.satisfied,
-    },
-    {
-      key: "tolerating",
-      label: "Tolerating",
-      color: "--warning",
-      value: shares.tolerating,
-    },
-    {
-      key: "frustrated",
-      label: "Frustrated",
-      color: "--destructive",
-      value: shares.frustrated,
-    },
-  ] as const;
+function Charts({ data }: { data: OverviewResponse }) {
+  const { totals, previousTotals: before } = data;
   return (
-    <Section
-      title="User experience (Apdex)"
-      testId="card-apdex"
-      source={`Target ${formatDuration(t)} · satisfied up to ${formatDuration(t)}, tolerating up to ${formatDuration(4 * t)} · ${SOURCE_STATS}`}
-    >
-      <div className="flex items-baseline gap-3">
-        <span data-testid="apdex-value" className="text-4xl font-semibold">
-          {data.totals.apdex === null ? "—" : data.totals.apdex.toFixed(2)}
-        </span>
-        {kpi && <Delta text={kpi.delta} tone={kpi.tone} />}
-      </div>
-      <div
-        role="img"
-        aria-label={parts
-          .map((p) => `${formatShare(p.value)} ${p.label.toLowerCase()}`)
-          .join(", ")}
-        data-testid="apdex-bar"
-        className="flex h-3.5 overflow-hidden rounded-full bg-muted"
+    <div className="grid gap-x-10 gap-y-8 lg:grid-cols-2">
+      <ChartBlock
+        title="Requests"
+        testId="card-throughput"
+        figures={
+          <>
+            <Figure value={totals.count.toLocaleString("en")} label="total" />
+            <Figure
+              value={formatShare(totals.errorRate)}
+              label="failed"
+              title="5xx answers and thrown errors"
+            />
+          </>
+        }
+        legend={
+          <>
+            <Key color="--chart-1" text="Worked" />
+            <Key color="--destructive" text="Failed" />
+            <span className="ml-auto">
+              per {Math.round(data.bucketMs / 60_000)} min
+            </span>
+          </>
+        }
       >
-        {parts.map((p) => (
-          <div
-            key={p.key}
-            data-part={p.key}
-            style={{
-              width: `${p.value * 100}%`,
-              background: `var(${p.color})`,
-            }}
-          />
-        ))}
-      </div>
-      <div className="grid grid-cols-3 gap-2">
-        {parts.map((p) => (
-          <div key={p.key} data-testid={`apdex-${p.key}`}>
-            <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-              <Swatch color={p.color} />
-              {p.label}
-            </div>
-            <div className="font-mono text-lg">{formatShare(p.value)}</div>
-          </div>
-        ))}
-      </div>
-    </Section>
+        <ThroughputBars series={data.series} />
+      </ChartBlock>
+      <ChartBlock
+        title="Response time"
+        testId="card-latency"
+        figures={
+          <>
+            <Figure
+              value={formatDuration(totals.p50Ms)}
+              label="typical"
+              title="p50: half of the requests are faster"
+            />
+            <Figure
+              value={formatDuration(totals.p95Ms)}
+              label="slowest 5%"
+              title="p95: 5% of the requests take this long or longer"
+            />
+            {before && (
+              <Delta
+                text={formatChange(relativeChange(totals.p95Ms, before.p95Ms))}
+                tone={toneOf(
+                  relativeChange(totals.p95Ms, before.p95Ms),
+                  "up",
+                  0.02,
+                )}
+                title="Slowest 5%, against the window before"
+              />
+            )}
+          </>
+        }
+        legend={
+          <>
+            <Key color={PERCENTILE_COLOR.p95} text="Slowest 5%" />
+            <Key color={PERCENTILE_COLOR.p50} text="Typical" />
+            {data.previousCovered && (
+              <Key
+                color="--muted-foreground"
+                text="Slowest 5%, window before"
+              />
+            )}
+          </>
+        }
+      >
+        <LatencyChart
+          series={data.series}
+          previousSeries={data.previousSeries}
+          releases={data.releases}
+          current={data.current}
+        />
+      </ChartBlock>
+    </div>
   );
 }
 
-function RoutesCard({
+function RoutesTable({
+  data,
+  rows,
   windowMinutes,
-  covered,
 }: {
+  data: OverviewResponse;
+  rows: readonly RouteCompareRow[];
   windowMinutes: number;
-  covered: boolean;
 }) {
   const [service] = useService();
   const [environment] = useEnvironment();
-  const [paused] = usePaused();
-  const compare = useQuery({
-    queryKey: ["routes", "compare", "window", windowMinutes, service],
-    queryFn: () => getRouteCompare({ windowMinutes, previous: 1, service }),
-    refetchInterval: pollInterval(paused),
-    refetchIntervalInBackground: false,
-    placeholderData: keepPreviousData,
-  });
-  const stats = useQuery({
-    queryKey: ["routes", "stats", windowMinutes, service],
-    queryFn: () => getRoutes({ windowMinutes, service }),
-    refetchInterval: pollInterval(paused),
-    refetchIntervalInBackground: false,
-    placeholderData: keepPreviousData,
-  });
-  const series = useMemo(() => {
-    const map = new Map<string, RouteStats>();
-    for (const r of stats.data?.routes ?? []) map.set(routeKey(r), r);
-    return map;
-  }, [stats.data]);
-  const ranked = useMemo(
+  const covered = data.previousCovered;
+  const slowest = useMemo(
     () =>
-      compare.data?.mode === "window"
-        ? rankRoutes(compare.data.routes).slice(0, 7)
-        : [],
-    [compare.data],
+      rows
+        .filter((r) => r.after.count > 0)
+        .sort(
+          (a, b) =>
+            b.after.p95Ms - a.after.p95Ms ||
+            routeKey(a).localeCompare(routeKey(b)),
+        )
+        .slice(0, SHOWN_ROUTES),
+    [rows],
   );
-  const maxP95 = Math.max(1, ...ranked.map((r) => r.row.after.p95Ms));
+  const times = new Map((data.routeTimes ?? []).map((t) => [routeKey(t), t]));
+  const max = slowest[0]?.after.p95Ms ?? 0;
+  const head = "px-3 py-2.5 text-xs font-medium whitespace-nowrap";
+  if (slowest.length === 0) return null;
   return (
-    <Section
-      title="Routes"
-      testId="card-routes"
-      source={`Sorted by impact: requests times change in p95 · ${SOURCE_STATS}`}
-      actions={
-        <Link
-          to="/routes"
-          className="text-xs underline"
-          data-testid="all-routes"
-        >
-          All routes
-        </Link>
-      }
+    <section
+      data-testid="card-routes"
+      aria-label="Routes"
+      className="space-y-3"
     >
-      {ranked.length === 0 ? (
-        <p data-testid="empty" className="text-sm text-muted-foreground">
-          No routes with requests in this window.
-        </p>
-      ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[640px] text-sm">
-            <thead>
-              <tr className="text-left text-xs text-muted-foreground">
-                <th className="py-2 pr-2 font-medium">Route</th>
-                <th className="px-2 font-medium">Req/min</th>
-                <th className="px-2 font-medium">p95</th>
-                <th className="px-2 font-medium">Errors</th>
-                <th className="px-2 font-medium">Trend</th>
-                {covered && (
-                  <th className="pl-2 text-right font-medium">vs previous</th>
-                )}
-              </tr>
-            </thead>
-            <tbody>
-              {ranked.map(({ row, change }) => {
-                const key = routeKey(row);
-                const { label } = describeRoute(row);
-                const tone = toneOf(covered ? change : null, "up", 0.02);
-                const errTone = toneOf(
-                  covered && row.before.count > 0 ? row.delta.errorRate : null,
-                  "up",
-                  0.001,
-                );
-                return (
-                  <tr
-                    key={key}
-                    data-testid="overview-route"
-                    className="border-t border-border"
+      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+        <h3 className="font-semibold">Routes, slowest first</h3>
+        <TimeLegend
+          rows={slowest.map((r) => times.get(routeKey(r))?.timeByKind)}
+        />
+      </div>
+      <div className="overflow-x-auto rounded-lg border border-border">
+        <table className="w-full min-w-[640px] text-sm">
+          <thead className="text-left text-muted-foreground">
+            <tr>
+              <th className={head}>Route</th>
+              <th className={cn(head, "text-right")}>Requests</th>
+              <th className={cn(head, "text-right")}>Failed</th>
+              <th className={cn(head, "w-2/5")}>Where the time goes</th>
+              <th className={cn(head, "text-right")} title="p95">
+                Slowest 5%
+              </th>
+              {covered && (
+                <th
+                  className={cn(head, "text-right")}
+                  title="Slowest 5%, against the window before"
+                >
+                  Change
+                </th>
+              )}
+            </tr>
+          </thead>
+          <tbody>
+            {slowest.map((row) => {
+              const { after, before } = row;
+              const change =
+                covered && before.count > 0
+                  ? relativeChange(after.p95Ms, before.p95Ms)
+                  : null;
+              return (
+                <tr
+                  key={routeKey(row)}
+                  data-testid="overview-route"
+                  className="border-t border-border hover:bg-muted/50"
+                >
+                  <td className="px-3 py-2.5 font-mono">
+                    <Link
+                      to={
+                        routeDetailHref(row.method, row.route, {
+                          service,
+                          environment,
+                          windowMinutes:
+                            windowMinutes === DEFAULT_WINDOW
+                              ? undefined
+                              : windowMinutes,
+                        }) as "/"
+                      }
+                      className="underline-offset-4 hover:underline"
+                    >
+                      {describeMethod(row.method)} {describeRoute(row).label}
+                    </Link>
+                  </td>
+                  <td className="px-3 text-right tabular-nums">
+                    {after.count.toLocaleString("en")}
+                  </td>
+                  <td
+                    className={cn(
+                      "px-3 text-right tabular-nums",
+                      after.errors > 0
+                        ? "font-semibold text-destructive-text"
+                        : "text-muted-foreground",
+                    )}
                   >
-                    <td className="py-2 pr-2 font-mono">
-                      <Link
-                        to={
-                          routeDetailHref(row.method, row.route, {
-                            service,
-                            environment,
-                            windowMinutes:
-                              windowMinutes === DEFAULT_WINDOW
-                                ? undefined
-                                : windowMinutes,
-                          }) as "/"
-                        }
-                        className="hover:underline"
-                      >
-                        <span className="mr-2 text-muted-foreground">
-                          {describeMethod(row.method)}
-                        </span>
-                        {label}
-                      </Link>
-                    </td>
-                    <td className="px-2 font-mono">
-                      {(row.after.count / windowMinutes).toFixed(1)}
-                    </td>
-                    <td className="px-2">
-                      <div className="flex items-center gap-2">
-                        <div className="h-1.5 flex-1 rounded-full bg-muted">
-                          <div
-                            data-testid="p95-bar"
-                            className="h-1.5 rounded-full"
-                            style={{
-                              width: `${Math.max(2, (row.after.p95Ms / maxP95) * 100)}%`,
-                              // An amount, not a verdict: the change beside it carries the tone.
-                              background: "var(--chart-1)",
-                            }}
-                          />
-                        </div>
-                        <span className="w-16 text-right font-mono">
-                          {formatDuration(row.after.p95Ms)}
-                        </span>
-                      </div>
-                    </td>
-                    <td className="px-2">
-                      <span
-                        className={cn(
-                          "font-mono text-xs",
-                          errTone === "worse" && "text-destructive-text",
-                        )}
-                      >
-                        {formatErrorRate(row.after.errors, row.after.count)}
-                      </span>
-                    </td>
-                    <td className="px-2">
-                      <TrendLine
-                        values={(series.get(key)?.series ?? []).map(
-                          (p) => p.p95Ms ?? 0,
-                        )}
-                        color={toneColor[tone]}
-                        label={`${key} p95 over the window`}
-                        width={96}
-                        height={24}
+                    {after.errors > 0
+                      ? formatShare(after.errors / after.count)
+                      : "none"}
+                  </td>
+                  <td className="px-3">
+                    <TimeStrip
+                      times={times.get(routeKey(row))?.timeByKind}
+                      value={after.p95Ms}
+                      max={max}
+                    />
+                  </td>
+                  <td className="px-3 text-right whitespace-nowrap tabular-nums">
+                    {formatDuration(after.p95Ms)}
+                  </td>
+                  {covered && (
+                    <td className="px-3 text-right">
+                      <Delta
+                        text={formatChange(change)}
+                        tone={toneOf(change, "up", 0.02)}
                       />
                     </td>
-                    {covered && (
-                      <td className="pl-2 text-right">
-                        <Delta text={formatChange(change)} tone={tone} />
-                      </td>
-                    )}
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </Section>
+                  )}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <Link
+        to="/routes"
+        data-testid="all-routes"
+        className="inline-block text-sm underline underline-offset-4"
+      >
+        All routes
+      </Link>
+    </section>
   );
 }
 
@@ -851,122 +488,102 @@ function SlosCard() {
   );
 }
 
-function RuntimeCard() {
-  const [paused] = usePaused();
-  const runtime = useQuery({
-    queryKey: ["overview", "runtime"],
-    queryFn: getRuntime,
-    refetchInterval: pollInterval(paused),
-    refetchIntervalInBackground: false,
-  });
-  const current: RuntimeSample | null = runtime.data?.current ?? null;
-  if (!runtime.data) return null;
-  const cpu = current
-    ? current.cpuUserPercent + current.cpuSystemPercent
-    : null;
-  const rows: { id: string; label: string; value: string; fraction: number }[] =
-    current
-      ? [
-          {
-            id: "cpu",
-            label: "CPU",
-            value: formatCpuPercent(cpu ?? 0),
-            fraction: Math.min(1, (cpu ?? 0) / 100),
-          },
-          {
-            id: "heap",
-            label: "Heap",
-            value: formatMemory(current.heapUsedBytes),
-            fraction:
-              current.heapTotalBytes > 0
-                ? current.heapUsedBytes / current.heapTotalBytes
-                : 0,
-          },
-          {
-            id: "loop",
-            label: "Loop p99",
-            value:
-              current.eventLoopP99Ms === null
-                ? "—"
-                : formatDuration(current.eventLoopP99Ms),
-            fraction: Math.min(1, (current.eventLoopP99Ms ?? 0) / 100),
-          },
-        ]
-      : [];
-  return (
-    <Section
-      title="Runtime"
-      testId="card-runtime"
-      source={`This process, latest sample · up ${formatUptime(runtime.data.process.uptimeSeconds)}`}
-      actions={
-        <Link to="/runtime" className="text-xs underline">
-          Runtime
-        </Link>
-      }
-    >
-      {rows.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No sample yet.</p>
-      ) : (
-        <div className="grid grid-cols-3 gap-3">
-          {rows.map((row) => (
-            <div key={row.id} data-testid={`runtime-${row.id}`}>
-              <div className="text-xs text-muted-foreground">
-                {row.label} {row.value}
-              </div>
-              <div className="mt-1 h-1.5 rounded-full bg-muted">
-                <div
-                  className="h-1.5 rounded-full"
-                  style={{
-                    width: `${Math.max(2, row.fraction * 100)}%`,
-                    background: `var(${row.fraction > 0.8 ? "--warning" : "--chart-1"})`,
-                  }}
-                />
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-    </Section>
-  );
-}
-
-function NoTraffic({ windowMinutes }: { windowMinutes: number }) {
-  return (
-    <EmptyState
-      testId="overview-empty"
-      title={`No requests in the last ${windowLabel(windowMinutes)}`}
-    >
-      Send some traffic to the application and the health score, what changed
-      and the charts appear here. Try a longer window if it was quiet just now.
-    </EmptyState>
-  );
-}
-
 export function OverviewPage() {
   const [query, setQuery] = useQueryStates({
     windowMinutes: routeWindowParser,
   });
   const windowMinutes = query.windowMinutes ?? DEFAULT_WINDOW;
   const [service] = useService();
+  const [environment] = useEnvironment();
   const [paused] = usePaused();
   const meta = useQuery({ queryKey: ["meta"], queryFn: getMeta });
-  const overview = useQuery({
-    queryKey: ["overview", windowMinutes, service],
-    queryFn: () => getOverview({ windowMinutes, service }),
+  const live = {
     refetchInterval: pollInterval(paused),
     refetchIntervalInBackground: false,
     placeholderData: keepPreviousData,
+  };
+  const slow = {
+    ...live,
+    refetchInterval: paused ? (false as const) : SLOW_POLL_MS,
+  };
+  const overview = useQuery({
+    queryKey: ["overview", windowMinutes, service],
+    queryFn: () => getOverview({ windowMinutes, service }),
+    ...live,
+  });
+  const compare = useQuery({
+    queryKey: ["routes", "compare", "window", windowMinutes, service],
+    queryFn: () => getRouteCompare({ windowMinutes, previous: 1, service }),
+    ...live,
+  });
+  const errors = useQuery({
+    queryKey: ["overview", "errors", windowMinutes, service],
+    queryFn: () => getErrorGroups({ windowMinutes, service }),
+    ...slow,
+  });
+  const queries = useQuery({
+    queryKey: ["overview", "queries", windowMinutes, service],
+    queryFn: () => getQueries({ windowMinutes, service, sort: "count" }),
+    ...slow,
   });
   const data = overview.data;
-  const kpis = useMemo(() => (data ? buildKpis(data) : []), [data]);
-  const standalone = meta.data?.mode === "standalone";
-  const runtimeOn = meta.data?.runtime?.available === true;
+  const rows =
+    compare.data?.mode === "window" ? compare.data.routes : undefined;
+  // The verdict waits for every part (or its failure), so it does not change while loading.
+  const ready =
+    data !== undefined &&
+    !compare.isPending &&
+    !errors.isPending &&
+    !queries.isPending;
+  const incomplete = compare.isError || errors.isError || queries.isError;
+  const fixes = useMemo(
+    () =>
+      data
+        ? buildFixList({
+            errors: errors.data?.groups,
+            routes: rows ?? [],
+            queries: queries.data?.queries ?? [],
+            attention: data.attention,
+            routeTimes: data.routeTimes,
+            apdexMs: data.apdexMs,
+            scope: {
+              service,
+              environment,
+              windowMinutes:
+                windowMinutes === DEFAULT_WINDOW ? undefined : windowMinutes,
+            },
+          })
+        : [],
+    [
+      data,
+      errors.data,
+      queries.data,
+      rows,
+      service,
+      environment,
+      windowMinutes,
+    ],
+  );
+  const traffic = data !== undefined && hasTraffic(data);
+  const period = `Last ${windowLabel(windowMinutes)}`;
 
   return (
-    <section className="space-y-4" aria-label="Overview">
+    <section className="space-y-8" aria-label="Overview">
       <PageHeader
-        title="Overview"
-        description="How the service is doing against the previous window"
+        title={
+          !ready || !traffic
+            ? "Overview"
+            : fixes.length === 0 && incomplete
+              ? "Some checks could not run"
+              : headline(fixes)
+        }
+        description={
+          !traffic
+            ? period
+            : data.previousCovered
+              ? `${period}, compared with the ${windowLabel(windowMinutes)} before`
+              : `${period}. Comparisons start once the ${windowLabel(windowMinutes)} before are kept too`
+        }
         source="stats"
         controls={
           <SegmentedControl
@@ -991,80 +608,44 @@ export function OverviewPage() {
         />
       )}
 
-      {!data && overview.isPending && (
-        <div data-testid="overview-loading" className="space-y-4">
-          <SkeletonKpiStrip />
+      {!ready && !overview.isError && (
+        <div data-testid="overview-loading" className="space-y-8">
+          <SkeletonList />
           <SkeletonChart heightClass="h-40" />
         </div>
       )}
 
-      {data && !hasTraffic(data) && (
-        <NoTraffic windowMinutes={data.windowMinutes} />
+      {ready && !traffic && (
+        <EmptyState
+          testId="overview-empty"
+          title={`No requests in the last ${windowLabel(data.windowMinutes)}`}
+        >
+          Send some traffic to the application, and what to fix and the charts
+          appear here. Try a longer window if it was quiet just now.
+        </EmptyState>
       )}
 
-      {data && hasTraffic(data) && (
+      {ready && traffic && (
         <>
-          {!data.previousCovered && (
+          <FixList items={fixes} />
+          {incomplete && (
             <p
-              data-testid="uncovered-note"
-              className="rounded-lg bg-secondary px-3 py-2 text-sm text-secondary-foreground"
+              role="status"
+              data-testid="overview-incomplete"
+              className="text-sm text-warning-text"
             >
-              {NOT_COVERED_HINT}
-              {data.note ? ` ${data.note}` : ""}
+              Errors, queries or routes could not be checked just now, so
+              something may be missing here.
             </p>
           )}
-          <HealthCard data={data} />
-          <div className="grid gap-4 lg:grid-cols-2">
-            <InsightsCard
-              title="Needs attention"
-              testId="card-attention"
-              items={data.attention}
-              covered={data.previousCovered}
-              note={data.note}
-              emptyText="Nothing needs attention."
-            />
-            <InsightsCard
-              title="Getting better"
-              testId="card-better"
-              items={data.better}
-              covered={data.previousCovered}
-              note={data.note}
-              emptyText="Nothing got noticeably better."
-            />
-          </div>
-          <KpiStrip columns={5} className="grid-cols-1 sm:grid-cols-2">
-            {kpis.map((kpi) => (
-              <KpiTile
-                key={kpi.id}
-                kpi={kpi}
-                hint={data.previousCovered ? null : data.note}
-              />
-            ))}
-            <DependencyTile windowMinutes={windowMinutes} />
-          </KpiStrip>
-          <div className="grid gap-4 lg:grid-cols-3">
-            <LatencyCard data={data} />
-            <StatusCard data={data} />
-          </div>
-          <div className="grid gap-4 lg:grid-cols-3">
-            <TimeCard
-              data={data}
-              covered={data.previousCovered}
-              note={data.note}
-            />
-            <ThroughputCard data={data} />
-            <ApdexCard data={data} kpi={kpis.find((k) => k.id === "apdex")} />
-          </div>
-          <RoutesCard
+          <Better items={data.better} />
+          <Charts data={data} />
+          <RoutesTable
+            data={data}
+            rows={rows ?? []}
             windowMinutes={windowMinutes}
-            covered={data.previousCovered}
           />
-          {standalone && <SlosCard />}
-          {!standalone && runtimeOn && (
-            <div className="grid gap-4 lg:grid-cols-2">
-              <RuntimeCard />
-            </div>
-          )}
+          {meta.data?.mode === "standalone" && <SlosCard />}
         </>
       )}
     </section>

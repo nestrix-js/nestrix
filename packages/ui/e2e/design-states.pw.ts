@@ -231,8 +231,10 @@ test("the Overview shows skeletons while it loads", async ({ page }) => {
   });
   await page.goto(url(""));
   const loading = page.getByTestId("overview-loading");
-  await expect(loading.getByTestId("skeleton-kpis")).toBeVisible();
+  await expect(loading).toBeVisible();
   await expect(loading).not.toContainText("Loading");
+  // No verdict before every check has answered.
+  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
 });
 
 test("the Overview window is the shared segmented control", async ({

@@ -6,10 +6,12 @@ import { recordViolations, requestRows, violations, watch } from "./helpers.ts";
 import type { MockApi } from "./mock-api.ts";
 import {
   degraded,
+  degradedErrors,
+  degradedQueries,
   empty,
   healthy,
+  REPEATED_TRACE_ID,
   routeAnswers,
-  UNCOVERED_NOTE,
   uncovered,
 } from "./mock-overview.ts";
 import { BASE_PATH, startServer } from "./serve.ts";
@@ -34,181 +36,156 @@ test.beforeEach(() => {
     routes.compare(Number(q.get("windowMinutes") ?? 15));
 });
 
-test("degraded: the verdict, both lists, the KPI changes and the donuts", async ({
+/** An app with a failing route, slower routes and a repeated query. */
+function needsFixing() {
+  mock.overview = (w) => degraded(w);
+  mock.errorGroups = (w) => degradedErrors(w);
+  mock.queryStats = (w) => degradedQueries(w);
+}
+
+test("something to fix: the verdict, the list in order, the charts and the routes", async ({
   page,
 }) => {
-  mock.overview = (w) => degraded(w);
+  needsFixing();
   const problems = watch(page);
   await recordViolations(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(url());
 
-  // The home page is the Overview.
-  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
-  const health = page.getByTestId("health");
-  await expect(health).toHaveAttribute("data-level", "degraded");
-  await expect(page.getByTestId("health-score")).toHaveText("74");
-  await expect(page.getByTestId("health-level")).toHaveText("Degraded");
-  await expect(page.getByTestId("health-summary")).toContainText(
-    "2 things need attention: POST /orders p95 412 ms → 680 ms",
+  // The verdict counts what is listed.
+  await expect(
+    page.getByRole("heading", {
+      name: "One route is failing. Three could be faster.",
+    }),
+  ).toBeVisible();
+  const items = page.getByTestId("fix-item");
+  await expect(items.getByRole("heading")).toHaveText([
+    "GET /reports/archive fails every time",
+    "POST /orders got slower",
+    "api.stripe.com got slower",
+    "GET /products/:id runs one query 6 times in one request",
+  ]);
+  await expect(items.first()).toHaveAttribute("data-kind", "failing");
+  await expect(items.first()).toContainText(
+    "The table archived_orders does not exist in the database. 26 of 26 requests failed.",
   );
+  await expect(items.first()).toContainText("42P01");
+  await expect(items.nth(1)).toContainText(
+    "The slowest 5% went from 412 ms to 680 ms.",
+  );
+  await expect(items.nth(3)).toContainText("One query could fetch them all.");
+  await expect(
+    items.nth(3).getByRole("link", { name: "Open a request" }),
+  ).toHaveAttribute("href", new RegExp(`#/traces/${REPEATED_TRACE_ID}$`));
+  // What to fix is on the first screen, without scrolling.
+  await expect(items.first()).toBeInViewport({ ratio: 1 });
 
-  // Needs attention: three rows, severity as words, each row names its source.
-  const attention = page.getByTestId("card-attention");
-  await expect(attention.getByTestId("count")).toHaveText("3");
-  const rows = attention.getByTestId("insight");
-  await expect(rows).toHaveCount(3);
-  await expect(rows.nth(0)).toContainText("POST /orders p95 412 ms → 680 ms");
-  await expect(rows.nth(0).getByTestId("severity")).toHaveText("High");
-  await expect(rows.nth(0).getByTestId("insight-change")).toHaveText("+65%");
-  // The page header says "before sampling"; a row repeats it only when it differs.
-  await expect(rows.nth(0)).not.toContainText("sampling");
-  await expect(rows.nth(1).getByTestId("insight-change")).toHaveText("new");
-  await expect(rows.nth(1)).toContainText("from sampled traces");
-  await expect(rows.nth(2).getByTestId("severity")).toHaveText("Medium");
-  await expect(rows.nth(0).getByTestId("trend")).toBeVisible();
-
-  // Getting better.
-  const better = page.getByTestId("card-better");
-  await expect(better.getByTestId("count")).toHaveText("1");
-  await expect(better.getByTestId("insight")).toContainText(
+  // What got better is one line that opens.
+  const better = page.getByTestId("better");
+  await expect(better).toContainText("1 thing got better");
+  await expect(better.getByRole("link")).toBeHidden();
+  await better.locator("summary").click();
+  await expect(better.getByRole("link")).toHaveText(
     "GET /products/:id p95 133 ms → 96 ms",
   );
-  await expect(better.getByTestId("insight-change")).toHaveText("−28%");
 
-  // KPI tiles with their change against the previous window.
-  const delta = (id: string) =>
-    page.getByTestId(`kpi-${id}`).getByTestId("delta");
-  await expect(page.getByTestId("kpi-throughput")).toContainText("1,284");
-  await expect(delta("throughput")).toHaveText("+7.0%");
-  await expect(page.getByTestId("kpi-errors")).toContainText("1.9");
-  await expect(delta("errors")).toHaveText("+1.2 pt");
-  await expect(delta("errors")).toHaveAttribute("data-tone", "worse");
-  await expect(page.getByTestId("kpi-p95")).toContainText("412");
-  await expect(delta("p95")).toHaveText("+18%");
-  await expect(page.getByTestId("kpi-apdex")).toContainText("0.91");
-  await expect(delta("apdex")).toHaveText("−0.03");
-  await expect(page.getByTestId("kpi-dependency")).toBeVisible();
-  await expect(
-    page.getByTestId("kpi-dependency").getByTestId("kpi-value"),
-  ).not.toHaveText("—");
-
-  // Charts: percentile lines (previous p95 grey), a release marker, bars and donuts.
-  const latency = page.getByTestId("latency-chart");
-  for (const line of ["p50", "p95", "p99", "prev"])
-    await expect(latency.locator(`[data-line=${line}]`)).toHaveCount(1);
-  await expect(page.getByTestId("release-marker")).toHaveCount(1);
-  await expect(page.getByTestId("release-label")).toContainText("v1.8.2");
+  // Charts: the figures in words, two lines and the grey one before, the release marker.
+  await expect(page.getByTestId("card-throughput")).toContainText("19,260");
+  await expect(page.getByTestId("card-throughput")).toContainText("1.9%");
   await expect(page.getByTestId("throughput-bar")).toHaveCount(15);
+  const time = page.getByTestId("card-latency");
+  await expect(time).toContainText("84 ms typical");
+  await expect(time).toContainText("412 ms slowest 5%");
+  await expect(time.getByTestId("delta")).toHaveText("+18%");
+  await expect(time.getByTestId("delta")).toHaveAttribute("data-tone", "worse");
+  for (const line of ["p50", "p95", "prev"])
+    await expect(time.locator(`[data-line=${line}]`)).toHaveCount(1);
+  await expect(page.getByTestId("release-label")).toContainText("v1.8.2");
 
-  await expect(page.getByTestId("donut-status-slice")).toHaveCount(4);
-  await expect(
-    page.locator("[data-testid=donut-status-slice][data-slice=ok]"),
-  ).toHaveAttribute("data-fraction", "0.9400");
-  await expect(page.getByTestId("donut-status")).toContainText("94%");
-  // A kind without time (messaging) has no slice; the others show their share change.
-  await expect(page.getByTestId("donut-time-slice")).toHaveCount(5);
-  const db = page.locator("[data-testid=time-row][data-key=db]");
-  await expect(db).toContainText("41%");
-  await expect(db.getByTestId("delta")).toHaveText("+12 pt");
-  await expect(db.getByTestId("delta")).toHaveAttribute("data-tone", "worse");
-
-  // Apdex bar: 16,564 / 1,926 / 770 of 19,260.
-  await expect(page.getByTestId("apdex-satisfied")).toContainText("86%");
-  await expect(page.getByTestId("apdex-tolerating")).toContainText("10%");
-  await expect(page.getByTestId("apdex-frustrated")).toContainText("4.0%");
-  await expect(page.getByTestId("card-apdex")).toContainText("Target 300 ms");
-
-  // Top routes, ranked by count times p95 change.
-  const names = await page
-    .getByTestId("overview-route")
-    .evaluateAll((trs) =>
-      trs.map((tr) => tr.querySelector("td")?.textContent?.trim()),
-    );
-  expect(names).toEqual(["POST/orders", "GET/products/:id", "GET/search"]);
-  await expect(
-    page.getByTestId("overview-route").first().getByTestId("delta"),
-  ).toHaveText("+65%");
-
-  // The source is stated once, in the page header; cards say it only where they differ.
-  await expect(page.getByTestId("page-header")).toContainText(
-    "counted before sampling",
-  );
-  const body = page.getByRole("main");
-  await expect(body.getByText(/before sampling/)).toHaveCount(1);
-  for (const id of ["card-status", "card-time"]) {
-    await expect(page.getByTestId(id).getByTestId("source")).toContainText(
-      "from sampled traces",
-    );
-  }
-  for (const id of [
-    "card-latency",
-    "card-throughput",
-    "card-apdex",
-    "card-routes",
-  ]) {
-    await expect(page.getByTestId(id)).not.toContainText("before sampling");
-  }
+  // Routes: slowest first, with the split where the backend sends one.
+  const rows = page.getByTestId("overview-route");
+  await expect(rows.getByRole("link")).toHaveText([
+    "POST /orders",
+    "GET /search",
+    "GET /products/:id",
+    "GET /reports/archive",
+  ]);
+  await expect(rows.first().getByTestId("delta")).toHaveText("+65%");
+  await expect(rows.last()).toContainText("100%");
 
   expect(await violations(page)).toEqual([]);
   expect(problems).toEqual([]);
 
-  // The button leads to the top attention item.
-  await page.getByTestId("investigate").click();
+  // The button of the failing route leads to its errors.
+  await items.first().getByRole("link", { name: "See the error" }).click();
   await expect
     .poll(() => page.evaluate(() => location.hash))
-    .toMatch(/^#\/route\?/);
-  expect(await page.evaluate(() => location.hash)).toContain("route=%2Forders");
+    .toMatch(/^#\/errors\?route=%2Freports%2Farchive/);
 });
 
 for (const scheme of ["dark", "light"] as const) {
-  test(`degraded in ${scheme} mode reads well (screenshot)`, async ({
-    page,
-  }) => {
-    mock.overview = (w) => degraded(w);
-    await page.emulateMedia({ colorScheme: scheme });
-    await page.setViewportSize({ width: 1280, height: 900 });
-    await page.goto(url());
-    await expect(page.getByTestId("health")).toBeVisible();
-    await expect(page.getByTestId("overview-route")).toHaveCount(3);
-    const background = await page.evaluate(
-      () => getComputedStyle(document.body).backgroundColor,
-    );
-    // Dark and light really differ; the tokens switch with the scheme.
-    expect(background).toBe(
-      scheme === "dark" ? "oklch(0.145 0 0)" : "oklch(1 0 0)",
-    );
-    await page.screenshot({
-      path: `${SHOTS}/overview-${scheme}.png`,
-      fullPage: true,
+  for (const [name, width] of [
+    ["", 1440],
+    ["-phone", 390],
+  ] as const) {
+    test(`something to fix in ${scheme} mode at ${width} px reads well (screenshot)`, async ({
+      page,
+    }) => {
+      needsFixing();
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(url());
+      await expect(page.getByTestId("fix-item")).toHaveCount(4);
+      await expect(page.getByTestId("overview-route")).toHaveCount(4);
+      const [background, scroll, inner] = await page.evaluate(() => [
+        getComputedStyle(document.body).backgroundColor,
+        document.documentElement.scrollWidth,
+        window.innerWidth,
+      ]);
+      // Dark and light really differ; the tokens switch with the scheme.
+      expect(background).toBe(
+        scheme === "dark" ? "oklch(0.145 0 0)" : "oklch(1 0 0)",
+      );
+      expect(scroll).toBeLessThanOrEqual(inner as number);
+      await page.screenshot({
+        path: `${SHOTS}/overview-${scheme}${name}.png`,
+        fullPage: true,
+      });
     });
-  });
+  }
 }
 
-test("healthy: nothing needs attention, two things got better", async ({
+test("healthy: says so, lists nothing, keeps the charts", async ({ page }) => {
+  mock.overview = (w) => healthy(w);
+  mock.routeStats = null;
+  mock.routeCompare = null;
+  await page.goto(url());
+  await expect(
+    page.getByRole("heading", { name: "Nothing needs fixing" }),
+  ).toBeVisible();
+  await expect(page.getByTestId("fix-list")).toHaveCount(0);
+  await expect(page.getByTestId("better")).toContainText("2 things got better");
+  await expect(page.getByTestId("card-throughput")).toBeVisible();
+  await page.screenshot({ path: `${SHOTS}/overview-healthy.png` });
+});
+
+test("a check that fails is said, and never reads as healthy", async ({
   page,
 }) => {
   mock.overview = (w) => healthy(w);
+  mock.routeStats = null;
+  mock.routeCompare = null;
+  await page.route("**/api/v1/errors/groups*", (route) =>
+    route.fulfill({ status: 500, json: {} }),
+  );
   await page.goto(url());
-  await expect(page.getByTestId("health")).toHaveAttribute(
-    "data-level",
-    "healthy",
-  );
-  await expect(page.getByTestId("health-score")).toHaveText("97");
-  await expect(page.getByTestId("health-summary")).toHaveText(
-    "No problems found. 2 things got better.",
-  );
-  await expect(page.getByTestId("investigate")).toHaveCount(0);
-  const attention = page.getByTestId("card-attention");
-  await expect(attention.getByTestId("insight")).toHaveCount(0);
-  await expect(attention.getByTestId("empty")).toHaveText(
-    "Nothing needs attention.",
-  );
+  await expect(page.getByTestId("overview-incomplete")).toBeVisible({
+    timeout: 20_000,
+  });
   await expect(
-    page.getByTestId("card-better").getByTestId("insight"),
-  ).toHaveCount(2);
-  await expect(
-    page.getByTestId("kpi-errors").getByTestId("delta"),
-  ).toHaveAttribute("data-tone", "better");
+    page.getByRole("heading", { name: "Some checks could not run" }),
+  ).toBeVisible();
+  await expect(page.getByText("Nothing needs fixing")).toHaveCount(0);
 });
 
 test("no traffic: a friendly empty state, no cards", async ({ page }) => {
@@ -217,8 +194,8 @@ test("no traffic: a friendly empty state, no cards", async ({ page }) => {
   await expect(page.getByTestId("overview-empty")).toContainText(
     "No requests in the last 15 min",
   );
-  await expect(page.getByTestId("health")).toHaveCount(0);
-  await expect(page.getByTestId("card-attention")).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
+  await expect(page.getByTestId("card-throughput")).toHaveCount(0);
 
   mock.overview = (w) => empty(w);
   await page.getByRole("button", { name: "60 min", exact: true }).click();
@@ -227,40 +204,22 @@ test("no traffic: a friendly empty state, no cards", async ({ page }) => {
   );
 });
 
-test("previous window not kept: changes are dashes with the note, lists say why", async ({
+test("previous window not kept: no changes are drawn, and the page says why", async ({
   page,
 }) => {
   mock.overview = (w) => uncovered(w);
   await page.goto(url());
-  await expect(page.getByTestId("uncovered-note")).toContainText(
-    "Comparisons start once a full previous window is kept.",
+  await expect(page.getByTestId("page-header")).toContainText(
+    "Comparisons start once the 15 min before are kept too",
   );
-  for (const id of ["throughput", "errors", "p95", "apdex"]) {
-    // No change is drawn; the reason is the tile label's tooltip.
-    const tile = page.getByTestId(`kpi-${id}`);
-    await expect(tile.getByTestId("delta")).toHaveCount(0);
-    await expect(tile).toHaveAttribute("data-delta", "unknown");
-    await expect(tile.getByTitle(UNCOVERED_NOTE)).toHaveCount(1);
-  }
-  // A new error group needs no "before", so it is still listed.
-  const attention = page.getByTestId("card-attention");
-  await expect(attention.getByTestId("insight")).toHaveCount(1);
-  await expect(attention.getByTestId("insight")).toContainText(
-    "PaymentGatewayError is new",
-  );
-  await expect(
-    page.getByTestId("card-better").getByTestId("empty"),
-  ).toContainText("Comparisons start once a full previous window is kept.");
-  // No previous series: the grey line is not drawn.
+  await expect(page.getByTestId("overview-route").first()).toBeVisible();
+  await expect(page.getByTestId("delta")).toHaveCount(0);
   await expect(
     page.getByTestId("latency-chart").locator("[data-line=prev]"),
   ).toHaveCount(0);
-  // The routes table drops its "vs previous" column instead of filling it with dashes.
-  await expect(page.getByTestId("overview-route").first()).toBeVisible();
-  await expect(
-    page.getByTestId("overview-route").first().getByTestId("delta"),
-  ).toHaveCount(0);
-  await expect(page.getByText("vs previous")).toHaveCount(0);
+  await expect(page.getByRole("columnheader", { name: "Change" })).toHaveCount(
+    0,
+  );
 });
 
 test("the window toggle asks for 60 minutes and keeps it in the URL", async ({
@@ -282,7 +241,7 @@ test("the window toggle asks for 60 minutes and keeps it in the URL", async ({
     )
     .toBe(true);
   await expect(page.getByTestId("throughput-bar")).toHaveCount(12);
-  await expect(page.getByTestId("health-summary")).toBeVisible();
+  await expect(page.getByTestId("fix-list")).toBeVisible();
   // It is still the Overview, not a redirect to the request list.
   expect(await page.evaluate(() => location.hash)).toMatch(
     /^#\/\?windowMinutes=60/,
@@ -353,39 +312,7 @@ test("navigation: Overview is first and active at home, Requests is its own page
   await expect(links.nth(1)).toHaveAttribute("aria-current", "page");
   await expect(links.nth(0)).not.toHaveAttribute("aria-current", "page");
   await links.nth(0).click();
-  await expect(page.getByTestId("health")).toBeVisible();
-});
-
-test("embedded: the runtime card shows when the runtime is available", async ({
-  page,
-}) => {
-  mock.overview = (w) => degraded(w);
-  mock.runtimeSamples = [
-    {
-      timeUnixMs: Date.now(),
-      eventLoopP50Ms: 1,
-      eventLoopP99Ms: 38,
-      eventLoopMaxMs: 60,
-      heapUsedBytes: 40_000_000,
-      heapTotalBytes: 60_000_000,
-      rssBytes: 120_000_000,
-      externalBytes: 1_000_000,
-      cpuUserPercent: 60,
-      cpuSystemPercent: 21,
-      activeResources: 4,
-    },
-  ];
-  await page.goto(url());
-  const card = page.getByTestId("card-runtime");
-  await expect(card).toBeVisible();
-  await expect(card.getByTestId("runtime-cpu")).toContainText("81");
-  await expect(card.getByTestId("runtime-loop")).toContainText("38");
-  await expect(page.getByTestId("card-slos")).toHaveCount(0);
-
-  mock.runtimeAvailable = false;
-  await page.reload();
-  await expect(page.getByTestId("health")).toBeVisible();
-  await expect(page.getByTestId("card-runtime")).toHaveCount(0);
+  await expect(page.getByTestId("fix-list")).toBeVisible();
 });
 
 test("standalone: the service is sent and the SLO budget rings show", async ({
@@ -426,7 +353,7 @@ test("standalone: the service is sent and the SLO budget rings show", async ({
     slo("3", "Login availability", -0.4),
   ];
   await page.goto(url("?service=orders"));
-  await expect(page.getByTestId("health")).toBeVisible();
+  await expect(page.getByTestId("fix-list")).toBeVisible();
   await expect
     .poll(() =>
       mock.requests.some(
@@ -442,5 +369,4 @@ test("standalone: the service is sent and the SLO budget rings show", async ({
   // An overspent budget shows the overspend, not a clamped 0%.
   await expect(rings.nth(2)).toContainText("\u221240%");
   await expect(rings.nth(2)).toContainText("over budget");
-  await expect(page.getByTestId("card-runtime")).toHaveCount(0);
 });
