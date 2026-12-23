@@ -92,8 +92,9 @@ function isLocalRoot(span: ReadableSpan): boolean {
 }
 
 /**
- * Writes the dropped counts on each local root in `onEnding`. First in the provider's processor
- * list, though `onEnding` runs for every processor before any `onEnd`. Never throws.
+ * Writes the dropped counts on each local root in `onEnding`, which runs for every processor before
+ * any `onEnd`. After the sampling processor, whose `onEnding` may start held spans (D-120). Never
+ * throws.
  */
 export function createSpanLimitProcessor(
   counter: TraceSpanCounter,

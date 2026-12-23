@@ -1,9 +1,12 @@
-// A method span that starts only when something needs it (`methods.minDurationMs`, D-119).
+// A method span that starts only when something needs it (`methods.minDurationMs`, D-119, and every
+// ordinary method in a trace whose tail decision is open, D-120).
 //
 // It stands in the context as the active span. The first use of it (a child span or a log line
 // reading its context, the app setting an attribute) starts the real span with the call's own start
 // time. A call that ends sooner than the minimum with nothing having used it never starts one, so
-// there is no span to drop: the sampler, the span limit and the processors never see it.
+// there is no span to drop: the sampler, the span limit and the processors never see it. In an
+// undecided trace an unused call is held as this object, and starts and ends its span only if the
+// trace is kept.
 //
 // Imports `@opentelemetry/api` only (rule 5).
 import {
@@ -17,12 +20,15 @@ import {
   trace,
 } from "@opentelemetry/api";
 import { diagnostics } from "../diagnostics.js";
+import { type HeldCall, holdTailCall } from "../tail-sampling.js";
 import { endNestrixSpan, startNestrixSpan } from "../trace-limit.js";
 
 /** Set while a stand-in starts its span: the context of that span's parent. */
 let starting: SpanContext | undefined;
 
-export class LazySpan implements Span {
+export class LazySpan implements Span, HeldCall {
+  /** The trace id, when the tail decision on the trace was open at the call (D-120). */
+  readonly undecidedTrace: string | undefined;
   readonly #tracerName: string;
   readonly #name: string;
   readonly #attributes: Attributes;
@@ -40,7 +46,9 @@ export class LazySpan implements Span {
     attributes: Attributes,
     parent: Context,
     minDurationMs: number,
+    undecidedTrace: string | undefined,
   ) {
+    this.undecidedTrace = undecidedTrace;
     this.#tracerName = tracerName;
     this.#name = name;
     this.#attributes = attributes;
@@ -55,6 +63,16 @@ export class LazySpan implements Span {
    */
   get pending(): boolean {
     return this.#span === undefined && this.#endTime === undefined;
+  }
+
+  /** Whether the real span was started. */
+  get started(): boolean {
+    return this.#span !== undefined;
+  }
+
+  /** The trace is kept: starts the real span, and ends it when the call is over. Never throws. */
+  start(): void {
+    this.#real();
   }
 
   /**
@@ -110,12 +128,20 @@ export class LazySpan implements Span {
     return this.#span.spanContext();
   }
 
-  /** The call is over: ends the span, or starts none when it was short and nothing used it. */
+  /**
+   * The call is over: ends the span. When nothing used it: starts none if the call was short, holds
+   * the call while its trace is undecided, else starts and ends it.
+   */
   finish(): void {
     const duration = performance.now() - this.#t0;
     this.#endTime = this.#startTime + duration;
     if (this.#span !== undefined) endNestrixSpan(this.#span, this.#endTime);
-    else if (duration >= this.#minDurationMs) this.#real(); // starts and ends it
+    else if (
+      duration >= this.#minDurationMs &&
+      (this.undecidedTrace === undefined ||
+        holdTailCall(this.undecidedTrace, this) === "start")
+    )
+      this.#real(); // starts and ends it
   }
 
   /** What `recordExceptionEvent` reads from an SDK span to follow an error upwards. */

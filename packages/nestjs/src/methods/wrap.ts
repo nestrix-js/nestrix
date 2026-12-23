@@ -25,7 +25,7 @@ import {
   recordExceptionEvent,
   withLocalRoot,
 } from "../errors/exception.js";
-import { isTailRecording } from "../tail-sampling.js";
+import { isTailRecording, isTailUndecided } from "../tail-sampling.js";
 import {
   endNestrixSpan,
   noteSkippedSpan,
@@ -255,6 +255,16 @@ function underUnsampledParent(active: Context): boolean {
   );
 }
 
+/** The trace id of `active` when its spans are held for an open tail decision (D-100, D-120). */
+function undecidedTraceOf(active: Context): string | undefined {
+  const sc = trace.getSpanContext(active);
+  return sc !== undefined &&
+    (sc.traceFlags & TraceFlags.SAMPLED) === 0 &&
+    isTailUndecided(sc.traceId)
+    ? sc.traceId
+    : undefined;
+}
+
 /**
  * Builds the wrapper for one method of a class. The wrapper is a concise method, like the
  * original, so it has no `prototype` and is not constructible. It calls the method the prototype
@@ -337,11 +347,13 @@ export function makeWrapper(
       sink = getMethodCallSink();
       if (sink) t0 = performance.now();
       const active = context.active();
-      // `minDurationMs` (D-119): a caller's span that has not started is inside a recorded trace, and
-      // asking for its context would start it.
-      const lazy = plan.minDurationMs > 0 && entry === undefined;
-      const caller = lazy ? trace.getSpan(active) : undefined;
+      // D-119, D-120: a caller's span that has not started is inside a recorded trace, and asking for
+      // its context would start it.
+      const caller = entry === undefined ? trace.getSpan(active) : undefined;
       const inPending = caller instanceof LazySpan && caller.pending;
+      let undecided: string | undefined;
+      if (inPending) undecided = caller.undecidedTrace;
+      else if (entry === undefined) undecided = undecidedTraceOf(active);
       if (scheduled) {
         // A scheduled tick always starts its own trace, linked to whatever was active (D-62): a
         // timer callback can inherit the context of whatever registered it.
@@ -362,7 +374,9 @@ export function makeWrapper(
         noteSkippedSpan(active, SpanKind.INTERNAL, attributes);
       } else if (
         inPending ||
-        (lazy &&
+        undecided !== undefined ||
+        (plan.minDurationMs > 0 &&
+          entry === undefined &&
           hasValidSpan(active) &&
           trace.getSpanContext(active)?.isRemote !== true)
       ) {
@@ -373,6 +387,7 @@ export function makeWrapper(
           attributes,
           active,
           plan.minDurationMs,
+          undecided,
         );
       } else if (entry === "job" || hasValidSpan(active)) {
         // Ordinary methods: a child of the active span; with no valid active span they get none
