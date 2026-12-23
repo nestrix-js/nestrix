@@ -98,11 +98,15 @@ export async function bootInstrumented(
   module: Type,
   instrument?: { instanceDecorator: (i: unknown) => unknown },
 ): Promise<Instrumented> {
-  const app = await NestFactory.create(module, await createAdapter(adapter), {
-    logger: false,
-    abortOnError: false,
-    ...(instrument ? { instrument } : {}),
-  });
+  const app: INestApplication = await NestFactory.create(
+    module,
+    await createAdapter(adapter),
+    {
+      logger: false,
+      abortOnError: false,
+      ...(instrument ? { instrument } : {}),
+    },
+  );
   await app.listen(0, "127.0.0.1");
   const { port } = app.getHttpServer().address() as AddressInfo;
   const baseUrl = `http://127.0.0.1:${port}`;
