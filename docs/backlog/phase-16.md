@@ -4,7 +4,7 @@ The owner chose option F from six mockups on 2026-12-23: today's black and white
 
 ## Rules for every task
 
-- Every feature that exists today stays reachable. A card may move, fold away or be replaced by a sentence; a filter may sit behind "More filters". What the owner agreed to remove from the Overview: the health score, the two donuts, both Apdex displays, the KPI tiles, and the runtime card (Runtime is in the sidebar).
+- Every feature that exists today stays reachable. The four tiles of the Requests page are removed with the same choice: the Overview has the counts, and the list the rest. A card may move, fold away or be replaced by a sentence; a filter may sit behind "More filters". What the owner agreed to remove from the Overview: the health score, the two donuts, both Apdex displays, the KPI tiles, and the runtime card (Runtime is in the sidebar).
 - Plain words in headings and problem sentences: "slowest 5%" (p95), "typical" (p50), "failed" (5xx or thrown). The exact term goes in a `title` tooltip.
 - New API fields are optional. A page must work, without the time bars, against a backend that does not send them.
 - No new dependency. Existing theme tokens only. Light and dark. No sideways page scroll at 390 px. Everything works by keyboard. Colour is never the only sign.
@@ -32,7 +32,7 @@ Own time and kinds follow the Overview's existing rule on both backends: a span'
 
 Built in the UI (`views/overview/fix-list.ts`, pure and tested) from answers the API already has. One entry per route and topic, in this order:
 
-1. **Failing**: an error group seen in the window with 3 or more events that is not quiet, resolved or ignored. "GET /archive fails every time" when 99% or more of the route's requests failed, "fails 12% of the time" otherwise. The reason is the error in plain words when the code is a known one (`lib/explain-error.ts`), otherwise the original message.
+1. **Failing**: a route, method by method, whose requests failed. The route's own counts decide, since they include every request; an error group only explains. Listed with an active group (not quiet, resolved or ignored) of 3 or more events, or with 3 or more failures at 1% or more. Under 1% it "needs a look" and is not called failing. A group on a route whose requests succeeded is listed after these. "GET /archive fails every time" when 99% or more of the route's requests failed, "fails 12% of the time" otherwise. The reason is the error in plain words when the code is a known one (`lib/explain-error.ts`), otherwise the original message.
 2. **Got worse**: the API's `attention` insights that are not already covered by 1.
 3. **Repeats a query**: a statement with `repeatedIn`.
 4. **Slow**: a route whose typical request (p50) is over the Apdex target (300 ms), with at least 5 requests.
@@ -43,6 +43,8 @@ The heading counts them ("One route is failing. Two could be faster."). With non
 
 - When errors, queries or routes could not be read, the page says so and never says "Nothing needs fixing". The heading waits for every check before it gives a verdict.
 - Without the error list the API's own error insights are used.
-- A route whose requests succeed while something inside fails (a job, a handled error) is listed as "works, but something inside it fails", not as failing.
+- A route whose requests succeed while something inside fails (a job, a handled error) is listed as "works, but something inside it fails", not as failing. When the counts could not be read it "has errors".
+- An error seen far more often than its route failed is one the app handles, so it is not named as the cause. BEGIN and COMMIT are not repeated queries.
+- The buttons for errors open the full list, the one errors view that reads the route from a link.
 - The errors and queries behind the list are read every 10 seconds, the number beside Errors every 30: both come from stored traces, which cost more than the counters.
 - The profiler's instance table lost two columns to the menu's width: the version is under the service, "last seen" under the instance.

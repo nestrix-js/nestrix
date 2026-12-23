@@ -299,6 +299,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       activeOptions={{ exact: item.to === "/" }}
                       title={collapsed ? item.label : undefined}
                       onClick={() => setOpen(false)}
+                      {...(((item.to === "/routes" && onRouteDetail) ||
+                        (item.to === "/requests" && onTrace)) && {
+                        "aria-current": "true" as const,
+                      })}
                       className={cn(
                         "flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-sm text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground",
                         "data-[status=active]:bg-secondary data-[status=active]:font-medium data-[status=active]:text-foreground",

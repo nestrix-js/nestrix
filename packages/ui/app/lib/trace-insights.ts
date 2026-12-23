@@ -24,9 +24,15 @@ export interface RepeatedQuery {
   spanIds: string[];
 }
 
+/** BEGIN, COMMIT and the like: running them again and again is not a repeated query. */
+export const isTransactionControl = (statement: string): boolean =>
+  /^\s*(?:begin|start\s+transaction|commit|rollback|savepoint|release)\b/i.test(
+    statement,
+  );
+
 /**
  * Statements (`db.query.text` of database spans) that occur `minCount` or more times, most
- * total time first (ties: higher count, then text).
+ * total time first (ties: higher count, then text). Transaction control is left out.
  */
 export function repeatedQueries(
   spans: readonly SpanRecord[],
@@ -36,7 +42,8 @@ export function repeatedQueries(
   for (const span of spans) {
     if (!isDbSpan(span)) continue;
     const text = span.attributes["db.query.text"];
-    if (typeof text !== "string" || text === "") continue;
+    if (typeof text !== "string" || text === "" || isTransactionControl(text))
+      continue;
     const group = groups.get(text) ?? {
       text,
       count: 0,

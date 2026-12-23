@@ -55,30 +55,31 @@ test("something to fix: the verdict, the list in order, the charts and the route
   // The verdict counts what is listed.
   await expect(
     page.getByRole("heading", {
-      name: "One route is failing. Three could be faster.",
+      name: "Two routes are failing. Three could be faster.",
     }),
   ).toBeVisible();
   const items = page.getByTestId("fix-item");
   await expect(items.getByRole("heading")).toHaveText([
+    "POST /orders fails 2.8% of the time",
     "GET /reports/archive fails every time",
     "POST /orders got slower",
     "api.stripe.com got slower",
     "GET /products/:id runs one query 6 times in one request",
   ]);
-  await expect(items.first()).toHaveAttribute("data-kind", "failing");
-  await expect(items.first()).toContainText(
+  await expect(items.nth(1)).toHaveAttribute("data-kind", "failing");
+  await expect(items.nth(1)).toContainText(
     "The table archived_orders does not exist in the database. 26 of 26 requests failed.",
   );
-  await expect(items.first()).toContainText("42P01");
-  await expect(items.nth(1)).toContainText(
+  await expect(items.nth(1)).toContainText("42P01");
+  await expect(items.nth(2)).toContainText(
     "The slowest 5% went from 412 ms to 680 ms.",
   );
-  await expect(items.nth(3)).toContainText("One query could fetch them all.");
+  await expect(items.nth(4)).toContainText("One query could fetch them all.");
   await expect(
-    items.nth(3).getByRole("link", { name: "Open a request" }),
+    items.nth(4).getByRole("link", { name: "Open a request" }),
   ).toHaveAttribute("href", new RegExp(`#/traces/${REPEATED_TRACE_ID}$`));
   // What to fix is on the first screen, without scrolling.
-  await expect(items.first()).toBeInViewport({ ratio: 1 });
+  await expect(items.nth(1)).toBeInViewport({ ratio: 1 });
 
   // What got better is one line that opens.
   const better = page.getByTestId("better");
@@ -117,10 +118,13 @@ test("something to fix: the verdict, the list in order, the charts and the route
   expect(problems).toEqual([]);
 
   // The button of the failing route leads to its errors.
-  await items.first().getByRole("link", { name: "See the error" }).click();
+  await items.nth(1).getByRole("link", { name: "See the error" }).click();
   await expect
     .poll(() => page.evaluate(() => location.hash))
-    .toMatch(/^#\/errors\?route=%2Freports%2Farchive/);
+    .toMatch(/^#\/errors\?view=all&route=%2Freports%2Farchive/);
+  await expect(
+    page.getByRole("button", { name: "Every event" }),
+  ).toHaveAttribute("aria-pressed", "true");
 });
 
 for (const scheme of ["dark", "light"] as const) {
@@ -135,7 +139,7 @@ for (const scheme of ["dark", "light"] as const) {
       await page.emulateMedia({ colorScheme: scheme });
       await page.setViewportSize({ width, height: 900 });
       await page.goto(url());
-      await expect(page.getByTestId("fix-item")).toHaveCount(4);
+      await expect(page.getByTestId("fix-item")).toHaveCount(5);
       await expect(page.getByTestId("overview-route")).toHaveCount(4);
       const [background, scroll, inner] = await page.evaluate(() => [
         getComputedStyle(document.body).backgroundColor,
@@ -186,6 +190,32 @@ test("a check that fails is said, and never reads as healthy", async ({
     page.getByRole("heading", { name: "Some checks could not run" }),
   ).toBeVisible();
   await expect(page.getByText("Nothing needs fixing")).toHaveCount(0);
+});
+
+test("a new window never shows the old window's verdict while it is checked", async ({
+  page,
+}) => {
+  mock.overview = (w) => healthy(w);
+  mock.routeStats = null;
+  mock.routeCompare = null;
+  await page.goto(url());
+  const healthyVerdict = page.getByRole("heading", {
+    name: "Nothing needs fixing",
+  });
+  await expect(healthyVerdict).toBeVisible();
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  await page.route("**/api/v1/errors/groups?*windowMinutes=60*", async (r) => {
+    await held;
+    await r.continue();
+  });
+  await page.getByRole("button", { name: "60 min", exact: true }).click();
+  await expect(page.getByTestId("overview-loading")).toBeVisible();
+  await expect(healthyVerdict).toHaveCount(0);
+  answer();
+  await expect(healthyVerdict).toBeVisible();
 });
 
 test("no traffic: a friendly empty state, no cards", async ({ page }) => {

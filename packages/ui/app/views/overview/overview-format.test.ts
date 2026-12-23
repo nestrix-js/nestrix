@@ -85,6 +85,9 @@ describe("insightHref", () => {
       }),
     ).toBe("/route?method=POST&route=%2Forders");
     expect(insightHref({ view: "errors", params: {} })).toBe("/errors");
+    expect(insightHref({ view: "errors", params: { route: "/a" } })).toBe(
+      "/errors?view=all&route=%2Fa",
+    );
     expect(insightHref({ view: "dependencies", params: {} })).toBe(
       "/dependencies",
     );

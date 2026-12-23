@@ -531,19 +531,19 @@ export function OverviewPage() {
   const data = overview.data;
   const rows =
     compare.data?.mode === "window" ? compare.data.routes : undefined;
-  // The verdict waits for every part (or its failure), so it does not change while loading.
+  // The verdict waits for every part (or its failure), so it does not change while loading, and
+  // never shows another window's or service's answer (the placeholder) under this one's label.
+  const parts = [overview, compare, errors, queries];
   const ready =
     data !== undefined &&
-    !compare.isPending &&
-    !errors.isPending &&
-    !queries.isPending;
-  const incomplete = compare.isError || errors.isError || queries.isError;
+    parts.every((q) => !q.isPending && !q.isPlaceholderData);
+  const incomplete = parts.some((q) => q.isError);
   const fixes = useMemo(
     () =>
       data
         ? buildFixList({
             errors: errors.data?.groups,
-            routes: rows ?? [],
+            routes: rows,
             queries: queries.data?.queries ?? [],
             attention: data.attention,
             routeTimes: data.routeTimes,

@@ -87,7 +87,7 @@ describe("buildFixList", () => {
       reason:
         "The table archived_orders does not exist in the database. 26 of 26 requests failed.",
       code: "42P01",
-      action: { href: "/errors?route=%2Freports%2Farchive" },
+      action: { href: "/errors?view=all&route=%2Freports%2Farchive" },
     });
   });
 
@@ -108,8 +108,87 @@ describe("buildFixList", () => {
     });
     expect(item).toMatchObject({
       kind: "look",
-      title: "GET /reports/archive works, but something inside it fails",
+      title: "/reports/archive works, but something inside it fails",
     });
+  });
+
+  const worse = insight({
+    kind: "route-errors",
+    title: "GET /pay error rate 0% → 40%",
+    before: 0,
+    after: 0.4,
+    link: { view: "route", params: { method: "GET", route: "/pay" } },
+  });
+
+  it("never hides a failing route because its error is quiet, resolved or rare", () => {
+    const routes = [route("GET", "/pay", 200, 80)];
+    for (const over of [
+      { state: "quiet" as const },
+      { triage: { state: "resolved" } as never },
+      { count: 2 },
+    ])
+      expect(
+        build({
+          routes,
+          errors: [group({ route: "/pay", ...over })],
+          attention: [worse],
+        }).map((i) => i.kind),
+      ).toEqual(["failing"]);
+  });
+
+  it("lists a failing route that no stored error explains", () => {
+    const [item] = build({ routes: [route("GET", "/pay", 200, 200)] });
+    expect(item).toMatchObject({
+      kind: "failing",
+      title: "GET /pay fails every time",
+      reason: "200 of 200 requests failed.",
+    });
+  });
+
+  it("does not say whether requests worked when the counts are missing", () => {
+    const [item] = build({ errors: [group({})], routes: undefined });
+    expect(item?.title).toBe("/reports/archive has errors");
+  });
+
+  it("keeps two methods of one path apart", () => {
+    const items = build({
+      errors: [group({ route: "/orders", count: 10 })],
+      routes: [
+        route("GET", "/orders", 990, 0),
+        route("POST", "/orders", 10, 10),
+      ],
+    });
+    expect(items.map((i) => i.title)).toEqual([
+      "POST /orders fails every time",
+    ]);
+  });
+
+  it("does not name a handled error as the cause", () => {
+    const [item] = build({
+      errors: [
+        group({ route: "/a", count: 500, latestMessage: "redis down" }),
+        group({
+          route: "/a",
+          count: 20,
+          latestMessage: "x is undefined",
+          errorType: "TypeError",
+        }),
+      ],
+      routes: [route("GET", "/a", 500, 20)],
+    });
+    expect(item?.reason).toBe("x is undefined. 20 of 500 requests failed.");
+  });
+
+  it("calls a route that fails rarely a look, not failing", () => {
+    const [item] = build({
+      errors: [group({ route: "/a", count: 4 })],
+      routes: [route("GET", "/a", 10_000, 4)],
+    });
+    expect(item?.kind).toBe("look");
+  });
+
+  it("does not take transactions for repeated queries", () => {
+    expect(build({ queries: [query({ statement: "BEGIN" })] })).toEqual([]);
   });
 
   it("leaves out rare, quiet, resolved and ignored errors", () => {
@@ -137,7 +216,10 @@ describe("buildFixList", () => {
         }),
         insight({
           kind: "route-errors",
-          link: { view: "route", params: { route: "/reports/archive" } },
+          link: {
+            view: "route",
+            params: { method: "GET", route: "/reports/archive" },
+          },
         }),
       ],
     });
@@ -217,7 +299,7 @@ describe("buildFixList", () => {
       scope: { service: "orders", windowMinutes: 60 },
     });
     expect(items[0]?.action.href).toBe(
-      "/errors?route=%2Freports%2Farchive&service=orders&windowMinutes=60",
+      "/errors?view=all&route=%2Freports%2Farchive&service=orders",
     );
     expect(items[1]?.action.href).toBe(
       `/traces/${"a".repeat(32)}?service=orders`,

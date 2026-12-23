@@ -9,6 +9,7 @@ import type {
 import { timeParts } from "@/components/kit/time-strip";
 import { explainError } from "@/lib/explain-error";
 import { formatDuration } from "@/lib/format";
+import { isTransactionControl } from "@/lib/trace-insights";
 import type { TimeCategory } from "@/lib/trace-time";
 import { formatShare, insightHref } from "@/views/overview/overview-format";
 import {
@@ -19,6 +20,8 @@ import { describeRoute } from "@/views/routes/route-stats";
 
 /** An error seen fewer times than this is not a problem to put on the first page yet. */
 const MIN_ERROR_EVENTS = 3;
+/** A route failing less often than this needs a look; it is not called failing. */
+const FAILING_SHARE = 0.01;
 /** A route needs this many requests before its typical time says anything. */
 const MIN_SLOW_REQUESTS = 5;
 
@@ -36,7 +39,8 @@ export interface FixItem {
 export interface FixListInput {
   /** `undefined` when the request failed: the API's own error insights are used then. */
   errors: readonly ErrorGroup[] | undefined;
-  routes: readonly RouteCompareRow[];
+  /** `undefined` when the request failed: then no sentence says whether requests worked. */
+  routes: readonly RouteCompareRow[] | undefined;
   queries: readonly QueryStatement[];
   attention: readonly Insight[];
   routeTimes: readonly OverviewRouteTime[] | undefined;
@@ -52,6 +56,11 @@ const WHERE: Record<TimeCategory, string> = {
   code: "in your code",
   other: "in the framework and code that is not traced",
 };
+
+const isActive = (g: ErrorGroup): boolean =>
+  g.state !== "quiet" &&
+  g.triage?.state !== "ignored" &&
+  g.triage?.state !== "resolved";
 
 const times = (n: number, one: string, many: string) =>
   `${n.toLocaleString("en")} ${n === 1 ? one : many}`;
@@ -71,59 +80,95 @@ const withScope = (path: string, scope: RouteDetailScope): string => {
   return params.size > 0 ? `${base}?${params}` : base;
 };
 
-function failingItems(input: FixListInput): FixItem[] {
+const withDot = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
+
+/** An error's reason in plain words (then with its code beside it), or its own message. */
+function reasonOf(g: ErrorGroup): { why: string; code?: string } {
+  const message = g.latestMessage || g.pattern;
+  const known = explainError(g.errorType, message);
+  if (known === undefined)
+    return {
+      why: withDot(message || g.errorType || "An error without a message"),
+    };
+  return { why: known, ...(g.errorType ? { code: g.errorType } : {}) };
+}
+
+/** The list of every error of a route: the one errors view that reads the route from its link. */
+const errorsHref = (route: string | undefined, scope: RouteDetailScope) =>
+  withScope(
+    route === undefined
+      ? "/errors"
+      : `/errors?${new URLSearchParams({ view: "all", route })}`,
+    { ...scope, windowMinutes: undefined },
+  );
+
+/**
+ * Routes whose requests fail. The counts decide (they include every request); the error groups,
+ * read from stored traces, only explain. `listed` gets the routes, so nothing repeats them.
+ */
+function failingItems(input: FixListInput, listed: Set<string>): FixItem[] {
+  const groups = [...(input.errors ?? [])].sort((a, b) => b.count - a.count);
+  const failed = (input.routes ?? [])
+    .filter((r) => r.after.errors > 0)
+    .sort((a, b) => b.after.errors - a.after.errors);
   const out: FixItem[] = [];
-  const seen = new Set<string>();
-  const groups = [...(input.errors ?? [])]
-    .filter(
-      (g) =>
-        g.count >= MIN_ERROR_EVENTS &&
-        g.state !== "quiet" &&
-        g.triage?.state !== "ignored" &&
-        g.triage?.state !== "resolved",
-    )
-    .sort((a, b) => b.count - a.count);
-  for (const g of groups) {
-    const topic = g.route ?? `error:${g.key}`;
-    if (seen.has(topic)) continue;
-    seen.add(topic);
-    const message = g.latestMessage || g.pattern;
-    const known = explainError(g.errorType, message);
-    const why =
-      known ?? (message || g.errorType || "An error without a message");
-    const rows = input.routes.filter((r) => r.route === g.route);
-    const errors = rows.reduce((n, r) => n + r.after.errors, 0);
-    const count = rows.reduce((n, r) => n + r.after.count, 0);
-    const name =
-      g.route === undefined
-        ? undefined
-        : routeName(rows.length === 1 ? rows[0]?.method : undefined, g.route);
-    const failing = name !== undefined && errors > 0;
-    const always = failing && errors / count >= 0.99;
+  for (const { method, route, after } of failed) {
+    const own = groups.filter((g) => g.route === route);
+    const active = own.filter(isActive);
+    const share = after.errors / after.count;
+    const known = active.some((g) => g.count >= MIN_ERROR_EVENTS);
+    const show =
+      known ||
+      (after.errors >= MIN_ERROR_EVENTS &&
+        // Stopped or resolved: no longer news, unless the API says the route got worse.
+        (own.length === 0 || active.length > 0) &&
+        share >= FAILING_SHARE);
+    if (!show) continue;
+    listed.add(`${method} ${route}`);
+    // An error seen far more often than the route failed is one the app handles, not the cause.
+    const errors = failed
+      .filter((r) => r.route === route)
+      .reduce((n, r) => n + r.after.errors, 0);
+    const cause = active.find((g) => g.count <= errors * 1.2 + 1);
+    const reason = cause && reasonOf(cause);
+    const name = routeName(method, route);
     out.push({
-      id: `error:${topic}`,
-      kind: failing ? "failing" : "look",
-      title: always
-        ? `${name} fails every time`
-        : failing
-          ? `${name} fails ${formatShare(errors / count)} of the time`
-          : name !== undefined
+      id: `failing:${method} ${route}`,
+      kind: share >= FAILING_SHARE ? "failing" : "look",
+      title:
+        share >= 0.99
+          ? `${name} fails every time`
+          : `${name} fails ${formatShare(share)} of the time`,
+      reason: `${reason ? `${reason.why} ` : ""}${after.errors.toLocaleString("en")} of ${times(after.count, "request", "requests")} failed.`,
+      ...(reason?.code ? { code: reason.code } : {}),
+      action: { label: "See the error", href: errorsHref(route, input.scope) },
+    });
+  }
+
+  // Errors that failed no request we know of: handled ones, jobs, or no counts to compare with.
+  const covered = new Set(failed.map((r) => r.route));
+  for (const g of groups) {
+    if (!isActive(g) || g.count < MIN_ERROR_EVENTS) continue;
+    if (g.route !== undefined) {
+      if (covered.has(g.route)) continue;
+      covered.add(g.route);
+    }
+    const reason = reasonOf(g);
+    const name = g.route === undefined ? "" : routeName(undefined, g.route);
+    out.push({
+      id: `error:${g.route ?? g.key}`,
+      kind: "look",
+      title:
+        g.route === undefined
+          ? `${g.errorType ?? "An error"} keeps happening`
+          : input.routes?.some((r) => r.route === g.route && r.after.count > 0)
             ? `${name} works, but something inside it fails`
-            : `${g.errorType ?? "An error"} keeps happening`,
-      reason: `${/[.!?]$/.test(why) ? why : `${why}.`} ${
-        failing
-          ? `${errors.toLocaleString("en")} of ${times(count, "request", "requests")} failed.`
-          : `Seen ${times(g.count, "time", "times")}.`
-      }`,
-      ...(known && g.errorType ? { code: g.errorType } : {}),
+            : `${name} has errors`,
+      reason: `${reason.why} Seen ${times(g.count, "time", "times")}.`,
+      ...(reason.code ? { code: reason.code } : {}),
       action: {
         label: "See the error",
-        href: withScope(
-          g.route === undefined
-            ? "/errors"
-            : `/errors?${new URLSearchParams({ route: g.route })}`,
-          input.scope,
-        ),
+        href: errorsHref(g.route, input.scope),
       },
     });
   }
@@ -168,25 +213,28 @@ function worseItem(i: Insight, scope: RouteDetailScope): FixItem {
  * worse, repeated queries, slow routes. One entry per route and topic.
  */
 export function buildFixList(input: FixListInput): FixItem[] {
-  const out = failingItems(input);
-  const failing = new Set(
-    (input.errors ?? []).flatMap((g) => (g.route ? [g.route] : [])),
-  );
+  const listed = new Set<string>();
+  const out = failingItems(input, listed);
   const slower = new Set<string>();
   for (const i of input.attention) {
     const isErrorGroup =
       i.kind === "error-group-new" || i.kind === "error-group-spike";
     if (isErrorGroup && input.errors !== undefined) continue;
     const route = i.link.view === "route" ? i.link.params.route : undefined;
-    if (i.kind === "route-errors" && route && failing.has(route)) continue;
-    if (i.kind === "route-latency")
-      slower.add(`${i.link.params.method ?? "*"} ${route}`);
+    const key = `${i.link.params.method ?? "*"} ${route}`;
+    if (i.kind === "route-errors" && listed.has(key)) continue;
+    if (i.kind === "route-latency") slower.add(key);
     out.push(worseItem(i, input.scope));
   }
 
   const repeating = new Set<string>();
   const repeated = input.queries
-    .filter((q) => q.kind === "database" && q.repeatedIn !== undefined)
+    .filter(
+      (q) =>
+        q.kind === "database" &&
+        q.repeatedIn !== undefined &&
+        !isTransactionControl(q.statement),
+    )
     .sort((a, b) => (b.repeatedIn?.times ?? 0) - (a.repeatedIn?.times ?? 0));
   for (const q of repeated) {
     const at = q.repeatedIn;
@@ -209,7 +257,7 @@ export function buildFixList(input: FixListInput): FixItem[] {
     });
   }
 
-  const slow = input.routes
+  const slow = (input.routes ?? [])
     .filter(
       (r) =>
         r.after.count >= MIN_SLOW_REQUESTS &&

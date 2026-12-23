@@ -29,12 +29,19 @@ describe("explainError", () => {
       "getaddrinfo ENOTFOUND db.internal",
       "The host name db.internal was not found.",
     ],
-    ["42P01", "", "A table does not exist in the database."],
+    [
+      "ER_NO_SUCH_TABLE",
+      "Table 'shop.archive' doesn't exist",
+      "The table shop.archive does not exist in the database.",
+    ],
   ])("%s: %s", (type, message, expected) => {
     expect(explainError(type, message)).toBe(expected);
   });
 
   it("leaves every other error to its own message", () => {
+    expect(
+      explainError("42P01", 'missing FROM-clause entry for table "u"'),
+    ).toBeUndefined();
     expect(explainError("TypeError", "x is not a function")).toBeUndefined();
     expect(explainError("constructor", "boom")).toBeUndefined();
     expect(explainError(undefined, "EVERYTHING failed")).toBeUndefined();

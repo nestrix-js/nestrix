@@ -7,10 +7,13 @@ const named = (what: string, message: string, rest: string): string => {
   return name ? `The ${what} ${name} ${rest}` : `A ${what} ${rest}`;
 };
 
-type Explain = (message: string) => string;
+type Explain = (message: string) => string | undefined;
 
+/** Postgres gives 42P01 to a missing FROM clause too; only a missing table may be called one. */
 const missingTable: Explain = (m) =>
-  named("table", m, "does not exist in the database.");
+  /relation ["'].+["'] does not exist|table ["'].+["'] doesn't exist/i.test(m)
+    ? named("table", m, "does not exist in the database.")
+    : undefined;
 const missingColumn: Explain = (m) => {
   const name = /column "?([\w.]+)"?/i.exec(m)?.[1] ?? quoted(m);
   return name
