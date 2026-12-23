@@ -482,13 +482,14 @@ Method spans need `instrument: NestrixInstrument` in `main.ts`; see [Method span
 | `methods.include` | none | Classes traced in addition to your own: a class, an exact name or a `RegExp`. |
 | `methods.exclude` | none | Classes never traced, in the same forms. Wins over `include`. |
 | `methods.enhancers` | `false` | `true` for guard, pipe, interceptor and filter spans, or an array such as `['guard']` for some. |
+| `methods.minDurationMs` | `0` | Leaves out the span of a call that took less than this many milliseconds, did not fail and whose span nothing used while it ran (no child span, no log line, no attribute). `0.05` drops most trivial methods. The Classes page still counts every call. |
 
 ### `integrations`
 
 | Option | Default | |
 |---|---|---|
 | `integrations` | an object | Database and cache spans. See [Database and cache spans](#database-and-cache-spans-level-3). |
-| `integrations.pg` | `true` | On when `pg` is installed. `false` turns it off. `{ poolWaitThresholdMillis }` sets when a pool wait gets a `pg.pool.connect` span (default `5` ms; `false` for none). `{ rootSpans: true }` also keeps queries that run outside any trace (dropped by default since 0.9.0). See [Database and cache spans](#database-and-cache-spans-level-3). |
+| `integrations.pg` | `true` | On when `pg` is installed. `false` turns it off. `{ poolWaitThresholdMillis }` sets when a pool wait gets a `pg.pool.connect` span (default `5` ms; `false` for none). `{ rootSpans: true }` also keeps queries that run outside any trace (dropped by default since 0.9.0). `{ transactions: false }` leaves out `BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT` and the like unless they fail. See [Database and cache spans](#database-and-cache-spans-level-3). |
 | `integrations.mysql2` | `false` | Opt-in. Once on, mysql2 swallows an unhandled query error instead of crashing. `true`, or `{ rootSpans: true }` to also keep queries that run outside any trace (dropped by default). |
 | `integrations.ioredis` | `false` | Opt-in, with the same kind of swallowed error. `true`, or `{ rootSpans: true }` to also keep commands that run outside any trace (dropped by default). |
 
@@ -883,7 +884,7 @@ export const queues = BullModule.forRoot({
 });
 ```
 
-The trace shape, checked against BullMQ 6.7 with real Redis, in an ESM API and a separate worker process run with plain `node` (`test/e2e-phase3/jobs-node-esm.test.ts`) and in an Express app with Postgres (`test/e2e-phase3/jobs.test.ts`): a job added during a request stays in that request's trace.
+The trace shape, checked against BullMQ 6.9 with real Redis, in an ESM API and a separate worker process run with plain `node` (`test/e2e-phase3/jobs-node-esm.test.ts`) and in an Express app with Postgres (`test/e2e-phase3/jobs.test.ts`): a job added during a request stays in that request's trace.
 
 ```text
 GET /orders                      server
@@ -923,7 +924,7 @@ export class AppModule {}
 - Other services see the ratio's decision: a `traceparent` sent from an undecided trace carries the sampled flag off (`-00`), so a downstream service does not record its part of a trace that is later kept here. An incoming `traceparent` decides for its trace as before; an unsampled one is not recorded at all.
 - Every exported local root carries `nestrix.sampling.probability`: the ratio for a trace the ratio kept, `1` for one a rule kept. The standalone server weights its route counts by it, so its counts, error rates, SLOs and alerts stand for every request (an estimate).
 - **Memory bound.** At most 10,000 spans are held in the whole process, over at most 10,000 undecided traces, and one trace holds at most `maxSpansPerTrace`. The dashboard's log lines for an undecided trace are held too, count against the same 10,000 (at most 50 per trace, and at most about 4 MiB of log text in the process; a line past either bound is dropped) and reach the store only if the trace is kept. Past the bound the oldest undecided trace that holds something is dropped, its spans are counted in `getExportStatus().traces.dropped`, and a log line says so once. Measured: 10,000 held method spans with four attributes each took about 9 MB of heap; spans with long attribute values (SQL text) take more.
-- **Cost.** Below rate 1 every request records its spans, so the per-request CPU cost is that of rate 1; only export is saved. `trace.getActiveSpan()?.isRecording()` is then `true` for unsampled requests too. `keepErrors: false` with no `keepSlowerThanMs` turns the tail decision off and gives plain head sampling.
+- **Cost.** Below rate 1 every request records its spans, so the per-request CPU cost is that of rate 1; only export is saved. In an app that calls many small methods per request, `methods.minDurationMs` lowers it. `trace.getActiveSpan()?.isRecording()` is then `true` for unsampled requests too. `keepErrors: false` with no `keepSlowerThanMs` turns the tail decision off and gives plain head sampling.
 - Route statistics, the Classes view and the request-duration metric are counted before sampling either way.
 
 ## Large traces: `maxSpansPerTrace`
@@ -1594,7 +1595,7 @@ Notes:
 - An app with no HTTP adapter (a pure microservice) boots; it has no HTTP spans and no dashboard, and its message handlers are traced ([Microservices](#microservices)).
 - Under `@nestjs/testing`, HTTP spans work; method spans do not ([Method spans](#method-spans-level-2)).
 - The full matrix, with the test or CI job behind each row, is in [docs/compatibility.md](https://github.com/nestrix-js/nestrix/blob/main/docs/compatibility.md); coming from a 0.x build, read [docs/upgrading.md](https://github.com/nestrix-js/nestrix/blob/main/docs/upgrading.md).
-- Library spans were tested against `pg` 8.23, `mysql2` 3.24, `ioredis` 6.0 and BullMQ 6.7 with `bullmqTelemetry()` (and with `bullmq-otel` 2.0 built on first use), and microservices against `@nestjs/microservices` 12.4.
+- Library spans were tested against `pg` 8.23, `mysql2` 3.24, `ioredis` 6.0 and BullMQ 6.9 with `bullmqTelemetry()` (and with `bullmq-otel` 2.0 built on first use), and microservices against `@nestjs/microservices` 12.4.
 
 ## Stability
 

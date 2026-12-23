@@ -13,6 +13,7 @@ describe("resolveMethods", () => {
       include: [],
       exclude: [],
       enhancers: [],
+      minDurationMs: 0,
     });
   });
 
@@ -45,6 +46,9 @@ describe("resolveMethods", () => {
     [{ exclude: [42] }, "methods.exclude entries must be a class"],
     [{ enhancers: ["middleware"] }, "methods.enhancers entries must be one of"],
     [{ enhancers: "guard" }, "methods.enhancers must be a boolean or an array"],
+    [{ minDurationMs: "1" }, "methods.minDurationMs must be a finite number"],
+    [{ minDurationMs: -1 }, "methods.minDurationMs must be a finite number"],
+    [{ minDurationMs: Number.NaN }, "methods.minDurationMs must be a finite"],
   ])("rejects %j at forRoot()", (methods, message) => {
     expect(() =>
       NestrixModule.forRoot({ methods } as unknown as NestrixModuleOptions),

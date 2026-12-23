@@ -55,10 +55,20 @@ describe("resolveOptions defaults", () => {
       },
       store: { maxTraces: 5000, maxBytes: 33554432 },
       logs: { export: false, otlp: false },
-      methods: { enabled: true, include: [], exclude: [], enhancers: [] },
+      methods: {
+        enabled: true,
+        include: [],
+        exclude: [],
+        enhancers: [],
+        minDurationMs: 0,
+      },
       metrics: { runtime: true, export: false },
       integrations: {
-        pg: { poolWaitThresholdMillis: 5, rootSpans: false },
+        pg: {
+          poolWaitThresholdMillis: 5,
+          rootSpans: false,
+          transactions: true,
+        },
         mysql2: false,
         ioredis: false,
       },

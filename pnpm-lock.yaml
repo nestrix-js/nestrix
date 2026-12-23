@@ -359,7 +359,7 @@ importers:
     dependencies:
       '@nestjs/bullmq':
         specifier: ^12.0.1
-        version: 12.0.1(@nestjs/common@12.4.2(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@7.2.0))(@nestjs/core@12.4.2)(bullmq@6.7.2)
+        version: 12.0.1(@nestjs/common@12.4.2(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@7.2.0))(@nestjs/core@12.4.2)(bullmq@6.9.0)
       '@nestjs/common':
         specifier: ^12.4.2
         version: 12.4.2(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@7.2.0)
@@ -376,11 +376,11 @@ importers:
         specifier: ~1.10.0
         version: 1.10.0
       bullmq:
-        specifier: ~6.7.2
-        version: 6.7.2(bullmq-otel@2.0.1)(ioredis@6.0.0(supports-color@7.2.0))(pg@8.23.1)(redis@6.3.1(@opentelemetry/api@1.10.0))
+        specifier: ^6.9.0
+        version: 6.9.0(bullmq-otel@2.0.1)(ioredis@6.0.0(supports-color@7.2.0))(pg@8.23.1)(redis@6.3.1(@opentelemetry/api@1.10.0))
       bullmq-otel:
         specifier: ^2.0.1
-        version: 2.0.1(bullmq@6.7.2)
+        version: 2.0.1(bullmq@6.9.0)
       reflect-metadata:
         specifier: ^0.2.2
         version: 0.2.2
@@ -682,7 +682,7 @@ importers:
         version: 3.4.0
       '@nestjs/bullmq':
         specifier: ^12.0.1
-        version: 12.0.1(@nestjs/common@12.4.2(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@7.2.0))(@nestjs/core@12.4.2)(bullmq@6.7.2)
+        version: 12.0.1(@nestjs/common@12.4.2(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@7.2.0))(@nestjs/core@12.4.2)(bullmq@6.9.0)
       '@nestjs/common':
         specifier: ^12.4.2
         version: 12.4.2(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@7.2.0)
@@ -741,11 +741,11 @@ importers:
         specifier: ~2.2.0
         version: 2.2.0
       bullmq:
-        specifier: ~6.7.2
-        version: 6.7.2(bullmq-otel@2.0.1)(ioredis@6.0.0(supports-color@7.2.0))(pg@8.23.1)(redis@6.3.1(@opentelemetry/api@1.10.0))
+        specifier: ^6.9.0
+        version: 6.9.0(bullmq-otel@2.0.1)(ioredis@6.0.0(supports-color@7.2.0))(pg@8.23.1)(redis@6.3.1(@opentelemetry/api@1.10.0))
       bullmq-otel:
         specifier: ^2.0.1
-        version: 2.0.1(bullmq@6.7.2)
+        version: 2.0.1(bullmq@6.9.0)
       express-esm:
         specifier: workspace:*
         version: link:../../examples/express-esm
@@ -4452,6 +4452,24 @@ packages:
       redis:
         optional: true
 
+  bullmq@6.9.0:
+    resolution: {integrity: sha512-35XNWLoMXQkORu/LXpVGjHzs/TMkCNaDtYgg2rEguPQLgRLTEIYmZCZ7iih4Mrj1PQwHDrULER6MVrjnJRDOLg==}
+    engines: {node: '>=14.18.0'}
+    peerDependencies:
+      bullmq-otel: '>=2.0.0'
+      ioredis: '>=5.0.0'
+      pg: '>=8.0.0'
+      redis: '>=5.0.0'
+    peerDependenciesMeta:
+      bullmq-otel:
+        optional: true
+      ioredis:
+        optional: true
+      pg:
+        optional: true
+      redis:
+        optional: true
+
   busboy@1.6.0:
     resolution: {integrity: sha512-8SFQbg/0hQ9xy3UNTB0YEnsNBbWfhf7RtnzpL7TkBiTBRfrQ9Fxcnz7VJsleJpyp6rVLvXiuORqjlHi5q+PYuA==}
     engines: {node: '>=10.16.0'}
@@ -4647,6 +4665,10 @@ packages:
 
   cron-parser@5.10.3:
     resolution: {integrity: sha512-Fwlmlgiyoj5e7XDCy5T3ueFd3imgt714k7xjAzhkOBUrUgQxWtsjS7kWSEN3efDX34bebxBJAmPoCSisHvjlpw==}
+    engines: {node: '>=18'}
+
+  cron-parser@5.10.7:
+    resolution: {integrity: sha512-ST6Y7vq40qyah/5sGTKpj2DpABiRL9khy8xC+amICUXbwAWXzzzWs11wxyV/hG+SVQHMLyUKRxBZpqElsJo8+Q==}
     engines: {node: '>=18'}
 
   cron@4.4.0:
@@ -8085,7 +8107,15 @@ snapshots:
       '@nestjs/bull-shared': 12.0.1(@nestjs/common@12.4.2(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@7.2.0))(@nestjs/core@12.4.2)
       '@nestjs/common': 12.4.2(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@7.2.0)
       '@nestjs/core': 12.4.2(@nestjs/common@12.4.2(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@7.2.0))(@nestjs/microservices@12.4.2)(@nestjs/platform-express@12.4.2)(reflect-metadata@0.2.2)(rxjs@7.8.2)
-      bullmq: 6.7.2(bullmq-otel@2.0.1)(ioredis@6.0.0(supports-color@7.2.0))(pg@8.23.1)(redis@6.3.1(@opentelemetry/api@1.10.0))
+      bullmq: 6.7.2(bullmq-otel@2.0.1)(ioredis@5.11.1(supports-color@7.2.0))(pg@8.23.1)(redis@6.3.1(@opentelemetry/api@1.10.0))
+      tslib: 2.8.1
+
+  '@nestjs/bullmq@12.0.1(@nestjs/common@12.4.2(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@7.2.0))(@nestjs/core@12.4.2)(bullmq@6.9.0)':
+    dependencies:
+      '@nestjs/bull-shared': 12.0.1(@nestjs/common@12.4.2(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@7.2.0))(@nestjs/core@12.4.2)
+      '@nestjs/common': 12.4.2(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@7.2.0)
+      '@nestjs/core': 12.4.2(@nestjs/common@12.4.2(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@7.2.0))(@nestjs/microservices@12.4.2)(@nestjs/platform-express@12.4.2)(reflect-metadata@0.2.2)(rxjs@7.8.2)
+      bullmq: 6.9.0(bullmq-otel@2.0.1)(ioredis@6.0.0(supports-color@7.2.0))(pg@8.23.1)(redis@6.3.1(@opentelemetry/api@1.10.0))
       tslib: 2.8.1
 
   '@nestjs/common@12.0.0(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@7.2.0)':
@@ -9851,7 +9881,14 @@ snapshots:
   bullmq-otel@2.0.1(bullmq@6.7.2):
     dependencies:
       '@opentelemetry/api': 1.10.0
-      bullmq: 6.7.2(bullmq-otel@2.0.1)(ioredis@6.0.0(supports-color@7.2.0))(pg@8.23.1)(redis@6.3.1(@opentelemetry/api@1.10.0))
+      bullmq: 6.7.2(bullmq-otel@2.0.1)(ioredis@5.11.1(supports-color@7.2.0))(pg@8.23.1)(redis@6.3.1(@opentelemetry/api@1.10.0))
+      tslib: 2.9.1
+    optional: true
+
+  bullmq-otel@2.0.1(bullmq@6.9.0):
+    dependencies:
+      '@opentelemetry/api': 1.10.0
+      bullmq: 6.9.0(bullmq-otel@2.0.1)(ioredis@6.0.0(supports-color@7.2.0))(pg@8.23.1)(redis@6.3.1(@opentelemetry/api@1.10.0))
       tslib: 2.9.1
 
   bullmq@6.7.2(bullmq-otel@2.0.1)(ioredis@5.11.1(supports-color@7.2.0))(pg@8.23.1)(redis@6.3.1(@opentelemetry/api@1.10.0)):
@@ -9867,15 +9904,15 @@ snapshots:
       pg: 8.23.1
       redis: 6.3.1(@opentelemetry/api@1.10.0)
 
-  bullmq@6.7.2(bullmq-otel@2.0.1)(ioredis@6.0.0(supports-color@7.2.0))(pg@8.23.1)(redis@6.3.1(@opentelemetry/api@1.10.0)):
+  bullmq@6.9.0(bullmq-otel@2.0.1)(ioredis@6.0.0(supports-color@7.2.0))(pg@8.23.1)(redis@6.3.1(@opentelemetry/api@1.10.0)):
     dependencies:
-      cron-parser: 5.10.3
+      cron-parser: 5.10.7
       msgpackr: 2.1.4
       node-abort-controller: 3.1.1
       semver: 7.8.6
       tslib: 2.9.1
     optionalDependencies:
-      bullmq-otel: 2.0.1(bullmq@6.7.2)
+      bullmq-otel: 2.0.1(bullmq@6.9.0)
       ioredis: 6.0.0(supports-color@7.2.0)
       pg: 8.23.1
       redis: 6.3.1(@opentelemetry/api@1.10.0)
@@ -10046,6 +10083,10 @@ snapshots:
       vary: 1.1.2
 
   cron-parser@5.10.3:
+    dependencies:
+      luxon: 3.7.2
+
+  cron-parser@5.10.7:
     dependencies:
       luxon: 3.7.2
 

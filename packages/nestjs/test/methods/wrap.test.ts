@@ -39,6 +39,7 @@ const on = (include: unknown[], extra: Partial<ResolvedMethods> = {}) =>
       include: include as never,
       exclude: [],
       enhancers: [],
+      minDurationMs: 0,
       ...extra,
     },
     [],

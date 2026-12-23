@@ -648,6 +648,66 @@ describe.skipIf(reason !== undefined)("pg against PostgreSQL 18", () => {
       });
     });
 
+    describe("transactions: false (D-119)", () => {
+      beforeAll(() => {
+        dispose();
+        dispose = installIntegrations(
+          resolved({ integrations: { pg: { transactions: false } } }),
+          diagnostics,
+        );
+      });
+      afterAll(() => {
+        dispose();
+        dispose = installIntegrations(resolved(), diagnostics);
+      });
+
+      it("leaves out transaction control on client, pool and callback, keeps every other statement", async () => {
+        const pool = new pg.Pool(config({ max: 1 }));
+        try {
+          await inParent(async () => {
+            await client.query("BEGIN ISOLATION LEVEL READ COMMITTED");
+            await client.query({ text: "savepoint a" });
+            await client.query("SELECT 1 AS kept");
+            await client.query("RELEASE SAVEPOINT a;");
+            await new Promise<void>((resolve, reject) =>
+              client.query("COMMIT", (e: unknown) =>
+                e ? reject(e) : resolve(),
+              ),
+            );
+            await pool.query("START TRANSACTION");
+            await pool.query(" rollback ");
+            // Two statements: more than transaction control.
+            await client.query("BEGIN; SELECT 2 AS both; COMMIT");
+          });
+        } finally {
+          await pool.end();
+        }
+        expect(spans().map((s) => s.attributes["db.query.text"])).toEqual([
+          "SELECT ? AS kept",
+          "BEGIN; SELECT ? AS both; COMMIT",
+        ]);
+      });
+
+      it("a COMMIT that fails keeps its span, once, with the error", async () => {
+        await client.query(
+          "CREATE TEMP TABLE deferred_fk (id int PRIMARY KEY, up int REFERENCES deferred_fk DEFERRABLE INITIALLY DEFERRED)",
+        );
+        exporter.reset();
+        const { parent } = await inParent(async () => {
+          await client.query("BEGIN");
+          await client.query("INSERT INTO deferred_fk VALUES (1, 2)");
+          await expect(client.query("COMMIT")).rejects.toThrow("foreign key");
+        });
+        const [insert, commit, ...rest] = spans();
+        expect(rest).toEqual([]);
+        expect(insert?.name).toBe("INSERT deferred_fk");
+        expect(commit?.name).toBe("COMMIT");
+        expect(commit?.status.code).toBe(SpanStatusCode.ERROR);
+        expect(commit && durationMs(commit)).toBeGreaterThan(0);
+        expect(commit && parentId(commit)).toBe(parent.spanContext().spanId);
+      });
+    });
+
     describe("rootSpans: true with poolWaitThresholdMillis", () => {
       let restore: () => void;
       beforeAll(() => {
