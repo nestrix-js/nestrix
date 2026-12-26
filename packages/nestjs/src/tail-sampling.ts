@@ -75,6 +75,11 @@ export class TailRegistry<S> {
   private readonly pending = new Map<string, Pending<S>>();
   /** Decided traces: `true` kept, `false` dropped. Late spans follow the decision. */
   private readonly decided = new Map<string, boolean>();
+  /**
+   * Stands at the oldest decided trace once the map is full. A new iterator for every trace would
+   * walk over the places of all those deleted before it, up to thousands.
+   */
+  private oldestDecided: MapIterator<string> | undefined;
   /** Sampled (head) traces in which a span failed before the root ended. */
   private readonly sampledFailed = new Set<string>();
   private bufferedSpans = 0;
@@ -334,6 +339,7 @@ export class TailRegistry<S> {
   clear(): void {
     this.pending.clear();
     this.decided.clear();
+    this.oldestDecided = undefined;
     this.sampledFailed.clear();
     this.bufferedSpans = 0;
     this.totalLogBytes = 0;
@@ -352,7 +358,8 @@ export class TailRegistry<S> {
 
   private decide(traceId: string, keep: boolean): void {
     if (this.decided.size >= this.maxTraces) {
-      const oldest = this.decided.keys().next();
+      this.oldestDecided ??= this.decided.keys();
+      const oldest = this.oldestDecided.next();
       if (!oldest.done) this.decided.delete(oldest.value);
     }
     this.decided.set(traceId, keep);

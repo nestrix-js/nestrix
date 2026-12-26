@@ -25,7 +25,7 @@ import {
   withLocalRoot,
 } from "../errors/exception.js";
 import { SUPPRESS_TRACING_KEY } from "../outbound/rules.js";
-import { isTailRecording, isTailUndecided } from "../tail-sampling.js";
+import { isTailRecording } from "../tail-sampling.js";
 import {
   endNestrixSpan,
   hasIds,
@@ -34,7 +34,7 @@ import {
   startNestrixSpan,
 } from "../trace-limit.js";
 import type { EntryKind } from "./classify.js";
-import { LazySpan } from "./lazy-span.js";
+import { LazySpan, undecidedTraceOf } from "./lazy-span.js";
 import type { MethodClassKind } from "./sink.js";
 import { getMethodCallSink, type MethodCallSink } from "./sink.js";
 
@@ -248,15 +248,6 @@ function underUnsampledParent(sc: SpanContext | undefined): boolean {
   );
 }
 
-/** The trace id of `sc` when its spans are held for an open tail decision (D-100, D-120). */
-function undecidedTraceOf(sc: SpanContext | undefined): string | undefined {
-  return sc !== undefined &&
-    (sc.traceFlags & TraceFlags.SAMPLED) === 0 &&
-    isTailUndecided(sc.traceId)
-    ? sc.traceId
-    : undefined;
-}
-
 /**
  * Builds the wrapper for one method of a class. The wrapper is a concise method, like the
  * original, so it has no `prototype` and is not constructible. It calls the method the prototype
@@ -383,6 +374,7 @@ export function makeWrapper(
         span = new LazySpan(
           TRACER_NAME,
           spanName,
+          SpanKind.INTERNAL,
           attributes,
           active,
           plan.minDurationMs,

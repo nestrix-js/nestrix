@@ -23,6 +23,7 @@ import {
   ATTR_SERVER_ADDRESS,
   ATTR_SERVER_PORT,
 } from "@opentelemetry/semantic-conventions";
+import { LazySpan } from "../methods/lazy-span.js";
 import {
   recordClientError,
   SUPPRESS_TRACING_KEY,
@@ -52,7 +53,10 @@ export function isSuppressed(ctx: Context): boolean {
 
 /** `true` when `ctx` has an active span with a valid span context. */
 export function hasActiveSpan(ctx: Context): boolean {
-  return hasIds(trace.getSpanContext(ctx));
+  const span = trace.getSpan(ctx);
+  // Inside a trace; asking for its context would start it (D-120).
+  if (span instanceof LazySpan && span.pending) return true;
+  return hasIds(span?.spanContext());
 }
 
 /** `db.operation.name` plus the target when known, else the operation, else the system. */
@@ -81,18 +85,33 @@ export function dbAttributes(call: DbCall): Attributes {
   return attributes;
 }
 
-/** Starts a `CLIENT` span for `call` under `parent`. */
+/**
+ * Starts a `CLIENT` span for `call` under `parent`; end it with {@link endDbSpan}. In a trace whose
+ * tail decision is open it is held without a span, as a method call is (D-131).
+ */
 export function startDbSpan(
   call: DbCall,
   parent: Context,
   startTime?: TimeInput,
 ): Span {
+  const name = dbSpanName(call);
+  const attributes = dbAttributes(call);
+  if (startTime === undefined && !isSuppressed(parent)) {
+    const held = LazySpan.undecided(
+      TRACER_NAME,
+      name,
+      SpanKind.CLIENT,
+      attributes,
+      parent,
+    );
+    if (held !== undefined) return held;
+  }
   return startNestrixSpan(
     trace.getTracer(TRACER_NAME),
-    dbSpanName(call),
+    name,
     {
       kind: SpanKind.CLIENT,
-      attributes: dbAttributes(call),
+      attributes,
       ...(startTime === undefined ? {} : { startTime }),
     },
     parent,
@@ -109,7 +128,8 @@ export function endDbSpan(
   endTime?: TimeInput,
 ): void {
   if (error !== undefined && error !== null) recordClientError(span, error);
-  endNestrixSpan(span, endTime);
+  if (span instanceof LazySpan) span.finish();
+  else endNestrixSpan(span, endTime);
 }
 
 /** A port number from a string or number, else `undefined`. */
