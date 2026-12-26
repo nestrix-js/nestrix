@@ -21,7 +21,7 @@ export function DataTableSkeleton({
   const rows = Array.from({ length: rowCount }, (_, i) => `r${i}`);
   return (
     <div
-      className="rounded-lg border border-border"
+      className="rounded-xl border border-border bg-background"
       data-testid="table-skeleton"
       aria-busy="true"
     >

@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
+import { ChevronLeft } from "lucide-react";
 
 import {
   Chip,
@@ -23,7 +24,11 @@ import { Waterfall } from "@/views/trace/waterfall";
 
 function BackLink() {
   return (
-    <Link to="/requests" className="text-sm underline underline-offset-4">
+    <Link
+      to="/requests"
+      className="inline-flex items-center gap-1 text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+    >
+      <ChevronLeft aria-hidden className="size-4" />
       All requests
     </Link>
   );
@@ -132,56 +137,61 @@ export function TracePage({ traceId }: { traceId: string }) {
   const result = resultOf(summary.statusCode, summary.error);
   const started = new Date(summary.startMs).toISOString();
   return (
-    <div className="space-y-4">
-      <header data-testid="trace-header" className="space-y-1">
+    <div className="space-y-5">
+      <header data-testid="trace-header" className="space-y-3">
         <BackLink />
-        <div className="flex flex-wrap items-baseline gap-x-4">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <h2
-            className="break-all text-2xl font-bold tracking-tight"
+            className="break-all text-2xl font-semibold tracking-tight"
             data-testid="trace-title"
           >
             {summary.title}
           </h2>
+          <Chip
+            tone={result.failed ? "worse" : "better"}
+            data-testid="trace-status"
+            className="h-6 px-2.5"
+          >
+            {result.word}
+            {result.code !== undefined && ` ${result.code}`}
+          </Chip>
           <span
             data-testid="trace-duration"
             title="How long the request took"
-            className="text-lg font-semibold tabular-nums"
+            className="ml-auto text-2xl font-semibold tracking-tight tabular-nums"
           >
             {formatDuration(summary.durationMs)}
           </span>
         </div>
-        <p className="text-sm text-muted-foreground">
-          <span
-            data-testid="trace-status"
-            className={
-              result.failed ? "font-semibold text-destructive-text" : undefined
-            }
-          >
-            {result.word}
-            {result.code !== undefined && ` ${result.code}`}
-          </span>
+        <dl className="flex flex-wrap gap-x-6 gap-y-1 text-sm [&_dt]:text-muted-foreground [&>div]:flex [&>div]:gap-1.5">
+          <div>
+            <dt>Time</dt>
+            <dd>
+              <time dateTime={started} title={started}>
+                {formatClockTime(summary.startMs)} (
+                {formatZone(summary.startMs)})
+              </time>
+            </dd>
+          </div>
           {summary.user !== undefined && (
-            <>
-              , <span data-testid="trace-user">{summary.user}</span>
-            </>
+            <div>
+              <dt>User</dt>
+              <dd data-testid="trace-user">{summary.user}</dd>
+            </div>
           )}
-          ,{" "}
-          <time dateTime={started} title={started}>
-            {formatClockTime(summary.startMs)} ({formatZone(summary.startMs)})
-          </time>
           {summary.release !== undefined && (
-            <>
-              , release{" "}
-              <span data-testid="trace-release">{summary.release}</span>
-            </>
+            <div>
+              <dt>Release</dt>
+              <dd data-testid="trace-release">{summary.release}</dd>
+            </div>
           )}
           {summary.service !== undefined && (
-            <>
-              , service{" "}
-              <span data-testid="trace-service">{summary.service}</span>
-            </>
+            <div>
+              <dt>Service</dt>
+              <dd data-testid="trace-service">{summary.service}</dd>
+            </div>
           )}
-        </p>
+        </dl>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
           <TraceId id={trace.traceId} />
           <span data-testid="trace-span-count">

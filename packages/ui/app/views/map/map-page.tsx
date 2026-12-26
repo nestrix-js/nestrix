@@ -113,7 +113,7 @@ const HEALTH_DOT: Record<Health, string> = {
   idle: "bg-muted-foreground",
 };
 
-const NODE_W = 160;
+const NODE_W = 196;
 const NODE_H = 52;
 
 const thousands = (n: number) => n.toLocaleString("en");
@@ -444,7 +444,7 @@ export function MapPage() {
               />
             </KpiStrip>
 
-            <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+            <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
               <Section
                 testId="card-graph"
                 title="Call graph"
@@ -598,7 +598,7 @@ export function MapPage() {
                               "fill-foreground",
                             )}
                           >
-                            {truncate(n.name, 17)}
+                            {truncate(n.name, 21)}
                           </text>
                           <text
                             x={36}

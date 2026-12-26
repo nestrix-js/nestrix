@@ -422,7 +422,7 @@ for (const scheme of ["dark", "light"] as const) {
       () => getComputedStyle(document.body).backgroundColor,
     );
     expect(background).toBe(
-      scheme === "dark" ? "oklch(0.145 0 0)" : "oklch(1 0 0)",
+      scheme === "dark" ? "oklch(0.175 0.024 262)" : "oklch(0.972 0.006 258)",
     );
     await page.screenshot({
       path: `${SHOTS}/route-detail-${scheme}.png`,

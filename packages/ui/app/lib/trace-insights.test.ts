@@ -96,6 +96,14 @@ describe("firstFailure", () => {
       attributes: {},
     }) as unknown as SpanRecord;
 
+  it("names the span inside when the request around it ended a moment earlier", () => {
+    const found = firstFailure([
+      span("a", undefined, 0, 22.6, "error", "outer"),
+      span("b", "a", 1, 22, "error", "inner"),
+    ]);
+    expect(found?.span.spanId).toBe("b");
+  });
+
   it("takes the failed span that ended first, not the root around it", () => {
     const found = firstFailure([
       span("a", undefined, 0, 100, "error", "outer"),

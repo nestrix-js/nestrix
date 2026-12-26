@@ -331,6 +331,7 @@ function RuleFormPanel({
             <FormField
               id="alert-route"
               label="Route (optional, empty for the whole service)"
+              hint="The path without the method, such as /orders/:id. It covers every method of that path."
               error={errorOf("route")}
             >
               {(p) => (
@@ -585,7 +586,7 @@ function RuleCard({
     <li
       data-testid="alert-rule"
       data-state={state.key}
-      className="space-y-3 rounded-lg border border-border p-4"
+      className="space-y-3 rounded-xl border border-border bg-background p-4"
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0 space-y-1">

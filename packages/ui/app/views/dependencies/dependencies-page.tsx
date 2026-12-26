@@ -137,7 +137,7 @@ function HealthCard({
     <div
       data-testid="dependency-card"
       data-health={health}
-      className="flex min-w-0 flex-col gap-3 rounded-lg border border-border p-4"
+      className="flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-background p-4"
     >
       <div className="flex items-start justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">

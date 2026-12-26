@@ -62,7 +62,7 @@ export function StatTile({
     <div
       data-testid={testId}
       data-delta={unknown ? "unknown" : undefined}
-      className="flex min-w-0 flex-col gap-1 rounded-lg border border-border p-4"
+      className="flex min-w-0 flex-col gap-1 p-4 shadow-[0_0_0_1px_var(--border)]"
     >
       <div className="flex items-center justify-between gap-2">
         <span
@@ -76,7 +76,10 @@ export function StatTile({
         )}
       </div>
       <div className="flex items-baseline gap-1.5">
-        <span data-testid="kpi-value" className="text-2xl font-semibold">
+        <span
+          data-testid="kpi-value"
+          className="text-2xl font-semibold tracking-tight tabular-nums"
+        >
           {value}
           {/* A percent sign belongs to the number ("1.9%"); a unit of its own ("286 ms") does not. */}
           {unit === "%" ? "%" : null}
@@ -113,7 +116,10 @@ const columnClass = {
   5: "lg:grid-cols-5",
 } as const;
 
-/** The row of `StatTile`s at the top of a page: 2 columns on a phone, `columns` on a wide screen. */
+/**
+ * The row of `StatTile`s at the top of a page, one panel with a hairline between the figures:
+ * 2 columns on a phone, `columns` on a wide screen.
+ */
 export function KpiStrip({
   children,
   columns = 4,
@@ -126,7 +132,11 @@ export function KpiStrip({
   return (
     <div
       data-testid="kpi-strip"
-      className={cn("grid grid-cols-2 gap-4", columnClass[columns], className)}
+      className={cn(
+        "grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-border bg-background",
+        columnClass[columns],
+        className,
+      )}
     >
       {children}
     </div>

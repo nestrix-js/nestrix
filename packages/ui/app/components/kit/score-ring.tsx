@@ -42,16 +42,19 @@ export function ScoreRing({
           stroke="var(--muted)"
           strokeWidth="10"
         />
-        <circle
-          cx="56"
-          cy="56"
-          r={r}
-          fill="none"
-          stroke={`var(${color})`}
-          strokeWidth="10"
-          strokeLinecap="round"
-          strokeDasharray={ringDasharray(score / 100, r)}
-        />
+        {/* An empty arc would still draw its round cap: a dot. */}
+        {score > 0 && (
+          <circle
+            cx="56"
+            cy="56"
+            r={r}
+            fill="none"
+            stroke={`var(${color})`}
+            strokeWidth="10"
+            strokeLinecap="round"
+            strokeDasharray={ringDasharray(score / 100, r)}
+          />
+        )}
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center">
         <span

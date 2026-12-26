@@ -16,6 +16,7 @@ const assetPackages = [
   "tw-animate-css",
   "uplot",
   "@fontsource-variable/geist-mono",
+  "@fontsource-variable/instrument-sans",
 ];
 
 const SHADCN_NOTICE = `shadcn/ui (copied components under app/components/ui)

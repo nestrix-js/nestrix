@@ -212,7 +212,7 @@ export function LogsPage() {
         <>
           <ol
             data-testid="logs-list"
-            className="divide-y divide-border rounded-lg border border-border font-mono text-xs"
+            className="divide-y divide-border rounded-xl border border-border bg-background font-mono text-xs"
           >
             {items.map((line) => (
               <LogRow key={line.id} line={line} />

@@ -28,6 +28,7 @@ import {
   type Fetched,
   get,
   headerProblems,
+  needTokenCsp,
   TOKEN,
 } from "./dashboard-fixture.js";
 import {
@@ -506,7 +507,7 @@ describe.each(ADAPTERS)("dashboard security on %s", (adapter) => {
     expect(page.text).toContain("startup link");
     expect(page.text).not.toContain("<script");
     expect(page.text).not.toContain(getProcessStartupToken().token);
-    expect(headerProblems(page)).toEqual([]);
+    expect(headerProblems(page, "no-store", needTokenCsp(page))).toEqual([]);
     for (const path of [
       "meta",
       "traces",
@@ -986,7 +987,7 @@ describe.each(ADAPTERS)("dashboard security on %s", (adapter) => {
     const auto = await boot(adapter, AUTO);
     const page = await get(`${auto.baseUrl}${PATH}/`);
     expect(page.status).toBe(403);
-    expect(headerProblems(page)).toEqual([]);
+    expect(headerProblems(page, "no-store", needTokenCsp(page))).toEqual([]);
   });
 
   it("no inline executable script: the config block is application/json and every other script is an external same-origin file", async () => {

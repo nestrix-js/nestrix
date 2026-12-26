@@ -66,8 +66,21 @@ export function repeatedQueries(
 }
 
 /**
- * The failed span that ended first: where the failure started, since the spans around it end
- * after it. A tie goes to the deeper span.
+ * The failed spans with no failed span inside them: where a failure started. The failed spans
+ * around them only passed it on.
+ */
+export function failureOrigins(
+  spans: readonly SpanRecord[],
+): readonly SpanRecord[] {
+  const failed = spans.filter(isErrorSpan);
+  const around = new Set(failed.map((s) => s.parentSpanId));
+  return failed.filter((s) => !around.has(s.spanId));
+}
+
+/**
+ * The failed span the failure started in, the first to end when there are several. Not simply the
+ * first failed span to end: the clocks of a request and of its spans can differ by a fraction of
+ * a millisecond, which would name the request itself.
  */
 export function firstFailure(
   spans: readonly SpanRecord[],
@@ -84,9 +97,9 @@ export function firstFailure(
     return seen.size;
   };
   const end = (s: SpanRecord) => s.startTimeUnixMs + s.durationMs;
-  const span = spans
-    .filter(isErrorSpan)
-    .sort((a, b) => end(a) - end(b) || depth(b) - depth(a))[0];
+  const span = [...failureOrigins(spans)].sort(
+    (a, b) => end(a) - end(b) || depth(b) - depth(a),
+  )[0];
   if (!span) return undefined;
   const thrown = span.events.find((e) => e.name === "exception")?.attributes?.[
     "exception.message"

@@ -57,7 +57,7 @@ export function TimeSummary({
             aria-label={categories
               .map((c) => `${CATEGORY_LABELS[c.category]} ${pctText(c.pct)}`)
               .join(", ")}
-            className="flex h-4 w-full gap-px overflow-hidden rounded-md bg-muted"
+            className="flex h-6 w-full gap-0.5 overflow-hidden rounded-md bg-muted"
           >
             {categories.map((c) => (
               <div

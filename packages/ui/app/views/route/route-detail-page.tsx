@@ -175,7 +175,7 @@ export function RouteDetailPage() {
         <Breadcrumb label="no route" />
         <div
           data-testid="no-route"
-          className="space-y-2 rounded-lg border border-border p-6 text-center"
+          className="space-y-2 rounded-xl border border-border bg-background p-6 text-center"
         >
           <p className="font-medium">No route selected.</p>
           <p className="text-sm text-muted-foreground">

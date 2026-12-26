@@ -6,7 +6,7 @@ export function SkeletonStatTile() {
   return (
     <div
       aria-hidden
-      className="flex flex-col gap-2 rounded-lg border border-border p-4"
+      className="flex flex-col gap-2 p-4 shadow-[0_0_0_1px_var(--border)]"
     >
       <Skeleton className="h-3 w-20" />
       <Skeleton className="h-7 w-24" />
@@ -27,7 +27,10 @@ export function SkeletonKpiStrip({
     <div
       data-testid="skeleton-kpis"
       aria-busy="true"
-      className={cn("grid grid-cols-2 gap-4 lg:grid-cols-4", className)}
+      className={cn(
+        "grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-border bg-background lg:grid-cols-4",
+        className,
+      )}
     >
       {Array.from({ length: count }, (_, i) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: placeholders have no identity
@@ -49,7 +52,10 @@ export function SkeletonChart({
     <div
       data-testid="skeleton-chart"
       aria-busy="true"
-      className={cn("space-y-3 rounded-lg border border-border p-4", className)}
+      className={cn(
+        "space-y-3 rounded-xl border border-border bg-background p-4",
+        className,
+      )}
     >
       <Skeleton className="h-4 w-40" />
       <Skeleton className={cn("w-full", heightClass)} />
@@ -69,7 +75,10 @@ export function SkeletonList({
     <div
       data-testid="skeleton-list"
       aria-busy="true"
-      className={cn("space-y-3 rounded-lg border border-border p-4", className)}
+      className={cn(
+        "space-y-3 rounded-xl border border-border bg-background p-4",
+        className,
+      )}
     >
       <Skeleton className="h-4 w-32" />
       {Array.from({ length: rows }, (_, i) => (

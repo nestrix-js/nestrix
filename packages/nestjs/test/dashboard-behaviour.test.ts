@@ -32,6 +32,7 @@ import {
   HostController,
   headerProblems,
   hostFilter,
+  needTokenCsp,
   TOKEN,
   waitFor,
 } from "./dashboard-fixture.js";
@@ -199,7 +200,7 @@ describe.each(ADAPTERS)("%s", (adapter) => {
     expect(page.headers.get("content-type")).toBe("text/html; charset=utf-8");
     expect(page.text).toContain("startup link");
     expect(page.text).not.toContain("<script");
-    expect(headerProblems(page)).toEqual([]);
+    expect(headerProblems(page, "no-store", needTokenCsp(page))).toEqual([]);
     const api = await get(`${base}/_nestrix/api/v1/meta`);
     expect(api.status).toBe(403);
     expect((api.json() as { error: { code: string } }).error.code).toBe(

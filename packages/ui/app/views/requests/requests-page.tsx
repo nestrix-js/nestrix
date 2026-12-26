@@ -179,7 +179,7 @@ export function RequestsPage() {
     <div
       id="more-filters"
       data-testid="more-filters"
-      className="space-y-4 rounded-lg border border-border p-3"
+      className="space-y-4 rounded-xl border border-border bg-background p-3"
     >
       <div className="flex flex-wrap items-center gap-2">
         <DataTableFacetedFilter

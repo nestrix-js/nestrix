@@ -3,9 +3,10 @@
  * password is configured. No script, no inline style (CSP `LOGIN_CSP`); one stylesheet at
  * `LOGIN_CSS_PATH`. Every dynamic string is a constant chosen here, never request input.
  *
- * The look follows the dashboard's tokens (`packages/ui/app/styles.css`): the same neutral
- * palette, red for errors and amber for cautions, light and dark by `prefers-color-scheme`,
- * the same system font. The CSP allows no images or fonts, so the mark is inline SVG.
+ * The look follows the dashboard's tokens (`packages/ui/app/styles.css`): a card in
+ * the same dark frame, blue for the action, red for errors and amber for cautions, light and dark
+ * by `prefers-color-scheme`. The CSP allows no images or fonts, so the mark is inline SVG and the
+ * text is in the system's font.
  */
 export const LOGIN_PATH = "/login";
 export const LOGOUT_PATH = "/logout";
@@ -16,16 +17,15 @@ export const OIDC_START_PATH = "/login/oidc";
 export const PASSWORD_NOT_SET_MESSAGE =
   "The Nestrix dashboard and query API are disabled because NESTRIX_ADMIN_PASSWORD is not set. Set it (at least 12 characters), or configure single sign-on (NESTRIX_OIDC_ISSUER), and restart the server. Trace ingest at /v1/traces is not affected.";
 
-export const LOGIN_CSS = `:root{color-scheme:light dark;--background:oklch(1 0 0);--foreground:oklch(.145 0 0);--card:oklch(1 0 0);--muted:oklch(.97 0 0);--muted-foreground:oklch(.45 0 0);--border:oklch(.922 0 0);--primary:oklch(.205 0 0);--primary-foreground:oklch(.985 0 0);--destructive:oklch(.577 .245 27.325);--destructive-text:oklch(.5 .21 27);--warning:oklch(.7 .16 70);--warning-text:oklch(.5 .12 65);--focus:oklch(.55 .2 260);--info:oklch(.5 .17 260);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-@media (prefers-color-scheme:dark){:root{--background:oklch(.145 0 0);--foreground:oklch(.985 0 0);--card:oklch(.18 0 0);--muted:oklch(.269 0 0);--muted-foreground:oklch(.708 0 0);--border:oklch(1 0 0 / 10%);--primary:oklch(.922 0 0);--primary-foreground:oklch(.205 0 0);--destructive-text:oklch(.7 .19 25);--warning:oklch(.8 .15 80);--warning-text:oklch(.8 .15 80);--focus:oklch(.72 .15 255);--info:oklch(.76 .12 255)}}
+export const LOGIN_CSS = `:root{color-scheme:light dark;--frame:oklch(.235 .058 262);--background:oklch(1 0 0);--foreground:oklch(.21 .035 262);--card:oklch(1 0 0);--muted-foreground:oklch(.47 .03 260);--border:oklch(.87 .015 258);--primary:#1d6fe0;--primary-foreground:oklch(1 0 0);--destructive:oklch(.577 .245 27.325);--destructive-text:oklch(.5 .21 27);--warning:oklch(.7 .16 70);--warning-text:oklch(.5 .12 65);--focus:oklch(.55 .2 260);--info:oklch(.5 .17 260);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+@media (prefers-color-scheme:dark){:root{--frame:oklch(.135 .022 262);--background:oklch(.175 .024 262);--foreground:oklch(.965 .008 258);--card:oklch(.21 .027 262);--muted-foreground:oklch(.74 .025 258);--border:oklch(.8 .06 258 / 24%);--primary:#5aa2ff;--primary-foreground:oklch(.17 .03 262);--destructive-text:oklch(.7 .19 25);--warning:oklch(.8 .15 80);--warning-text:oklch(.8 .15 80);--focus:oklch(.72 .15 255);--info:oklch(.76 .12 255)}}
 *{box-sizing:border-box}
-body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:1rem;background:var(--background);color:var(--foreground);-webkit-font-smoothing:antialiased}
-main{width:min(24rem,100%);background:var(--card);border:1px solid var(--border);border-radius:.75rem;padding:2rem 1.75rem;box-shadow:0 1px 2px oklch(0 0 0 / 6%),0 8px 24px oklch(0 0 0 / 6%)}
-.brand{display:flex;align-items:center;gap:.5rem;margin:0 0 1.5rem}
-.mark{width:1.25rem;height:1.25rem;flex:none}
-.mark .inner{fill:#1d6fe0}
-@media (prefers-color-scheme:dark){.mark .inner{fill:#5aa2ff}}
-h1{font-size:1rem;font-weight:600;letter-spacing:-.01em;margin:0}
+body{margin:0;min-height:100vh;display:flex;flex-direction:column;gap:1.5rem;align-items:center;justify-content:center;padding:1rem;background:var(--frame);color:var(--foreground);-webkit-font-smoothing:antialiased}
+main{width:min(24rem,100%);background:var(--card);border-radius:1rem;padding:2rem}
+.brand{display:flex;align-items:center;gap:.6rem;color:#fff}
+.mark{width:1.75rem;height:1.75rem;flex:none}
+.mark .inner{fill:#5aa2ff}
+h1{font-size:1.25rem;font-weight:600;letter-spacing:-.01em;margin:0}
 h2{font-size:1.25rem;font-weight:600;letter-spacing:-.01em;margin:0 0 .25rem}
 .lead{margin:0 0 1.25rem;color:var(--muted-foreground)}
 form{display:flex;flex-direction:column;gap:.75rem}
@@ -65,8 +65,8 @@ function page(title: string, body: string, head = ""): string {
 <link rel="stylesheet" href="${LOGIN_CSS_PATH}">
 ${head}</head>
 <body>
-<main>
 <div class="brand">${MARK}<h1>Nestrix</h1></div>
+<main>
 ${body}
 </main>
 </body>

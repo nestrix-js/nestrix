@@ -175,7 +175,7 @@ export function MetricsPage() {
     <div data-testid="metrics-page" className="space-y-4">
       <PageHeader
         title="Metrics"
-        description={`${data?.metrics.some((m) => m.app) ? "Runtime and application" : "Runtime"} metrics over time, across replicas. Click a chart, or drag across it, to open the requests from that time.`}
+        description={`${data?.metrics.some((m) => m.app) ? "Runtime and application" : "Runtime"} metrics over time, across replicas. Click a chart, or drag across it, to open the requests from that time`}
         source={SOURCE}
         controls={
           custom ? (
@@ -486,7 +486,7 @@ function MetricPanel({
       testId={`metric-panel-${definition.name}`}
       title={title}
       description={description}
-      source={definition.app ? APP_SOURCE : SOURCE}
+      source={definition.app ? APP_SOURCE : ""}
       actions={
         groupKeys.length > 0 ? (
           <Select

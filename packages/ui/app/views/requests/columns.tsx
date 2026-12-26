@@ -65,7 +65,12 @@ const buildColumns = (maxDurationMs: number) =>
                 className="max-w-[22rem] truncate font-mono font-medium underline-offset-4 hover:underline"
                 title={traceId}
               >
-                {method ? `${method} ${info.getValue()}` : info.getValue()}
+                {method && (
+                  <span className="font-normal text-muted-foreground">
+                    {method}{" "}
+                  </span>
+                )}
+                {info.getValue()}
               </Link>
               {hasJob ? (
                 <Chip

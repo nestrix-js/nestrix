@@ -21,7 +21,7 @@ function Banner({
       role="status"
       data-testid={testId}
       className={cn(
-        "flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3",
+        "flex flex-wrap items-center justify-between gap-3 rounded-xl border p-4",
         tone,
       )}
     >
@@ -48,7 +48,7 @@ export function FailedBanner({
   return (
     <Banner
       testId="failed-banner"
-      tone="border-destructive/50 bg-destructive/10"
+      tone="border-destructive/40 bg-destructive/8"
       title={
         spanName === undefined
           ? "This request failed"
@@ -88,7 +88,7 @@ export function RepeatedBanner({
   return (
     <Banner
       testId="repeated-banner"
-      tone="border-warning/50 bg-warning/10"
+      tone="border-warning/50 bg-warning/12"
       title={`The same query ran ${query.count} times and took ${formatDuration(query.totalMs)}${of}`}
       action={
         <Button
