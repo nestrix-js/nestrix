@@ -38,6 +38,8 @@ export interface RedactionCounters {
 
 export interface RedactingExporterOptions {
   scrub: ((span: RedactableSpan) => void) | undefined;
+  /** Whether `scrub` can change an attribute of this name; absent: any. */
+  scrubs?: ((name: string) => boolean) | undefined;
   redact: RedactHook | undefined;
   counters: RedactionCounters;
   /** Marks the traces that lost spans, after redaction so that no hook removes the mark. */
@@ -75,6 +77,10 @@ function applyRedaction(
 ): ReadableSpan[] {
   const out: ReadableSpan[] = [];
   for (const span of spans) {
+    if (options.redact === undefined && isClean(span, options.scrubs)) {
+      out.push(span);
+      continue;
+    }
     const result = redactSpan(span, options);
     if (result.outcome === "fail") {
       // Fail closed: a span whose redaction did not finish is not exported.
@@ -96,6 +102,23 @@ function applyRedaction(
     }
   }
   return out;
+}
+
+/**
+ * Most spans (a method, a query): nothing in it for the scrub step to change, and no value that
+ * `redactSpan` would leave out.
+ */
+function isClean(
+  span: ReadableSpan,
+  scrubs: RedactingExporterOptions["scrubs"],
+): boolean {
+  if (scrubs === undefined || span.events.length + span.links.length > 0) {
+    return false;
+  }
+  for (const name in span.attributes) {
+    if (typeof span.attributes[name] === "object" || scrubs(name)) return false;
+  }
+  return true;
 }
 
 /**

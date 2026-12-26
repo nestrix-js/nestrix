@@ -15,6 +15,10 @@ export { startMetrics } from "./metrics/index.js";
 export { instanceIdentity } from "./otel/resource.js";
 export { setupTelemetry } from "./otel/setup.js";
 export { installOutbound } from "./outbound/index.js";
-export { buildRedactedQueryKeys, scrubSpanAttributes } from "./privacy.js";
+export {
+  buildRedactedQueryKeys,
+  isScrubbedName,
+  scrubSpanAttributes,
+} from "./privacy.js";
 export { installProcessErrorMonitor } from "./process-errors.js";
 export { RemoteProfilerPoller } from "./profiler/remote.js";

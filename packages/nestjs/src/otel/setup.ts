@@ -7,11 +7,18 @@
  * and accepts its answer. `false` means something else owns the provider; Nestrix then
  * builds nothing more and its instrumentation reports through the host's SDK.
  */
-import { context, propagation, type Tracer, trace } from "@opentelemetry/api";
+import {
+  context,
+  propagation,
+  SamplingDecision,
+  TraceFlags,
+  type Tracer,
+  trace,
+} from "@opentelemetry/api";
 import { AsyncLocalStorageContextManager } from "@opentelemetry/context-async-hooks";
 import { W3CTraceContextPropagator } from "@opentelemetry/core";
 import {
-  ParentBasedSampler,
+  type Sampler,
   type SpanProcessor,
   TraceIdRatioBasedSampler,
   TracerProvider,
@@ -26,6 +33,7 @@ import { getOrCreateStore, type TraceStore } from "../store/store.js";
 import { installTailRegistry, TailRegistry } from "../tail-sampling.js";
 import {
   DEFAULT_MAX_SPANS_PER_TRACE,
+  hasIds,
   installTraceSpanCounter,
   TraceSpanCounter,
 } from "../trace-limit.js";
@@ -91,6 +99,28 @@ let owned: Owned | undefined;
  * replaces the proxy), and costs one more try and one more line.
  */
 let lostTo: unknown;
+
+/**
+ * The SDK's `ParentBasedSampler` with its defaults: a child follows its parent, `root` decides on the
+ * rest. The SDK's checks every digit of the parent's ids again for every span.
+ */
+function createParentBasedSampler(root: Sampler): Sampler {
+  return {
+    shouldSample(ctx, traceId, name, kind, attributes, links) {
+      const parent = trace.getSpanContext(ctx);
+      if (!hasIds(parent)) {
+        return root.shouldSample(ctx, traceId, name, kind, attributes, links);
+      }
+      return {
+        decision:
+          (parent.traceFlags & TraceFlags.SAMPLED) !== 0
+            ? SamplingDecision.RECORD_AND_SAMPLED
+            : SamplingDecision.NOT_RECORD,
+      };
+    },
+    toString: () => `ParentBased{root=${String(root)}}`,
+  };
+}
 
 /**
  * The SDK builds a string key at every `getTracer()`, which instrumentation calls for every span.
@@ -280,9 +310,9 @@ function setup(
       "OTEL_RESOURCE_ATTRIBUTES is malformed and was ignored as a whole (expected key=value pairs separated by commas, with ',' and '=' percent-encoded).",
     ),
   );
-  const parentBased = new ParentBasedSampler({
-    root: new TraceIdRatioBasedSampler(config.sampleRate),
-  });
+  const parentBased = createParentBasedSampler(
+    new TraceIdRatioBasedSampler(config.sampleRate),
+  );
   // D-100: below rate 1, unsampled new roots are recorded and decided when their root ends
   // (tail-sampling.ts); the sampling processor writes the keep probability on every local root.
   const rules = tailRulesOf(config);

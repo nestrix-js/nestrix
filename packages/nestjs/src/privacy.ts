@@ -485,6 +485,16 @@ export function scrubSpanAttributes(
   }
 }
 
+/** Whether {@link scrubSpanAttributes} can change an attribute of this name. */
+export function isScrubbedName(name: string): boolean {
+  return (
+    name === "url.query" ||
+    name === "url.full" ||
+    name.startsWith(REQUEST_HEADER_PREFIX) ||
+    name.startsWith(RESPONSE_HEADER_PREFIX)
+  );
+}
+
 /** The rule of {@link scrubSpanAttributes} on one attribute map. Throws only if the map cannot be walked. */
 function scrubAttributeMap(
   attributes: Record<string, unknown>,
