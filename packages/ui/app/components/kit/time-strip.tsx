@@ -1,8 +1,8 @@
-import type { TimeByKind, TimeKind } from "@nestrix-js/protocol";
+import type { TimeByKind } from "@nestrix-js/protocol";
 
 import { Link } from "@tanstack/react-router";
 
-import { CATEGORY_BG } from "@/components/kit/category-style";
+import { CATEGORY_BG, CATEGORY_KIND } from "@/components/kit/category-style";
 import {
   CATEGORIES,
   CATEGORY_LABELS,
@@ -10,22 +10,13 @@ import {
 } from "@/lib/trace-time";
 import { cn } from "@/lib/utils";
 
-const KIND: Record<TimeCategory, TimeKind> = {
-  database: "db",
-  cache: "redis",
-  http: "http-out",
-  messaging: "messaging",
-  code: "app",
-  other: "other",
-};
-
 /** The categories with time in `times`, in display order, with their share (0 to 1). */
 export function timeParts(
   times: TimeByKind | undefined,
 ): { category: TimeCategory; share: number }[] {
   const parts = CATEGORIES.map((category) => ({
     category,
-    ms: Math.max(0, times?.[KIND[category]] ?? 0),
+    ms: Math.max(0, times?.[CATEGORY_KIND[category]] ?? 0),
   })).filter((p) => p.ms > 0);
   const total = parts.reduce((sum, p) => sum + p.ms, 0);
   return parts.map((p) => ({ category: p.category, share: p.ms / total }));

@@ -3,6 +3,7 @@ import type {
   RouteExplainResponse,
 } from "@nestrix-js/protocol";
 import { describe, expect, it } from "vitest";
+import { CATEGORY_BG } from "@/components/kit/category-style";
 
 import {
   barWidth,
@@ -209,7 +210,7 @@ describe("kindSegments and barWidth", () => {
     const after = kindSegments(kinds, "after");
     expect(after.total).toBe(398);
     expect(after.segments).toHaveLength(3);
-    expect(after.segments[0]?.color).toBe("--chart-1");
+    expect(after.segments[0]?.bg).toBe(CATEGORY_BG.database);
   });
   it("has no segments without time", () => {
     expect(kindSegments([], "after")).toEqual({ total: 0, segments: [] });

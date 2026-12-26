@@ -26,8 +26,8 @@ describe("summarizeDropped", () => {
     expect(s?.server).toBe(4);
     expect(s?.kinds).toEqual([
       { key: "db", label: "Database", count: 4 },
-      { key: "redis", label: "Redis", count: 2 },
-      { key: "other", label: "Other", count: 1 },
+      { key: "redis", label: "Cache", count: 2 },
+      { key: "other", label: "Framework and other", count: 1 },
       { key: "mystery", label: "mystery", count: 1 },
     ]);
   });

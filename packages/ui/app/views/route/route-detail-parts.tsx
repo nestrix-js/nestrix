@@ -10,6 +10,7 @@ import type {
 import { Link } from "@tanstack/react-router";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import type { ReactNode } from "react";
+import { TIME_KINDS } from "@/components/kit/category-style";
 import { Delta } from "@/components/kit/delta";
 import { Section } from "@/components/kit/section";
 import { Badge } from "@/components/ui/badge";
@@ -23,7 +24,6 @@ import {
 } from "@/components/ui/table";
 import { formatDuration, formatRelative } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { TIME_KINDS } from "@/views/overview/overview-format";
 import {
   barWidth,
   callsTone,
@@ -246,7 +246,7 @@ export function KindsCard({
                     .map((s) => `${s.label} ${formatDuration(s.ms)}`)
                     .join(", ") || "no time"
                 }`}
-                className="flex h-6 overflow-hidden rounded-md bg-muted"
+                className="flex h-6 gap-0.5 overflow-hidden rounded-md bg-muted"
                 style={{ width: `${barWidth(b.total, max)}%` }}
               >
                 {b.segments.map((s) => (
@@ -254,10 +254,8 @@ export function KindsCard({
                     key={s.key}
                     data-kind={s.key}
                     title={`${s.label}: ${formatDuration(s.ms)}`}
-                    style={{
-                      width: `${s.fraction * 100}%`,
-                      background: `var(${s.color})`,
-                    }}
+                    className={s.bg}
+                    style={{ width: `${s.fraction * 100}%` }}
                   />
                 ))}
               </div>
@@ -272,8 +270,7 @@ export function KindsCard({
               >
                 <span className="flex items-center gap-2">
                   <span
-                    className="size-2.5 rounded-sm"
-                    style={{ background: `var(${TIME_KINDS[k.key].color})` }}
+                    className={cn("size-2.5 rounded-sm", TIME_KINDS[k.key].bg)}
                     aria-hidden
                   />
                   {TIME_KINDS[k.key].label}
@@ -703,9 +700,9 @@ export function SlowestCard({
                           <span
                             key={k.key}
                             data-kind={k.key}
+                            className={TIME_KINDS[k.key].bg}
                             style={{
                               width: `${total > 0 ? (k.ms / total) * 100 : 0}%`,
-                              background: `var(${TIME_KINDS[k.key].color})`,
                             }}
                           />
                         ))}

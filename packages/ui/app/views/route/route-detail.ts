@@ -6,6 +6,7 @@ import type {
   RouteExplainResponse,
   RouteStats,
 } from "@nestrix-js/protocol";
+import { TIME_KINDS } from "@/components/kit/category-style";
 
 import type { Tone } from "@/components/kit/format";
 import type { QueryParams } from "@/lib/api";
@@ -16,7 +17,6 @@ import {
   formatPoints,
   formatRate,
   relativeChange,
-  TIME_KINDS,
   toneOf,
 } from "@/views/overview/overview-format";
 import { formatDeltaMs } from "@/views/routes/route-insights";
@@ -326,7 +326,7 @@ export function releaseKpis(data: RouteExplainResponse): RouteKpi[] {
 export interface KindSegment {
   key: ExplainKindRow["key"];
   label: string;
-  color: string;
+  bg: string;
   ms: number;
   /** Share of this bar, 0 to 1. */
   fraction: number;
@@ -347,7 +347,7 @@ export function kindSegments(
       .map((k) => ({
         key: k.key,
         label: TIME_KINDS[k.key].label,
-        color: TIME_KINDS[k.key].color,
+        bg: TIME_KINDS[k.key].bg,
         ms: ms(k),
         fraction: total > 0 ? ms(k) / total : 0,
       })),

@@ -48,7 +48,7 @@ export function FailedBanner({
   return (
     <Banner
       testId="failed-banner"
-      tone="border-destructive/40 bg-destructive/8"
+      tone="border-destructive/40 bg-[color-mix(in_oklab,var(--destructive)_7%,var(--background))]"
       title={
         spanName === undefined
           ? "This request failed"
@@ -88,7 +88,7 @@ export function RepeatedBanner({
   return (
     <Banner
       testId="repeated-banner"
-      tone="border-warning/50 bg-warning/12"
+      tone="border-warning/50 bg-[color-mix(in_oklab,var(--warning)_12%,var(--background))]"
       title={`The same query ran ${query.count} times and took ${formatDuration(query.totalMs)}${of}`}
       action={
         <Button

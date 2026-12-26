@@ -1,6 +1,6 @@
 import type { DroppedSpans } from "@nestrix-js/protocol";
 
-import { TIME_KINDS } from "@/views/overview/overview-format";
+import { TIME_KINDS } from "@/components/kit/category-style";
 
 /** Where the `maxSpansPerTrace` option is documented (the README's Options section). */
 export const MAX_SPANS_DOCS_URL =

@@ -71,22 +71,6 @@ export function formatErrorPercent(rate: number): string {
   return twoDigits(percent);
 }
 
-export const TIME_KINDS: Record<
-  OverviewTimeShare["key"],
-  {
-    label: string /** The legend's wording; `label` is its tooltip. */;
-    short: string;
-    color: string;
-  }
-> = {
-  db: { label: "Database", short: "Database", color: "--chart-1" },
-  "http-out": { label: "Outgoing HTTP", short: "HTTP out", color: "--chart-3" },
-  redis: { label: "Redis", short: "Redis", color: "--chart-5" },
-  messaging: { label: "Messaging", short: "Messaging", color: "--chart-4" },
-  app: { label: "App code (Nest)", short: "App code", color: "--chart-2" },
-  other: { label: "Other", short: "Other", color: "--muted-foreground" },
-};
-
 /** Where an insight leads: the target view's path and its search params. */
 export function insightHref(link: InsightLink): string {
   const path: Record<InsightLink["view"], string> = {
