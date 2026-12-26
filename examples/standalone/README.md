@@ -1,7 +1,7 @@
 # Standalone server example: several services, several replicas
 
 `docker-compose.yml` runs PostgreSQL, the published Nestrix server image
-(`ghcr.io/nestrix-js/nestrix-server:0.6.0@sha256:c9fb43475334430c5bdd30e9302a9009abe12951932380c3951a6483d96822f6`) and two NestJS services from `examples/jaeger`:
+(`ghcr.io/nestrix-js/nestrix-server:0.14.0@sha256:e111be56c6eb373bf0d9501835c71398aa8eb5423349903fbc7aeddf8cff5731`) and two NestJS services from `examples/jaeger`:
 `service-a` calls `service-b`, and `service-b` runs as two replicas. Each service has only
 `OTEL_EXPORTER_OTLP_ENDPOINT=http://nestrix-server:4318`; the code has no Nestrix setting beyond
 `NestrixModule.forRoot({ serviceName })`.
@@ -43,9 +43,7 @@ Both replicas of `service-b` are there: pick the service, then one instance, "On
 instance", or an aggregation across replicas. Click a chart (or drag across it) to open the requests
 from those minutes, and open a trace to follow its "Metrics around this time" link.
 
-The override builds the server from this checkout, because the image pinned in `docker-compose.yml`
-is from before the metrics receiver (remove the `build` and `image` lines from the override once the
-pin moves to a release that has it). Without the override the server answers `404` for
+Without the override the server answers `404` for
 `/v1/metrics`, the services log one line saying so and keep sending traces, and the dashboard has no
 Metrics page. The services export metrics because `@opentelemetry/sdk-metrics` and
 `@opentelemetry/exporter-metrics-otlp-http` are installed next to `@nestrix-js/nestjs` (they are optional
@@ -80,7 +78,7 @@ the endpoint and an ingest key:
 ```yaml
 services:
   nestrix-server:
-    image: ghcr.io/nestrix-js/nestrix-server:0.6.0@sha256:c9fb43475334430c5bdd30e9302a9009abe12951932380c3951a6483d96822f6
+    image: ghcr.io/nestrix-js/nestrix-server:0.14.0@sha256:e111be56c6eb373bf0d9501835c71398aa8eb5423349903fbc7aeddf8cff5731
     environment:
       DATABASE_URL: ${NESTRIX_DATABASE_URL:?}
       NESTRIX_INGEST_KEYS: ${NESTRIX_INGEST_KEY:?} # at least 32 characters
