@@ -1,5 +1,11 @@
 # @nestrix-js/mcp
 
+## 0.15.0
+
+### Patch Changes
+
+- [#115](https://github.com/nestrix-js/nestrix/pull/115) [`0331b6c`](https://github.com/nestrix-js/nestrix/commit/0331b6ca80b36cfd5f2655f9719bed8c9911603c) Thanks [@lamberto15](https://github.com/lamberto15)! - `route_stats` and `start_profile` say what the standalone server offers: windows longer than 60 minutes, and CPU captures from its Profiler page.
+
 ## 0.14.0
 
 No changes in this release.

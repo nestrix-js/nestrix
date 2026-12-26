@@ -1,5 +1,19 @@
 # @nestrix-js/ui
 
+## 0.15.0
+
+### Minor Changes
+
+- [#115](https://github.com/nestrix-js/nestrix/pull/115) [`0331b6c`](https://github.com/nestrix-js/nestrix/commit/0331b6ca80b36cfd5f2655f9719bed8c9911603c) Thanks [@lamberto15](https://github.com/lamberto15)! - A new look for the dashboard (D-127): the pages sit in a dark frame, with white cards, a new typeface and blue for what you can press. The Overview shows where the app's time goes, by kind of work. In a failed request the span the error started in stands out, and the banner names it instead of the request. The page that asks for the startup link and the standalone server's sign-in page have the same look. On a phone, a long list of instances no longer pushes the Metrics page off the screen.
+
+### Patch Changes
+
+- [#115](https://github.com/nestrix-js/nestrix/pull/115) [`0331b6c`](https://github.com/nestrix-js/nestrix/commit/0331b6ca80b36cfd5f2655f9719bed8c9911603c) Thanks [@lamberto15](https://github.com/lamberto15)! - The p50, p95 and p99 lines of the latency distribution stand in the bars that hold them; they were drawn to the right of them. Percentiles in one bar share a label, so p95 is no longer hidden behind p99.
+
+- [#115](https://github.com/nestrix-js/nestrix/pull/115) [`0331b6c`](https://github.com/nestrix-js/nestrix/commit/0331b6ca80b36cfd5f2655f9719bed8c9911603c) Thanks [@lamberto15](https://github.com/lamberto15)! - SLOs and alert rules explain what a route is: the path without the method. The standalone server refuses `GET /orders` with that explanation; before, it saved a rule that never counted a request.
+
+- [#115](https://github.com/nestrix-js/nestrix/pull/115) [`0331b6c`](https://github.com/nestrix-js/nestrix/commit/0331b6ca80b36cfd5f2655f9719bed8c9911603c) Thanks [@lamberto15](https://github.com/lamberto15)! - Database, outgoing HTTP, cache, messaging and your own code have the same name and colour on every page. The route page had colours and names of its own.
+
 ## 0.14.0
 
 ### Minor Changes
