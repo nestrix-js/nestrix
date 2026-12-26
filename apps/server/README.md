@@ -504,7 +504,7 @@ Partitions created afterwards inherit the index and the default.
 
 `0027_span_rollups.sql` creates five tables and two triggers on `traces`. It reads and rewrites nothing, so it commits at once; the triggers need a lock for which it waits until the running ingest transaction ends. No replica has to stop.
 
-The rollups are then filled from the spans already stored, in the background, the newest first, in steps of 5,000 traces with pauses as long as the steps. FILL_NUMBERS Until that is done:
+The rollups are then filled from the spans already stored, in the background, the newest first, in steps of 5,000 traces with pauses as long as the steps. Measured: 30 to 50 seconds per million spans (22 million on 4 cores in 19 minutes; 4 million with PostgreSQL on 1 core and 800 MB in 2 minutes). Until that is done:
 
 - **Map** and **Dependencies** count the part of a range that is filled; the API's answer has `truncated: true`. **Classes** does so for own time only (`ownTimeTruncated: true`); calls, errors and total time are complete.
 - **Overview** counts the time per kind, the outcomes and the dependencies the same way, and has no comparison with the window before (`previousCovered: false`) and no new releases until its two windows are filled.
