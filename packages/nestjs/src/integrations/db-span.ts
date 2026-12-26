@@ -88,7 +88,7 @@ export function dbAttributes(call: DbCall): Attributes {
 
 /**
  * Starts a `CLIENT` span for `call` under `parent`; end it with {@link endDbSpan}. In a trace whose
- * tail decision is open it is held without a span, as a method call is (D-131).
+ * tail decision is open it is held without a span, as a method call is (D-132).
  */
 export function startDbSpan(
   call: DbCall,

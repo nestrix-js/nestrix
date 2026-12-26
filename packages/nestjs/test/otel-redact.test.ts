@@ -185,7 +185,7 @@ describe("redaction in the owned pipeline", () => {
   });
 });
 
-it("without a hook, copies only the spans Nestrix's own rules can change (D-131)", () => {
+it("without a hook, copies only the spans Nestrix's own rules can change (D-132)", () => {
   const exported: ReadableSpan[] = [];
   const counters = {
     exportedSpans: 0,
@@ -201,6 +201,7 @@ it("without a hook, copies only the spans Nestrix's own rules can change (D-131)
       attributes,
       events,
       links: [],
+      spanContext: () => ({}),
     }) as unknown as ReadableSpan;
   const plain = span({ "code.function.name": "A.b", n: 1 });
   const inner: SpanExporter = {

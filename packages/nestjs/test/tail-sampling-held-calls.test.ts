@@ -1,5 +1,5 @@
 // Global state: no host SDK; Nestrix owns the provider. Method calls held without a span while the
-// tail decision is open (issue #98, D-120), and database calls likewise (D-131): a dropped trace starts none, a kept one exports them all.
+// tail decision is open (issue #98, D-120), and database calls likewise (D-132): a dropped trace starts none, a kept one exports them all.
 import { setTimeout as sleep } from "node:timers/promises";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";

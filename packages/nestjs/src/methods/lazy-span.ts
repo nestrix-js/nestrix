@@ -1,5 +1,5 @@
 // A span that starts only when something needs it (`methods.minDurationMs`, D-119, and every
-// ordinary method and database call in a trace whose tail decision is open, D-120, D-131).
+// ordinary method and database call in a trace whose tail decision is open, D-120, D-132).
 //
 // It stands in the context as the active span. The first use of it (a child span or a log line
 // reading its context, the app setting an attribute) starts the real span with the call's own start
