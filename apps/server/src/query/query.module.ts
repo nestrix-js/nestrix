@@ -18,6 +18,7 @@ import {
 import { ErrorGroupSyncLifecycle } from "../errors/sync.lifecycle.js";
 import { ErrorTriageController } from "../errors/triage.controller.js";
 import { SlosService } from "../slos/slos.service.js";
+import { SpanRollups } from "../storage/span-rollups.js";
 import { STORAGE_POOL, STORAGE_READ_POOL } from "../storage/storage.module.js";
 import { ExplainService } from "./explain.service.js";
 import { DenyQueryGuard, QUERY_GUARD, QueryGuardGate } from "./guard.js";
@@ -72,14 +73,20 @@ export class QueryModule {
         { provide: ERROR_SYNC_OPTIONS, useValue: options.errorSync ?? {} },
         {
           provide: ErrorGroupSync,
-          inject: [STORAGE_POOL, SERVER_CONFIG, ERROR_SYNC_OPTIONS],
+          inject: [
+            STORAGE_POOL,
+            SERVER_CONFIG,
+            ERROR_SYNC_OPTIONS,
+            SpanRollups,
+          ],
           useFactory: (
             pool: Pool,
             config: ServerConfig,
             o: ErrorSyncOptions,
+            rollups: SpanRollups,
           ) => {
             // The sync is background work: it reads on the writers' pool, with no time limit.
-            const query = new QueryService(pool, config, resolved);
+            const query = new QueryService(pool, config, resolved, rollups);
             const logger = new Logger("NestrixErrorGroups");
             return new ErrorGroupSync(pool, query, {
               ...o,
