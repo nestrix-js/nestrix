@@ -54,6 +54,8 @@ version, revision, licence `Apache-2.0`, description) and BuildKit provenance (`
 attestations, stored in the registry beside it. The job is the only one with `packages: write`; it
 needs no `id-token` or `attestations` permission. It is gated on `NPM_PUBLISH_ENABLED` like the others.
 
+**After each release,** move the pinned image to the new tag and digest: `git grep -l nestrix-server:<old version>` lists the files (deploy, examples, `docs-site`, `apps/server/README.md`), and the Helm chart has them in `values.yaml` and `Chart.yaml`. `docker buildx imagetools inspect` prints the digest.
+
 It runs after the `publish` job when that job published something. To publish the image for an
 existing release (a failed run, or a release made before this job existed), run the workflow by hand
 from `main`: Actions, Release, Run workflow, with `version` set (for example `0.1.0`; empty
