@@ -16,6 +16,7 @@ import {
   linePath,
   MINUS,
   niceMax,
+  releaseName,
   ringDasharray,
   stackHeights,
   twoDigits,
@@ -243,4 +244,12 @@ describe("withSign", () => {
     expect(withSign(0.03, ms, "0 ms")).toBe("0 ms");
     expect(withSign(-0.03, formatPercent, "0%")).toBe("0%");
   });
+});
+
+it("cuts a whole commit, and keeps any other release's name", () => {
+  expect(releaseName("2fc8c44a25672cc25f52958ee6d774ac8308a977")).toBe(
+    "2fc8c44a2567",
+  );
+  expect(releaseName("0.24.2+c54422dbd2fa")).toBe("0.24.2+c54422dbd2fa");
+  expect(releaseName("v1.8.2")).toBe("v1.8.2");
 });

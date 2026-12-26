@@ -6,6 +6,7 @@ import type {
 
 import { AreaChart } from "@/components/kit/area-chart";
 import { BarChart } from "@/components/kit/bar-chart";
+import { releaseName } from "@/components/kit/format";
 import { PERCENTILE_COLOR } from "@/components/kit/series-colors";
 import { formatDuration } from "@/lib/format";
 
@@ -65,7 +66,7 @@ export function LatencyChart({
       markers={releases.map((r) => ({
         id: r.version,
         atUnixMs: r.firstSeenUnixMs,
-        label: `${r.version} deployed ${new Date(
+        label: `${releaseName(r.version)} deployed ${new Date(
           r.firstSeenUnixMs,
         ).toLocaleTimeString("en", {
           hour: "2-digit",

@@ -193,11 +193,14 @@ export function AreaChart({
           <span
             key={m.id}
             data-testid={markerLabelTestId}
-            className="absolute top-3 whitespace-nowrap rounded-full bg-secondary px-2 py-0.5 text-xs"
+            title={m.label}
+            className="absolute top-3 truncate rounded-full bg-secondary px-2 py-0.5 text-xs"
+            // On the side with more room, and never past the chart's edge.
             style={{
               left: `${m.x}%`,
+              maxWidth: `calc(${Math.max(m.x, 100 - m.x)}% - 6px)`,
               transform:
-                m.x > 70 ? "translateX(calc(-100% - 6px))" : "translateX(6px)",
+                m.x > 50 ? "translateX(calc(-100% - 6px))" : "translateX(6px)",
             }}
           >
             {m.label}
