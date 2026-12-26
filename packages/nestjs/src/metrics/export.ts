@@ -32,7 +32,10 @@ import {
 } from "../otel/observe-export.js";
 import { settle } from "../otel/redacting-exporter.js";
 import { buildResource } from "../otel/resource.js";
-import type { ResolvedMetricExport } from "../resolve-options.js";
+import type {
+  OtlpCompression,
+  ResolvedMetricExport,
+} from "../resolve-options.js";
 import { hasGlobalMeterProvider } from "./binding.js";
 
 /** The parts of the SDK Nestrix uses, structurally, so no SDK type reaches the emitted `.d.ts`. */
@@ -50,6 +53,7 @@ export interface MetricsSdk {
     url?: string;
     headers?: Record<string, string>;
     timeoutMillis?: number;
+    compression?: OtlpCompression;
     httpAgentOptions?: unknown;
   }) => unknown;
 }
@@ -183,6 +187,7 @@ async function load(state: Shared, config: MetricExportConfig): Promise<void> {
         url: cfg.url,
         headers: { ...cfg.headers },
         timeoutMillis: cfg.timeoutMillis,
+        compression: cfg.compression,
         httpAgentOptions: (protocol: string) => agents.factory(protocol),
       }) as ObservableExporter<unknown>,
       {

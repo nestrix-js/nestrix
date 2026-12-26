@@ -3,6 +3,7 @@ import {
   MAX_PROPAGATED_KEYS,
   traceAttributeKeyProblem,
 } from "./context/keys.js";
+import { isLoopbackHost } from "./dashboard/access.js";
 import {
   type SecretDigests,
   secretDigests,
@@ -21,6 +22,7 @@ import type {
   NestrixEnhancerKind,
   NestrixIntegrationsOptions,
   NestrixModuleOptions,
+  NestrixOtlpOptions,
   NestrixQueueOptions,
   NestrixStoreOptions,
   RedactHook,
@@ -41,7 +43,10 @@ export interface ResolvedOtlp {
   readonly url: string;
   readonly headers: Readonly<Record<string, string>>;
   readonly timeoutMillis: number;
+  readonly compression: OtlpCompression;
 }
+
+export type OtlpCompression = NonNullable<NestrixOtlpOptions["compression"]>;
 
 /** The `user` option's function type. */
 export type NestrixUserFunction = NonNullable<NestrixModuleOptions["user"]>;
@@ -198,6 +203,7 @@ export interface ResolvedMetricExport {
   readonly url: string;
   readonly headers: Readonly<Record<string, string>>;
   readonly timeoutMillis: number;
+  readonly compression: OtlpCompression;
   /** `OTEL_METRIC_EXPORT_INTERVAL`, default 60000. */
   readonly intervalMillis: number;
 }
@@ -342,6 +348,26 @@ function withSignalPath(base: string, path: string): string {
   return `${base.replace(/\/+$/, "")}${path}`;
 }
 
+/**
+ * How one signal's exports are sent: the option, then the signal's variable, then the generic one,
+ * then gzip, except to this machine, where it would cost CPU and save no traffic (D-134). A variable
+ * that is neither `gzip` nor `none` counts as unset; the exporter itself warns about it.
+ */
+function resolveCompression(
+  option: unknown,
+  signalEnv: string | undefined,
+  genericEnv: string | undefined,
+  url: string,
+): OtlpCompression {
+  if (option !== undefined && option !== "gzip" && option !== "none") {
+    invalid('export.otlp.compression must be "gzip" or "none"');
+  }
+  for (const value of [option, signalEnv?.trim(), genericEnv?.trim()]) {
+    if (value === "gzip" || value === "none") return value;
+  }
+  return isLoopbackHost(URL.parse(url)?.hostname) ? "none" : "gzip";
+}
+
 /** The OTLP destination of one signal: the option, then the signal's variable (as given), then the generic one. */
 function resolveOtlp(
   options: NestrixModuleOptions,
@@ -382,6 +408,14 @@ function resolveOtlp(
     url,
     headers: Object.freeze(headers),
     timeoutMillis,
+    compression: resolveCompression(
+      otlp?.compression,
+      signal === "logs"
+        ? env.OTEL_EXPORTER_OTLP_LOGS_COMPRESSION
+        : env.OTEL_EXPORTER_OTLP_TRACES_COMPRESSION,
+      env.OTEL_EXPORTER_OTLP_COMPRESSION,
+      url,
+    ),
   });
 }
 
@@ -436,6 +470,12 @@ export function resolveMetrics(
           ...otlp?.headers,
         }),
         timeoutMillis: traces.timeoutMillis,
+        compression: resolveCompression(
+          otlp?.compression,
+          env.OTEL_EXPORTER_OTLP_METRICS_COMPRESSION,
+          env.OTEL_EXPORTER_OTLP_COMPRESSION,
+          url,
+        ),
         intervalMillis:
           Number.isInteger(interval) && interval > 0
             ? interval
