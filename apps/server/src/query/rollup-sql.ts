@@ -80,9 +80,11 @@ function bucketSql(
   q: { fromMs: number; bucketMs: number; originMs?: number },
   p: Params,
 ): string {
-  return q.bucketMs > 0
-    ? `(${p.add(q.originMs ?? 0)}::bigint + floor((extract(epoch FROM minute) * 1000 - ${p.add(q.originMs ?? 0)}::bigint) / ${p.add(q.bucketMs)}::bigint) * ${p.add(q.bucketMs)}::bigint)`
-    : `${p.add(q.fromMs)}::bigint`;
+  if (q.bucketMs <= 0) return `${p.add(q.fromMs)}::float8`;
+  const origin = `${p.add(q.originMs ?? 0)}::float8`;
+  const width = `${p.add(q.bucketMs)}::float8`;
+  // `date_part`, not `extract`: that one computes in `numeric`, a third of the time of a long range.
+  return `(${origin} + floor((date_part('epoch', minute) * 1000 - ${origin}) / ${width}) * ${width})`;
 }
 
 /** Sums of `route_minutes` per (bucket, method, route). */
