@@ -753,10 +753,11 @@ export class AppModule {}
 
 `exclude` wins over `include`, which wins over `enhancers`, which wins over the own-class default. `methods: false` turns method spans off. Nestrix's own providers are never traced.
 
-**Only inside a trace.** A method called with no active span, such as startup work in `onModuleInit` or a WebSocket gateway handler, gets no span: a root span there would only fill the trace list. It is still counted in the [classes view](#classes-view-and-app-map). Two kinds of method are the exception, because they start work of their own:
+**Only inside a trace.** A method called with no active span, such as startup work in `onModuleInit` or a WebSocket gateway handler, gets no span: a root span there would only fill the trace list. It is still counted in the [classes view](#classes-view-and-app-map). Three kinds of method are the exception, because they start work of their own:
 
 - **Scheduled methods** (`@Cron`, `@Interval` and `@Timeout` from `@nestjs/schedule`) start a new root trace on every run, with `nestrix.entry = "scheduled"`, linked to whatever span was active when the timer fired. They never hang under one old trace.
 - **A BullMQ `@Processor`'s `process`** is a child of the job's consumer span when BullMQ's telemetry is on, and a new root with `nestrix.entry = "job"` otherwise. See [BullMQ](#background-jobs-bullmq).
+- **An `@OnOutboxMessage()` handler of `@nestjs/outbox`** starts a new root trace for every delivery, with `nestrix.entry = "message"`. See [Outbox messages](#outbox-messages-nestjsoutbox).
 
 Things to know:
 
@@ -895,6 +896,24 @@ GET /orders                      server
 ```
 
 The consumer span is a **child** of the producer span in the same trace, with no span link, so a request and the jobs it queued show as one trace, however much later the worker ran them. A job added outside a request (no active span) starts a trace of its own. Making a long or repeated job its own trace, linked to the request that queued it, is planned (D-78), not built. Without `telemetry`, the processor's method span (if `NestrixInstrument` is on) is a root span: nothing connects it to the request that queued the job. In the dashboard's request list, the `jobs` type filter shows traces that a job started.
+
+## Outbox messages (`@nestjs/outbox`)
+
+With `NestrixInstrument` ([level 2](#method-spans-level-2)), an `@OnOutboxMessage()` handler needs no setup: each delivery the relay makes is a trace of its own, with the methods, queries, logs and errors of the handler under it.
+
+```text
+outbox order.placed (order-mails)   consumer, nestrix.entry = "message", attempt 1
+  MailService.send
+    POST smtp.example.com           client
+```
+
+The root is named by topic and consumer. Its attributes: `messaging.system` (`nestjs_outbox`), `messaging.destination.name` (the topic), `messaging.consumer.group.name` (the consumer), `messaging.message.id`, `messaging.operation.type` (`process`), `nestrix.messaging.attempt` (1 on the first delivery), and those of a method span. **The payload and the headers of the message are never recorded.**
+
+- A handler that throws makes a failed trace; each retry is another trace, with the next attempt. As for a job, its error is never an expected one.
+- In the dashboard and the standalone server these traces are under the **Jobs** type filter. The head sampling rate and `tail` apply as to any other root.
+- The trace is not linked to the request that published the message: `@nestjs/outbox` carries no trace context.
+- A message the inbox skips as already processed runs no handler, so it has no trace. The relay's own queries (its polls, the inbox record) are not in the trace.
+- A handler the application calls itself is an ordinary method span. For one that returns an Observable the span ends when the method returns, as for every method.
 
 ## Sampling: keep errors and slow requests
 

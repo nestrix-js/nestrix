@@ -64,7 +64,7 @@ NestrixModule.forRoot({
 });
 ```
 
-**Only inside a trace.** A method called with no active span (startup work, a WebSocket handler) gets no span, but is still counted in the dashboard's Classes page. Scheduled methods (`@Cron`, `@Interval`, `@Timeout`) start a new root trace on every run with `nestrix.entry = "scheduled"`.
+**Only inside a trace.** A method called with no active span (startup work, a WebSocket handler) gets no span, but is still counted in the dashboard's Classes page. Scheduled methods (`@Cron`, `@Interval`, `@Timeout`) start a new root trace on every run with `nestrix.entry = "scheduled"`, and `@OnOutboxMessage()` handlers of `@nestjs/outbox` one for every delivery ([Outbox messages](#outbox-messages)).
 
 **Things to know.**
 
@@ -175,3 +175,15 @@ GET /orders                      server
 ```
 
 A job added outside a request starts a trace of its own. Without `telemetry`, a `@Processor`'s method span is a root span. Nestrix does not wrap BullMQ: BullMQ makes the spans and Nestrix shows them. In the dashboard the **Jobs** type filter shows traces that a job started.
+
+## Outbox messages
+
+With `NestrixInstrument`, each delivery to an `@OnOutboxMessage()` handler of `@nestjs/outbox` is a trace of its own, with no setup:
+
+```text
+outbox order.placed (order-mails)   consumer, nestrix.entry = "message"
+  MailService.send
+    POST smtp.example.com           client
+```
+
+It is named by topic and consumer, and carries the message id and the attempt. A handler that throws makes a failed trace, and its retry another one. The payload and the headers are never recorded. These traces are under the **Jobs** type filter, and are not linked to the request that published the message, because the outbox carries no trace context.

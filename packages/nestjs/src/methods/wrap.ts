@@ -35,6 +35,7 @@ import {
 } from "../trace-limit.js";
 import type { EntryKind } from "./classify.js";
 import { LazySpan } from "./lazy-span.js";
+import { type OutboxDelivery, outboxDelivery } from "./outbox.js";
 import type { MethodClassKind } from "./sink.js";
 import { getMethodCallSink, type MethodCallSink } from "./sink.js";
 
@@ -278,7 +279,7 @@ export function makeWrapper(
   proto: object,
   method: string,
   original: Fn,
-  entry: EntryKind | undefined,
+  declaredEntry: EntryKind | undefined,
 ): Fn {
   const spanName = `${plan.className}.${method}`;
   const attributes: Attributes = {
@@ -287,8 +288,10 @@ export function makeWrapper(
     "nestrix.method": method,
     "nestrix.component": plan.kind,
   };
-  if (entry) attributes["nestrix.entry"] = entry;
-  const scheduled = entry === "scheduled";
+  // An outbox handler gets it per delivery: the application may call it as an ordinary method.
+  if (declaredEntry && declaredEntry !== "message")
+    attributes["nestrix.entry"] = declaredEntry;
+  const scheduled = declaredEntry === "scheduled";
 
   function target(): Fn {
     try {
@@ -345,10 +348,18 @@ export function makeWrapper(
     let t0 = 0;
     let span: Span | undefined;
     let ctx: Context | undefined;
+    let entry = declaredEntry;
     try {
       sink = getMethodCallSink();
       if (sink) t0 = performance.now();
       const active = context.active();
+      let delivery: OutboxDelivery | undefined;
+      if (entry === "message") {
+        // Called by the application instead of the outbox: an ordinary method call (D-133).
+        entry = undefined;
+        delivery = outboxDelivery(args[1]);
+        if (delivery) entry = "message";
+      }
       // D-119, D-120: a caller's span that has not started is inside a recorded trace, and asking for
       // its context would start it.
       // Suppressed tracing gets no span whatever happens, so no stand-in either.
@@ -371,6 +382,19 @@ export function makeWrapper(
             attributes,
             root: true,
             links: sc && isSpanContextValid(sc) ? [{ context: sc }] : undefined,
+          },
+          active,
+        );
+      } else if (delivery) {
+        // Its own trace too (D-133). Not linked: the relay runs in the context it was started in,
+        // which has nothing to do with the message.
+        span = startNestrixSpan(
+          trace.getTracer(TRACER_NAME),
+          delivery.name,
+          {
+            kind: SpanKind.CONSUMER,
+            attributes: { ...attributes, ...delivery.attributes },
+            root: true,
           },
           active,
         );
@@ -412,7 +436,7 @@ export function makeWrapper(
       // A job's or scheduled tick's root is where `recordError` writes (D-93).
       if (span) {
         const withSpan = trace.setSpan(active, span);
-        if (scheduled) ctx = markLocalRoot(withSpan, span);
+        if (scheduled || delivery) ctx = markLocalRoot(withSpan, span);
         else if (span instanceof LazySpan) ctx = withSpan;
         else ctx = withLocalRoot(active, span, withSpan);
       }
