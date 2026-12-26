@@ -4,6 +4,14 @@
 
 The assistant starts it as a small program over stdio. It talks HTTP to Nestrix, so nothing new runs inside your app, and it works with both an app's embedded dashboard and the standalone server.
 
+```mermaid
+flowchart LR
+  Y["Why is GET /orders slow?"] --> A[AI assistant]
+  A -->|stdio| M["@nestrix-js/mcp"]
+  M -->|HTTP, read-only| D[Dashboard in your app]
+  M -->|HTTP, read-only| S[Nestrix server]
+```
+
 It needs Node 26.13 or later.
 
 ## Point it at a target
@@ -63,4 +71,4 @@ A server API token can read the query API and nothing else: it is refused by the
 
 ## `start_profile` pauses the app
 
-The one write: it starts a CPU capture on an embedded dashboard and returns the hottest functions. **Starting a capture pauses the whole app briefly** (about 10 ms per MB of compiled code; tens of milliseconds in a small app). Do not use it on production without agreement. One capture at a time, at least 10 seconds apart; the standalone server has no profiler and the tool says so.
+The one write: it starts a CPU capture on an embedded dashboard and returns the hottest functions. **Starting a capture pauses the whole app briefly** (about 10 ms per MB of compiled code; tens of milliseconds in a small app). Do not use it on production without agreement. One capture at a time, at least 10 seconds apart; on the standalone server a person starts a capture from the Profiler page, and the tool says so.

@@ -2,6 +2,8 @@
 
 The prebuilt dashboard for [`@nestrix-js/nestjs`](https://github.com/nestrix-js/nestrix/blob/main/packages/nestjs/README.md): a static single-page app (React, hash routing) that shows a Nest application's overview, recent requests, route details, trace waterfalls with their log lines, error groups, per-route statistics and latency histograms, classes, the app map, dependencies, slow queries, the process runtime and an on-demand CPU profiler. The same build is served by the standalone server, which adds Logs, Metrics, SLOs, Alerts and Settings pages.
 
+<picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nestrix-js/nestrix/main/docs/images/overview-dark.webp"><img src="https://raw.githubusercontent.com/nestrix-js/nestrix/main/docs/images/overview-light.webp" alt="The Overview: a failing route, a repeated query and a slow route, then where the time goes"></picture>
+
 You do not import this package. Install it next to `@nestrix-js/nestjs`, at the same version, and `NestrixModule` finds it and serves it from inside your application:
 
 ```bash
@@ -12,7 +14,7 @@ How the dashboard is opened, secured and limited is documented in the [Dashboard
 
 ## What is in the package
 
-- **No runtime dependencies.** Everything the app uses (React, TanStack Router, Query, Table and Virtual, Tailwind, uPlot, a self-hosted Geist Mono font) is bundled at build time. `package.json` has no `dependencies`.
+- **No runtime dependencies.** Everything the app uses (React, TanStack Router, Query, Table and Virtual, Tailwind, uPlot, the self-hosted Instrument Sans and Geist Mono fonts) is bundled at build time. `package.json` has no `dependencies`.
 - **Files only.** `dist/` holds `index.html`, hashed files under `dist/assets/`, `manifest.json` (every file in `dist/`, with its path, size, SHA-256 and content type; only `index.html` and `assets/` are served) and `THIRD_PARTY_NOTICES.txt`. The Node entry (`dist/index.js`) exports two URLs, `dashboardDirectory` and `manifestUrl`, and runs no code beyond that.
 - **No inline script or style.** The app runs under a strict Content-Security-Policy (`default-src 'none'; script-src 'self'; style-src 'self'; ...`) that `@nestrix-js/nestjs` sets on every dashboard response.
 - **Size.** About 1.1 MB unpacked at `0.14.0` (`npm pack --dry-run`), against a budget of 1.25 MB checked by `scripts/check-size.mjs`.
@@ -34,7 +36,7 @@ Every page is built from the kit in `app/components/kit/` (import from `@/compon
 3. **Charts before tables.** Answer the page's main question with a chart; put the table below for detail.
 4. **Tables**: `BarCell` for a value with a proportional bar, `Chip` for statuses (with words), monospace for numbers, routes, statements and ids, numbers right-aligned, sticky header (`containerClassName="max-h-[70vh]"` on `DataTable`), row hover, and the whole row clickable (`onRowClick`) when it opens something, with a real link kept inside the row.
 5. **Colour** only from the tokens in `app/styles.css` (add a token there with light and dark values when needed). Worse is destructive or warning, better is success, neutral is muted. An arrow follows the sign and the colour says good or bad. Text must keep 4.5:1 contrast on its background in both themes: use `text-destructive-text`, `text-warning-text` and `text-info` for text, not `--destructive` or `--warning`.
-   - **Chart colours** (`--chart-1` to `--chart-5`, `--chart-neutral`) are a categorical palette with no red or green: red and green mean bad and good and are never a series colour. A series has the same colour on every page: p50 `--chart-1`, p95 `--chart-4`, p99 `--chart-5` (`PERCENTILE_COLOR` in `kit/series-colors.ts`), the previous window dashed `--muted-foreground`. An amount (a `BarCell`, a bar in `BarChart`) is `--chart-1`; it is red or green only through an explicit tone (`BarCell tone="worse"`, a `--destructive` segment). Stacked fills are opaque, so a legend swatch is the colour on the chart. Graphics keep 3:1 against the page in both themes, and the three percentile colours stay apart under simulated colour blindness (the numbers are in `styles.css`).
+   - **Chart colours** (`--chart-1` to `--chart-5`, `--chart-neutral`) are a categorical palette with no red or green: red and green mean bad and good and are never a series colour. A series has the same colour on every page: p50 `--chart-1`, p95 `--chart-4`, p99 `--chart-5` (`PERCENTILE_COLOR` in `kit/series-colors.ts`), the previous window dashed `--muted-foreground`. An amount (a `BarCell`, a bar in `BarChart`) is `--chart-1`; it is red or green only through an explicit tone (`BarCell tone="worse"`, a `--destructive` segment). Stacked fills are opaque, so a legend swatch is the colour on the chart. What a time was spent on (database, outgoing HTTP, your code) has one label and one colour on every page: `TIME_KINDS` and `CATEGORY_BG` in `kit/category-style.ts`. Graphics keep 3:1 against the page in both themes, and the three percentile colours stay apart under simulated colour blindness (the numbers are in `styles.css`).
 6. **States**: `SkeletonKpiStrip`, `SkeletonChart`, `SkeletonList` or `DataTableSkeleton` while loading (shaped like the content, no spinners); `EmptyState` says how to get data; `ErrorState` says what failed and offers "Try again".
 7. **Phone width (390 px)**: no horizontal page scroll. The section menu is folded behind its button, tables scroll inside their card, KPI strips are two columns on a phone.
 8. **Accessibility**: real buttons and links, a label on every icon button, `role="img"` and an `aria-label` that states the takeaway on every chart, keyboard focus visible (the base layer in `styles.css` outlines anything focusable).
@@ -83,7 +85,7 @@ The shell (`app/components/app-shell.tsx`) is the same everywhere: the section m
 
 ## Third-party notices
 
-`dist/THIRD_PARTY_NOTICES.txt` carries the licence text of every bundled package (MIT, ISC, Apache-2.0, and OFL-1.1 for the Geist Mono font) and of the code copied into the repository (shadcn/ui, tablecn and Dice UI components, all MIT). It ships in the package.
+`dist/THIRD_PARTY_NOTICES.txt` carries the licence text of every bundled package (MIT, ISC, Apache-2.0, and OFL-1.1 for the two fonts) and of the code copied into the repository (shadcn/ui, tablecn and Dice UI components, all MIT). It ships in the package.
 
 ## Licence
 

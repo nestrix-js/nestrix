@@ -2,7 +2,9 @@
 
 See what your NestJS app is doing: every request, the code and queries it ran, and where the time went. The dashboard runs inside your own app. No account, no extra server.
 
-![One request in the Nestrix dashboard, with the time each service call and SQL query took](https://raw.githubusercontent.com/nestrix-js/nestrix/main/docs/images/trace.png)
+**[Documentation](https://nestrix-js.github.io/nestrix/)** | [Getting started](https://nestrix-js.github.io/nestrix/guide/getting-started) | [Dashboard tour](https://nestrix-js.github.io/nestrix/guide/dashboard-tour) | [llms.txt](https://nestrix-js.github.io/nestrix/llms.txt) for AI tools
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nestrix-js/nestrix/main/docs/images/overview-dark.webp"><img src="https://raw.githubusercontent.com/nestrix-js/nestrix/main/docs/images/overview-light.webp" alt="The Overview: a failing route, a repeated query and a slow route, then where the time goes"></picture>
 
 ## Quick start
 
@@ -55,6 +57,8 @@ Nestrix dashboard: http://localhost:3000/_nestrix/auth?token=...
 Send your app a few requests and they show up. That's it. (The log also says that OTLP export is off. That's normal: it means nothing is sent outside your app.)
 
 ## What you see
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nestrix-js/nestrix/main/docs/images/trace-dark.webp"><img src="https://raw.githubusercontent.com/nestrix-js/nestrix/main/docs/images/trace-light.webp" alt="The trace of one checkout: every method, query and outgoing call, with the time each took"></picture>
 
 - **Every request, step by step.** Which controller, service and SQL query ran, and how long each took.
 - **Errors, grouped,** each with the request that caused it.

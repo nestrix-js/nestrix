@@ -12,6 +12,17 @@ The dashboard is closed unless something positive opens it, and its API never em
 - The request's socket peer is loopback (`127.0.0.0/8`, `::1`, `::ffff:127.x.y.z`), its `Host` header names a loopback host, and none of `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host`, `X-Forwarded-Proto`, `X-Real-IP` and `Via` is present. Nestrix reads the raw socket and raw headers, never `req.ip` or `req.hostname`, which follow client-supplied headers when your app trusts proxies.
 - The request carries the startup token cookie.
 
+```mermaid
+flowchart TD
+  R[A request for the dashboard] --> E{NODE_ENV is development or unset?}
+  E -->|no| X[404, nothing in it]
+  E -->|yes| L{From this machine, not through a proxy?}
+  L -->|no| X
+  L -->|yes| T{Has the startup cookie?}
+  T -->|no| P[403: open the link from the log]
+  T -->|yes| D[Dashboard]
+```
+
 A request that fails any other check gets a bare `404` with an empty body. A loopback request without the cookie gets a `403` page telling you to open the link from the log.
 
 ## Startup token

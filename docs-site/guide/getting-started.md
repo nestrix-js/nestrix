@@ -64,6 +64,8 @@ Nestrix dashboard: http://localhost:3000/_nestrix/auth?token=<43 characters>
 
 Open that link in a browser on the same machine. Nestrix checks the token, sets a session cookie and redirects to `/_nestrix/`, the Overview page. Send a request to your app (`curl http://localhost:3000/`) and it appears on the Requests page within a few seconds. Click it for the span waterfall.
 
+![The Overview after a few minutes of traffic](../../docs/images/overview-light.webp)
+
 Each start creates a new token, so after a restart, open the new link. The rules behind this are on the [Security model](./security) page.
 
 ## Your first trace in Jaeger
@@ -93,6 +95,7 @@ Call `app.enableShutdownHooks()` if you rely on `SIGTERM` and `SIGINT` to close 
 
 ## Next steps
 
+- [How it works](./how-it-works): what is recorded, and where it goes.
 - [Levels 1 to 3](./levels): add method spans, database and cache spans, and BullMQ jobs.
 - [Dashboard](./dashboard): what each view shows.
 - [Configuration reference](../reference/configuration): every option.

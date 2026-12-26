@@ -2,6 +2,17 @@
 
 `@nestrix-js/server` is a separate process that receives OTLP/HTTP traces from one or more services, stores them in PostgreSQL 18 and serves the same dashboard. Use it when you want history beyond one process's memory, several services in one place, or a dashboard that is not inside your app.
 
+```mermaid
+flowchart LR
+  A[orders-api, 3 copies] -->|traces, logs, metrics| S[Nestrix server]
+  B[billing-api] -->|traces, logs, metrics| S
+  W[worker] -->|traces, logs, metrics| S
+  S --> P[(PostgreSQL)]
+  S --> U[Dashboard]
+  S --> M[AI assistant, through MCP]
+  S --> H[Webhook, when an alert fires]
+```
+
 ::: warning Status
 The server is not on npm. It ships as a Docker image on GHCR (`linux/amd64` and `linux/arm64`, with provenance and an SBOM), tagged `<version>` (for example `0.14.0`) and `latest`.
 :::
@@ -148,6 +159,17 @@ When more than one service name has been seen, the dashboard shows a service sel
 
 Alert rules (error rate, p95 or an SLO's burn rate over a window, for one service or route) are managed on the dashboard's **Alerts** page (list, create, edit, delete, send a test notification, delivery history) or through `/api/v1/alerts`, and notify a webhook when they fire and when they resolve. Webhooks are signed (`x-nestrix-signature`, HMAC-SHA256 of the timestamp and body) and refused when the host resolves to a private address, unless it is in `NESTRIX_WEBHOOK_ALLOWED_HOSTS`. The server's README has the rule fields and a verification example.
 
+```mermaid
+stateDiagram-v2
+  [*] --> OK
+  OK --> Pending: over the threshold
+  Pending --> OK: under it again
+  Pending --> Firing: still over after the pending time
+  Firing --> OK: under it, and the webhook says resolved
+```
+
+A window with fewer requests than the rule's minimum is **no data**. It changes nothing: a firing rule keeps firing.
+
 ## SLOs
 
 The **SLOs** page lists availability and latency objectives per service or route, over 7 or 30 days, with attainment, error budget and 1 h and 6 h burn rates. You create, edit and delete them on the page (or through `/api/v1/slos`), and they can drive an alert rule with the `slo_burn_rate` metric. Like the route statistics they are computed from the minute rollups, so they reflect what services chose to export.
@@ -166,6 +188,20 @@ NestrixModule.forRoot({
 ```
 
 How it works:
+
+```mermaid
+sequenceDiagram
+  participant A as You
+  participant S as Nestrix server
+  participant I as One instance of your app
+  I->>S: check in, every 15 seconds
+  A->>S: capture 30 seconds of this instance
+  I->>S: check in
+  S-->>I: a capture to make
+  I->>I: record the CPU profile
+  I->>S: upload it
+  S-->>A: flame graph
+```
 
 1. Each instance sends a check-in (`POST /v1/nestrix/check-in`, with the ingest key) a few seconds after it starts and then every 15 seconds, with its service name, instance id, version, host name, pid and Node.js version. The Profiler tab lists the instances seen in the last 2 minutes.
 2. An admin picks an instance and a duration (15 to 120 seconds in the page, 1 to 120 in the API) and starts a capture. It waits as `pending`, so it begins at the instance's next check-in, up to 15 seconds later.

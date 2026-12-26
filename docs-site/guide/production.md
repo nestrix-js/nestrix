@@ -143,6 +143,14 @@ Ingest is down between steps 2 and 3. To roll back, stop the new replicas, resto
 
 An app sends straight to the server by default, and that is enough for most. While the server is down or restarting, though, an app keeps at most its export queue (2,048 spans) and drops the rest. If you cannot lose that, run an [OpenTelemetry Collector](https://opentelemetry.io/docs/collector/) next to the apps (a sidecar, or one per host) and point them at it with `OTEL_EXPORTER_OTLP_ENDPOINT`. It answers at once, keeps a queue on disk, and retries until the server takes it.
 
+```mermaid
+flowchart LR
+  A[Your app] -->|OTLP, answers at once| C[Collector next to it]
+  C --> Q[(Queue on disk)]
+  Q -->|retries until taken| S[Nestrix server]
+  S --> P[(PostgreSQL)]
+```
+
 [`examples/standalone/otel-collector.yaml`](https://github.com/nestrix-js/nestrix/blob/main/examples/standalone/otel-collector.yaml) is a complete configuration, and `docker-compose.collector.yml` beside it runs it. Two of its settings are not the defaults, and both matter:
 
 - `sending_queue.storage: file_storage`: the queue is on disk. The default is in memory, and a Collector restart loses it.

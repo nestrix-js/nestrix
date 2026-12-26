@@ -4,6 +4,20 @@ This page shows what Nestrix traces in NestJS microservices and what you set up 
 
 With `@nestjs/microservices` installed, Nestrix traces messages in both directions and connects them to the request that sent them. The trace context travels in the message's metadata: inside the packet for TCP and Redis, in headers for NATS, RabbitMQ, Kafka and MQTT 5.
 
+```mermaid
+sequenceDiagram
+  participant C as Browser
+  participant A as orders-api
+  participant B as billing-api
+  C->>A: POST /orders
+  A->>B: send invoice.create
+  B-->>A: the invoice
+  A->>B: emit order.placed
+  A-->>C: 201
+```
+
+Both messages carry the trace id, so all of it is one trace: the request, the message and its handler, and the event's handler, even after the response went out.
+
 - **Handler spans.** A `@MessagePattern` handler gets a `SERVER` span and an `@EventPattern` handler a `CONSUMER` span, named `<transport> <pattern>` (`tcp sum`, `kafka orders.created`), with `messaging.system`, `messaging.destination.name` and `messaging.operation.type = "process"`. The span is a child of the caller's span when the message carries trace context.
 - **Client spans.** `send` gets a `CLIENT` span per subscription and `emit` a `PRODUCER` span, and Nestrix adds the trace context to the outgoing packet. With no active span there is no span and no metadata.
 - **No setup** for clients registered through `ClientsModule`, for microservice-only apps (`NestFactory.createMicroservice`), or for a hybrid app whose microservice is connected with `inheritAppConfig: true`.

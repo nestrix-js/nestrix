@@ -2,7 +2,9 @@
 
 See what your NestJS app is doing: every request, the code and queries it ran, and where the time went. The dashboard runs inside your own app. No account, no extra server.
 
-![One request in the Nestrix dashboard, with the time each service call and SQL query took](docs/images/trace.png)
+**[Documentation](https://nestrix-js.github.io/nestrix/)** | [Getting started](https://nestrix-js.github.io/nestrix/guide/getting-started) | [Dashboard tour](https://nestrix-js.github.io/nestrix/guide/dashboard-tour) | [llms.txt](https://nestrix-js.github.io/nestrix/llms.txt) for AI tools
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-dark.webp"><img src="docs/images/overview-light.webp" alt="The Overview: a failing route, a repeated query and a slow route, then where the time goes"></picture>
 
 ## Quick start
 
@@ -52,6 +54,9 @@ Send your app a few requests and they show up. That's it. (The log also says tha
 
 ## What you see
 
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/trace-dark.webp"><img src="docs/images/trace-light.webp" alt="The trace of one checkout: every method, query and outgoing call, with the time each took"></picture>
+
+- **What to fix first,** in plain words: a route that fails, a query that runs in a loop, what got slower since the last release.
 - **Every request, step by step.** Which controller, service and SQL query ran, and how long each took.
 - **Errors, grouped,** each with the request that caused it.
 - **Slow routes and slow queries,** including the same query repeated in a loop (N+1).
@@ -60,6 +65,20 @@ Send your app a few requests and they show up. That's it. (The log also says tha
 The dashboard is open only on your own machine until you [turn it on for production](packages/nestjs/README.md#use-the-dashboard-in-production). Request bodies and the values passed to your database queries are not recorded by default.
 
 Already have Jaeger, Grafana, Datadog or another OpenTelemetry backend? [Send your traces there](packages/nestjs/README.md#send-traces-to-jaeger-grafana-datadog) instead, or as well.
+
+## How it works
+
+```mermaid
+flowchart LR
+  subgraph app[Your NestJS app]
+    N[Nestrix records each request] --> D[Dashboard at /_nestrix]
+  end
+  N -.->|if you set an endpoint| S[Nestrix server]
+  N -.->|if you set an endpoint| O[Jaeger, Grafana, Datadog]
+  S --> P[(PostgreSQL)]
+```
+
+Nothing leaves your app until you set an endpoint. Run the [standalone server](apps/server/README.md) when you have several services: it adds logs, metrics, SLOs and alerts. More in [How it works](https://nestrix-js.github.io/nestrix/guide/how-it-works).
 
 ## Packages
 
@@ -76,7 +95,8 @@ NestJS 12 and Node.js 26.13 or later. Nestrix is pre-1.0, so the API can still c
 
 ## Documentation
 
-- [Getting started](docs-site/guide/getting-started.md) and the other [guides](docs-site/guide)
+- [The documentation site](https://nestrix-js.github.io/nestrix/), with every guide, a tour of the dashboard and the configuration reference
+- [Set up with an AI tool](https://nestrix-js.github.io/nestrix/guide/ai-tools): a prompt to paste into Claude Code or Cursor
 - [Full reference](packages/nestjs/REFERENCE.md): every option
 - [Compatibility](docs/compatibility.md) and [upgrade notes](docs/upgrading.md)
 - [Architecture](docs/architecture.md) and [decisions](docs/decisions.md), for contributors

@@ -2,6 +2,7 @@
   "name": "@nestrix-js/nestjs",
   "version": "0.14.0",
   "description": "Nest-aware OpenTelemetry tracing for NestJS 12+, with an optional dashboard",
+  "homepage": "https://nestrix-js.github.io/nestrix/",
   "license": "Apache-2.0",
   "type": "module",
   "repository": {
