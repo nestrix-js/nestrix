@@ -28,14 +28,20 @@ export const PARTITIONED_TABLES = [
   // Issue #18 (D-105): created (empty) whether or not NESTRIX_METRICS is on, so retention and the
   // "partition for today in every table" readiness check need no condition.
   "metric_minutes",
+  // D-136: filled from the stored spans (`span-rollups.ts`).
+  "kind_minutes",
+  "class_own_minutes",
+  "call_minutes",
+  "trace_minutes",
 ] as const;
 export type PartitionedTable = (typeof PARTITIONED_TABLES)[number];
 
-const DAY_MS = 86_400_000;
+export const DAY_MS = 86_400_000;
 /** Days ahead of today that get partitions, today excluded. */
 export const DAYS_AHEAD = 2;
-const PARTITION_NAME =
-  /^(spans|traces|route_minutes|class_minutes|logs|metric_minutes)_p(\d{8})$/;
+const PARTITION_NAME = new RegExp(
+  `^(${PARTITIONED_TABLES.join("|")})_p(\\d{8})$`,
+);
 
 /** Days since the Unix epoch (UTC) of a Unix-ms time. */
 export function utcDay(unixMs: number): number {
@@ -47,7 +53,7 @@ export function dayLabel(day: number): string {
   return new Date(day * DAY_MS).toISOString().slice(0, 10).replaceAll("-", "");
 }
 
-function dayBound(day: number): string {
+export function dayBound(day: number): string {
   return `${new Date(day * DAY_MS).toISOString().slice(0, 10)} 00:00:00+00`;
 }
 

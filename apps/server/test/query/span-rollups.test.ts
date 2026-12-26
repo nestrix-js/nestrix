@@ -1,0 +1,371 @@
+/**
+ * The rollups of D-136 hold exactly what a read of all stored spans gives, whatever the order the
+ * spans came in, how often the work was cut off, and how many instances did it.
+ */
+import type {
+  AppMapResponse,
+  ClassStatsResponse,
+  DependenciesResponse,
+  OverviewResponse,
+} from "@nestrix-js/protocol";
+import pg from "pg";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { IngestBatch, IngestSpan } from "../../src/ingest/model.js";
+import { runMigrations } from "../../src/storage/migrate.js";
+import { PartitionManager } from "../../src/storage/partitions.js";
+import {
+  MAX_MINUTE_TARGETS,
+  SpanRollups,
+} from "../../src/storage/span-rollups.js";
+import { PostgresIngestSink } from "../../src/storage/writer.js";
+import {
+  batch,
+  createTestDb,
+  hex,
+  noDatabase,
+  type SpanInit,
+  skipReason,
+  span,
+  type TestDb,
+} from "../storage/helpers.js";
+import { startQueryServer } from "./helpers.js";
+import { differences, rawAnswers, rolledUpAnswers } from "./raw-spans.js";
+
+const MIN = 60_000;
+const NOW = Math.floor(Date.now() / MIN) * MIN;
+const FROM = new Date(NOW - 60 * MIN);
+const TO = new Date(NOW + 60 * MIN);
+const SEED = Number(process.env.ROLLUP_SEED ?? Date.now() % 1e9);
+
+/** mulberry32: a failed run is repeated with its seed. */
+function random(seed: number): () => number {
+  let a = seed;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32;
+  };
+}
+const rnd = random(SEED);
+const int = (n: number) => Math.floor(rnd() * n);
+const pick = <T>(of: readonly T[]) => of[int(of.length)] as T;
+
+const SERVICES = ["web", "api", "jobs"];
+const OUTBOUND: IngestSpan["attributes"][] = [
+  {
+    "db.system.name": "postgresql",
+    "server.address": "db",
+    "server.port": 5432,
+    "db.namespace": "shop",
+  },
+  { "db.system": "mysql", "db.name": "old" },
+  { "db.system.name": "redis", "server.address": "cache" },
+  { "messaging.system": "bullmq", "messaging.destination.name": "mail" },
+  {
+    "http.request.method": "POST",
+    "url.full": "https://pay.example.com:8443/v1/charge?id=1",
+  },
+  {
+    "http.method": "GET",
+    "server.address": "mail.example.com",
+    "server.port": 443,
+  },
+  { "http.request.method": "GET" },
+  {},
+];
+
+interface Sent {
+  service: string;
+  resource: Record<string, string>;
+  span: IngestSpan;
+}
+
+/** A request through up to three services, with its spans in random order. */
+function trace(): Sent[] {
+  const traceId = hex(16);
+  const out: Sent[] = [];
+  // One environment per trace: `traces` keeps the first one it saw, whatever comes later (D-101).
+  const environment = pick<Record<string, string>>([
+    {},
+    { "deployment.environment.name": "prod" },
+  ]);
+  const add = (service: string, init: Partial<SpanInit>) => {
+    const s = span({ traceId, startMs: 0, durationMs: rnd() * 40, ...init });
+    if (rnd() < 0.15) s.status = { code: "error" };
+    out.push({
+      service,
+      resource: { ...environment, "service.version": `${service}-${int(2)}` },
+      span: s,
+    });
+    return s;
+  };
+  const inside = (service: string, parent: IngestSpan, depth: number) => {
+    for (let i = int(4); i > 0; i--) {
+      const at = {
+        parentSpanId: parent.spanId,
+        // A child of another host may start before its parent, or in the next minute.
+        startMs: Number(parent.startTimeUnixNano / 1_000_000n) + int(20) - 3,
+      };
+      const what = int(3);
+      if (what === 0) {
+        const s = add(service, {
+          ...at,
+          attributes: {
+            "nestrix.component": "provider",
+            "nestrix.class": pick(["Orders", "Bills"]),
+            "nestrix.method": pick(["list", "one"]),
+          },
+        });
+        if (depth < 4) inside(service, s, depth + 1);
+      } else if (what === 1) {
+        add(service, {
+          ...at,
+          kind: pick(["client", "client", "producer"]),
+          attributes: pick(OUTBOUND),
+        });
+      } else {
+        const call = add(service, {
+          ...at,
+          kind: pick(["client", "producer"]),
+          attributes: pick(OUTBOUND),
+        });
+        const other = pick(SERVICES);
+        for (let n = pick([0, 1, 1, 2]); n > 0; n--) {
+          const s = add(other, {
+            ...at,
+            parentSpanId: call.spanId,
+            kind: pick(["server", "consumer"]),
+            attributes: {
+              "http.request.method": "POST",
+              "http.route": "/in",
+              "http.response.status_code": 200,
+            },
+          });
+          if (depth < 4) inside(other, s, depth + 1);
+        }
+      }
+    }
+  };
+  const service = pick(SERVICES);
+  const root = add(service, {
+    startMs: NOW - int(4) * MIN + pick([0, 0, 59_990]) + int(9),
+    durationMs: 5 + rnd() * 300,
+    ...pick<Partial<SpanInit>>([
+      {
+        kind: "server" as const,
+        attributes: {
+          "http.request.method": "GET",
+          "http.route": pick(["/a", "/b/:id"]),
+          "http.response.status_code": pick([200, 302, 404, 500]),
+        },
+      },
+      {
+        kind: "server" as const,
+        attributes: {
+          "http.request.method": "GET",
+          "http.response.status_code": 404,
+        },
+      },
+      {
+        kind: "consumer" as const,
+        attributes: { "messaging.system": "bullmq" },
+      },
+      { kind: "internal" as const, attributes: {} },
+    ]),
+  });
+  inside(service, root, 0);
+  // Some spans never arrive.
+  return out.filter((s) => s.span === root || rnd() > 0.05);
+}
+
+const shuffle = <T>(of: T[]) =>
+  of
+    .map((v) => [rnd(), v] as const)
+    .sort((a, b) => a[0] - b[0])
+    .map(([, v]) => v);
+
+/** Spans in batches of one service each, spans of one trace often far apart; some come twice. */
+function batchesOf(traces: Sent[][]): IngestBatch[] {
+  const groups = new Map<string, { of: Sent; spans: IngestSpan[] }>();
+  for (const sent of traces) {
+    for (const s of sent) {
+      const key = `${s.service} ${JSON.stringify(s.resource)} ${int(6)}`;
+      const group = groups.get(key) ?? { of: s, spans: [] };
+      group.spans.push(s.span);
+      groups.set(key, group);
+    }
+  }
+  const all = [...groups.values()].map((g) =>
+    batch(g.of.service, g.spans, g.of.resource),
+  );
+  return shuffle([...all, ...all.filter(() => rnd() < 0.2)]);
+}
+
+describe.skipIf(noDatabase)(`span rollups ${skipReason}`, () => {
+  let db: TestDb;
+  let partitions: PartitionManager;
+  let sink: PostgresIngestSink;
+  const errors: unknown[] = [];
+  const rollups = (pool: pg.Pool = db.pool) =>
+    new SpanRollups(pool, partitions, {
+      maxWaitMs: 30_000,
+      onError: (e) => errors.push(e),
+    });
+  const compare = async (slowest: boolean) =>
+    differences(
+      await rawAnswers(db.pool, FROM, TO),
+      await rolledUpAnswers(db.pool, FROM, TO),
+      slowest,
+    );
+  /** Runs from the oldest state until everything is in. */
+  const fill = async (r: SpanRollups) => {
+    for (let i = 0; (await r.fresh()) !== 0; i++) {
+      if (i > 50) throw new Error(`not filled: ${errors.join(", ")}`);
+      await r.start();
+      await r.stop();
+      r = rollups();
+    }
+  };
+
+  beforeAll(async () => {
+    db = await createTestDb("spanrollups");
+    await runMigrations(db.pool);
+    partitions = new PartitionManager(db.pool, { retentionDays: 7 });
+    await partitions.start();
+    sink = new PostgresIngestSink(db.pool, partitions);
+  });
+  afterAll(async () => {
+    partitions?.stop();
+    await db?.drop();
+  });
+
+  it(`equals the raw read after late spans, repeats, two instances and a crash (seed ${SEED})`, async () => {
+    await fill(rollups());
+    const dying = new pg.Pool({ connectionString: db.url });
+    dying.on("connect", (client) => {
+      const query = client.query.bind(client) as (...a: unknown[]) => unknown;
+      client.query = ((...a: unknown[]) => {
+        if (String(a[0]).startsWith("UPDATE rollup_state"))
+          throw new Error("crash");
+        return query(...a);
+      }) as typeof client.query;
+    });
+    for (const b of batchesOf(Array.from({ length: 150 }, trace))) {
+      await sink.write(b);
+      const what = int(6);
+      if (what === 0) await rollups().fresh();
+      if (what === 1) await Promise.all([rollups().fresh(), rollups().fresh()]);
+      if (what === 2) await rollups(dying).fresh();
+    }
+    expect(errors.map(String).filter((e) => e !== "Error: crash")).toEqual([]);
+    expect(errors.length).toBeGreaterThan(0);
+    await dying.end();
+    await fill(rollups());
+    expect(await compare(false)).toEqual([]);
+  });
+
+  it("fills from what was stored before it, while spans still come in", async () => {
+    const more = batchesOf(Array.from({ length: 60 }, trace));
+    for (const b of more.splice(0, more.length / 2)) await sink.write(b);
+    // As right after the upgrade of a database with spans.
+    await db.pool.query(
+      "TRUNCATE rollup_state, rollup_queue, kind_minutes, class_own_minutes, call_minutes, trace_minutes",
+    );
+    await Promise.all([
+      fill(rollups()),
+      (async () => {
+        for (const b of more) await sink.write(b);
+      })(),
+    ]);
+    await fill(rollups());
+    expect(await compare(false)).toEqual([]);
+    const { rows } = await db.pool.query(
+      "SELECT count(*)::int AS n FROM rollup_queue",
+    );
+    expect(rows[0]).toEqual({ n: 0 });
+  });
+
+  it("says so on the pages while a window is not filled", async () => {
+    const server = await startQueryServer(db.url);
+    try {
+      const pages = async () => {
+        const [map, dependencies, classes, overview] = await Promise.all([
+          server.json<AppMapResponse>("/api/v1/map?windowMinutes=60"),
+          server.json<DependenciesResponse>(
+            "/api/v1/dependencies?windowMinutes=60",
+          ),
+          server.json<ClassStatsResponse>("/api/v1/classes?windowMinutes=60"),
+          server.json<OverviewResponse>("/api/v1/overview?windowMinutes=60"),
+        ]);
+        return { map, dependencies, classes, overview };
+      };
+      const full = await pages();
+      expect(full.map.edges.length).toBeGreaterThan(0);
+      expect(full.map.truncated).toBeUndefined();
+      expect(full.classes.ownTimeTruncated).toBeUndefined();
+
+      await server.app.get(SpanRollups).stop();
+      await db.pool.query(
+        "TRUNCATE rollup_state, rollup_queue, kind_minutes, class_own_minutes, call_minutes, trace_minutes",
+      );
+      const none = await pages();
+      expect(none.map).toMatchObject({ truncated: true, edges: [] });
+      expect(none.dependencies).toMatchObject({
+        truncated: true,
+        dependencies: [],
+      });
+      expect(none.classes.ownTimeTruncated).toBe(true);
+      expect(none.classes.classes.map((c) => c.calls)).toEqual(
+        full.classes.classes.map((c) => c.calls),
+      );
+      expect(none.overview.status).not.toEqual(full.overview.status);
+      expect(none.overview.previousCovered).toBe(false);
+
+      await fill(rollups());
+      const again = await pages();
+      const calls = (map: AppMapResponse) =>
+        map.edges.map((e) => `${e.from} ${e.to} ${e.calls} ${e.errors}`).sort();
+      expect(calls(again.map)).toEqual(calls(full.map));
+      expect(again.map.truncated).toBeUndefined();
+      expect(again.overview.status).toEqual(full.overview.status);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("keeps at most 200 targets a minute, and counts the others together", async () => {
+    const startMs = NOW + MIN;
+    const calls = (from: number, n: number) =>
+      batch(
+        "wide",
+        Array.from({ length: n }, (_, i) =>
+          span({
+            traceId: hex(16),
+            startMs,
+            durationMs: 1,
+            kind: "client",
+            attributes: {
+              "http.request.method": "GET",
+              "server.address": `t${from + i}.example.com`,
+            },
+          }),
+        ),
+      );
+    for (const [from, n] of [
+      [0, 150],
+      [100, 150],
+      [240, 60],
+    ] as const) {
+      await sink.write(calls(from, n));
+      await rollups().fresh();
+    }
+    const { rows } = await db.pool.query(
+      `SELECT count(*)::int AS n, sum(calls)::int AS calls, sum(calls) FILTER (WHERE target = '{}')::int AS rest
+         FROM call_minutes WHERE service_name = 'wide'`,
+    );
+    expect(rows[0].calls).toBe(360);
+    expect(rows[0].n).toBeLessThanOrEqual(MAX_MINUTE_TARGETS + 1);
+    expect(rows[0].rest).toBeGreaterThanOrEqual(100);
+  });
+});

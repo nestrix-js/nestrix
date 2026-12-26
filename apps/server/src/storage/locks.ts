@@ -18,3 +18,5 @@ export const ALERTS_LOCK = 4;
 export const LOGS_LOCK_CLASS = 0x4e53544c;
 /** Session lock around one run of the error-group sync (`errors/sync.ts`, issue #26). */
 export const ERROR_GROUPS_LOCK = 26;
+/** Transaction lock around one step of the span rollups (`span-rollups.ts`, D-136). */
+export const ROLLUP_LOCK = 27;

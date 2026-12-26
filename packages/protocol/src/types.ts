@@ -396,8 +396,8 @@ export interface ClassStatsResponse {
    */
   methodsState: "on" | "off" | "no-data-in-range";
   /**
-   * Standalone server: true when the own-time estimate (`ownMs`, `ownAvgMs`) was read from the
-   * newest sampled method spans only, because the range holds more than the server reads.
+   * Standalone server: true when the own-time estimate (`ownMs`, `ownAvgMs`) is from the newer
+   * part of the range only (see `AppMapResponse.truncated`).
    */
   ownTimeTruncated?: boolean;
   /** Kept for compatibility: true unless `methodsState` is `off`. `classes` is empty when false. */
@@ -469,8 +469,9 @@ export interface AppMapResponse {
   fromUnixMs: number;
   toUnixMs: number;
   /**
-   * Standalone server: true when the range holds more client and producer spans than the server
-   * reads, so the map is built from the newest ones (the same holds for `DependenciesResponse`).
+   * Standalone server: true when the start of the range is not in the server's rollups yet (after
+   * an upgrade it fills them from the stored spans, newest first), so the map is built from the
+   * newer part (the same holds for `DependenciesResponse`).
    */
   truncated?: boolean;
   nodes: MapNode[];

@@ -397,7 +397,7 @@ Every connection sets `jit = off`: compiling the queries over many partitions to
 
 ## Retention and partitions
 
-`spans`, `traces`, the per-minute rollups and the trace logs (`logs`) are partitioned by UTC day. At start and then every hour the server creates partitions for today and the next two days and drops partitions older than `NESTRIX_RETENTION_DAYS`. A run waits at most 5 s for a table a long query holds, and is retried an hour later; at start it stops the server only when today has no partition. With 7 and today 2026-11-11, 2026-11-04 is the oldest day kept: at least 7 days of data, up to nearly 8. Retention is by dropping partitions, so it is instant and leaves no dead rows. Per-route and per-class statistics are rolled up per minute at ingest; a retried export is not counted twice. Class counts are post-sampling, because the server sees only what services chose to export.
+`spans`, `traces`, the per-minute rollups and the trace logs (`logs`) are partitioned by UTC day. At start and then every hour the server creates partitions for today and the next two days and drops partitions older than `NESTRIX_RETENTION_DAYS`. A run waits at most 5 s for a table a long query holds, and is retried an hour later; at start it stops the server only when today has no partition. With 7 and today 2026-11-11, 2026-11-04 is the oldest day kept: at least 7 days of data, up to nearly 8. Retention is by dropping partitions, so it is instant and leaves no dead rows. Per-route and per-class statistics are rolled up per minute at ingest; a retried export is not counted twice. What the Overview, Map, Dependencies and Classes pages read of the stored spans (own time, calls between services and to databases, outcomes) is rolled up per minute by PostgreSQL, a few seconds after ingest and before such a page is read (D-136), and dropped with the spans. Class counts are post-sampling, because the server sees only what services chose to export.
 
 ## Error triage
 
@@ -499,6 +499,17 @@ ALTER INDEX spans_errors_ingest_seq_idx ATTACH PARTITION spans_pYYYYMMDD_errors_
 ```
 
 Partitions created afterwards inherit the index and the default.
+
+### Upgrading to the rollups of the stored spans (D-136)
+
+`0027_span_rollups.sql` creates five tables and two triggers on `traces`. It reads and rewrites nothing, so it commits at once; the triggers need a lock for which it waits until the running ingest transaction ends. No replica has to stop.
+
+The rollups are then filled from the spans already stored, in the background, the newest first, in steps of 5,000 traces with pauses as long as the steps. Measured: 30 to 50 seconds per million spans (22 million on 4 cores in 19 minutes; 4 million with PostgreSQL on 1 core and 800 MB in 2 minutes). Until that is done:
+
+- **Map** and **Dependencies** count the part of a range that is filled; the API's answer has `truncated: true`. **Classes** does so for own time only (`ownTimeTruncated: true`); calls, errors and total time are complete.
+- **Overview** counts the time per kind, the outcomes and the dependencies the same way, and has no comparison with the window before (`previousCovered: false`) and no new releases until its two windows are filled.
+
+After a few seconds the last minutes are filled, so the default window is soon complete. A restart goes on where the fill stopped. `SELECT from_trace, covered_from FROM rollup_state` shows how far it is: `covered_from` goes back in time, and `from_trace` is 0 at the end.
 
 ### Upgrading to shared sessions (issue #31)
 
