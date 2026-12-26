@@ -44,6 +44,7 @@ const HISTOGRAM_SUMS = Array.from(
   { length: HISTOGRAM_BUCKETS },
   (_, i) => `sum(hist[${i + 1}])::bigint`,
 ).join(",");
+
 /** Sums of `route_minutes` over the rule's window (one query; histogram summed in SQL). */
 export function windowTotals(
   db: Pool | PoolClient,

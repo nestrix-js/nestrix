@@ -44,6 +44,13 @@ import { buildRedactedQueryKeys, scrubSpanAttributes } from "../privacy.js";
 import type { ResolvedOptions } from "../resolve-options.js";
 import { type LogSink, setLogSink } from "./sink.js";
 
+/** An enum of `gzip` and `none`, in a package we do not depend on. */
+type ExporterCompression = NonNullable<
+  ConstructorParameters<
+    typeof import("@opentelemetry/exporter-logs-otlp-http").OTLPLogExporter
+  >[0]
+>["compression"];
+
 /** The classes taken from the optional packages. A seam so tests can make the import fail. */
 export interface LogExportModules {
   LoggerProvider: typeof LoggerProvider;
@@ -52,6 +59,7 @@ export interface LogExportModules {
     url: string;
     headers: Record<string, string>;
     timeoutMillis: number;
+    compression: ExporterCompression;
     httpAgentOptions?: (protocol: string) => HttpAgent;
   }) => ConstructorParameters<typeof BatchLogRecordProcessor>[0]["exporter"];
 }
@@ -180,6 +188,7 @@ export function setupLogExport(
             url: otlp.url,
             headers: { ...otlp.headers },
             timeoutMillis: otlp.timeoutMillis,
+            compression: otlp.compression as ExporterCompression,
             httpAgentOptions: (protocol: string) => agents.factory(protocol),
           }),
           { signal: "logs", tracker },

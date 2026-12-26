@@ -19,6 +19,7 @@
     "bench:startup": "node src/startup.mjs",
     "bench:outage": "node src/outage.mjs",
     "bench:memory": "node src/memory.mjs",
+    "bench:request-cost": "node src/request-cost.mjs",
     "bench:install-size": "node src/install-size.mjs",
     "bench:ingest-memory": "node src/ingest-memory.mjs",
     "all": "node src/all.mjs",
@@ -31,6 +32,7 @@
     "@nestrix-js/nestjs": "workspace:*",
     "@opentelemetry/api": "~1.10.0",
     "express-esm": "workspace:*",
+    "pg": "^8.23.1",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2"
   },

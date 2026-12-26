@@ -38,6 +38,8 @@ Memory for requests in flight is capped at 320 MiB for the whole server, but the
 
 To run in less memory, lower the budget with `NESTRIX_INGEST_MEMORY_BUDGET_MB` (32 to 1024 MiB) and give the container at least **200 MiB + 1.6 × the budget** (**measured** at 32, 64 and 128 MiB in a Linux container; at 128 MiB a 352 MiB limit was killed for memory and 416 MiB held, see the server README, "Choosing a budget"). Below 320 MiB the per-request limits shrink with the budget (a 128 MiB budget allows 8 MiB bodies and 40 000 spans per request; **from the code**), so lower the exporters' batch size to match, and expect more 503s under bursts (exporters retry). Requests and limits for a 128 MiB budget, **estimate**: 256 MiB requested, 448 MiB limit.
 
+**Traffic from the app.** Exports to another machine are compressed with gzip. **Measured** on 2026-12-27 on one real app at full rate: 26 MB instead of 480 MB for 44,000 requests (18 times less), for 0.16 ms more CPU a request (4.75 to 4.91 ms). `OTEL_EXPORTER_OTLP_COMPRESSION=none` turns it off.
+
 What the numbers leave out: dashboard queries (a heavy page on a large database costs PostgreSQL more than ingest does), traces with many more attributes, and network between the pieces.
 
 ### Storage

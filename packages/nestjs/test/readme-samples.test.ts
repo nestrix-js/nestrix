@@ -64,6 +64,7 @@ const OPTIONS = [
   "export.otlp.endpoint",
   "export.otlp.headers",
   "export.otlp.timeoutMillis",
+  "export.otlp.compression",
   "export.queue",
   "export.queue.maxQueueSize",
   "export.queue.maxExportBatchSize",

@@ -9,6 +9,8 @@ import type {
 
 export interface ReceivedSpan {
   name: string;
+  /** As OTLP numbers it: the API's kind plus one. */
+  kind: number;
   traceId: string;
   spanId: string;
   parentSpanId: string | undefined;
@@ -70,6 +72,7 @@ export async function startReceiver(): Promise<Receiver> {
             for (const s of ss.spans ?? []) {
               receiver.spans.push({
                 name: s.name,
+                kind: s.kind,
                 traceId: s.traceId,
                 spanId: s.spanId,
                 parentSpanId: s.parentSpanId || undefined,
@@ -170,5 +173,5 @@ export function config(
 }
 
 export function otlp(url: string, timeoutMillis = 2000) {
-  return { url, headers: {}, timeoutMillis };
+  return { url, headers: {}, timeoutMillis, compression: "none" as const };
 }

@@ -96,6 +96,7 @@ export class NestrixCore
           {
             ...options,
             scrub: (span) => rt.scrubSpanAttributes(span, queryKeys),
+            scrubs: rt.isScrubbedName,
             dashboardStore: dashboard ? options.store : undefined,
             dashboardLogs: options.ui.mode !== "off" && options.ui.logs,
           },

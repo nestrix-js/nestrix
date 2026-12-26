@@ -54,6 +54,11 @@ export interface NestrixOtlpOptions {
   headers?: Record<string, string>;
   /** Per export request. Default 10000. */
   timeoutMillis?: number;
+  /**
+   * Of the request bodies of all three signals. Default: `OTEL_EXPORTER_OTLP_COMPRESSION` and its
+   * `_TRACES_`, `_LOGS_` and `_METRICS_` forms, then `'gzip'`, except to a loopback address.
+   */
+  compression?: "gzip" | "none";
 }
 
 export interface NestrixQueueOptions {

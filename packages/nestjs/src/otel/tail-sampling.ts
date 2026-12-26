@@ -16,7 +16,6 @@
 import {
   type Attributes,
   type Context,
-  isSpanContextValid,
   type Link,
   SamplingDecision,
   type SpanContext,
@@ -39,6 +38,7 @@ import {
   ATTR_SAMPLING_PROBABILITY,
   type TailRegistry,
 } from "../tail-sampling.js";
+import { hasIds } from "../trace-limit.js";
 import { settle } from "./redacting-exporter.js";
 import type { TelemetryDiagnostics } from "./types.js";
 
@@ -93,7 +93,7 @@ export function createTailSampler(
           attributes: result.attributes,
           traceState: result.traceState,
         };
-        if (parent === undefined || !isSpanContextValid(parent)) return record;
+        if (parent === undefined || !hasIds(parent)) return record;
         if (parent.isRemote === true) return result;
         if ((parent.traceFlags & TraceFlags.SAMPLED) !== 0) return result;
         return registry.isRecording(traceId) ? record : result;

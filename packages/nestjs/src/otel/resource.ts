@@ -10,6 +10,7 @@ import {
   ATTR_SERVICE_NAME,
   ATTR_SERVICE_VERSION,
 } from "@opentelemetry/semantic-conventions";
+import { flatString } from "../flat-string.js";
 import { parseResourceAttributesEnv } from "./resource-env.js";
 import type { TelemetryConfig, TelemetryHandle } from "./types.js";
 
@@ -44,7 +45,11 @@ export function buildResource(
   if (config.serviceName) own[ATTR_SERVICE_NAME] = config.serviceName;
   if (config.serviceVersion) own[ATTR_SERVICE_VERSION] = config.serviceVersion;
   return defaultResource()
-    .merge(resourceFromAttributes({ [ATTR_SERVICE_INSTANCE_ID]: randomUUID() }))
+    .merge(
+      resourceFromAttributes({
+        [ATTR_SERVICE_INSTANCE_ID]: flatString(randomUUID()),
+      }),
+    )
     .merge(resourceFromAttributes(fromEnv ?? {}))
     .merge(resourceFromAttributes(own));
 }

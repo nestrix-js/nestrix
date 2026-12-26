@@ -5,6 +5,7 @@
  */
 import type { NestrixExportFailureCallback } from "../export-status.js";
 import type { RedactableSpan, RedactHook } from "../options.js";
+import type { OtlpCompression } from "../resolve-options.js";
 import type { StoreLimits } from "../store/limits.js";
 import type { TraceStore } from "../store/store.js";
 
@@ -14,6 +15,7 @@ export interface TelemetryOtlpConfig {
   readonly headers: Readonly<Record<string, string>>;
   /** Per export, including the exporter's own retries. */
   readonly timeoutMillis: number;
+  readonly compression: OtlpCompression;
 }
 
 export interface TelemetryQueueConfig {
@@ -71,6 +73,11 @@ export interface TelemetryConfig {
    * exported span before `redact`. A throw drops the span and counts the failure.
    */
   readonly scrub?: ((span: RedactableSpan) => void) | undefined;
+  /**
+   * Whether `scrub` can change an attribute of this name. When set, a span it cannot change is
+   * exported without a copy, unless there is a `redact` hook.
+   */
+  readonly scrubs?: ((name: string) => boolean) | undefined;
   /** Upper bound for `shutdown()`. Default 5000. */
   readonly shutdownTimeoutMillis?: number | undefined;
   /**

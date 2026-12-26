@@ -425,13 +425,15 @@ export function installedTraceSpanCounter():
 }
 
 /**
- * A span context with real ids, checked against the all-zero ids only (what
- * `INVALID_SPAN_CONTEXT` carries), as `methods/wrap.ts` does: `isSpanContextValid` runs two
- * regular expressions, too slow for every span.
+ * A span context with real ids: of the right length and not all zero (what `INVALID_SPAN_CONTEXT`
+ * carries). `isSpanContextValid` also looks at every digit, too slow to repeat for every span; the
+ * SDK and the propagator make or check them once.
  */
-function hasIds(sc: SpanContext | undefined): sc is SpanContext {
+export function hasIds(sc: SpanContext | undefined): sc is SpanContext {
   return (
     sc !== undefined &&
+    sc.traceId.length === 32 &&
+    sc.spanId.length === 16 &&
     sc.traceId !== INVALID_TRACEID &&
     sc.spanId !== INVALID_SPANID
   );
