@@ -250,10 +250,226 @@ function underUnsampledParent(sc: SpanContext | undefined): boolean {
 }
 
 /**
+ * What a wrapper knows of its method. The functions below are shared by every wrapper and take this:
+ * with functions of their own per method, an app with hundreds of methods calls hundreds of different
+ * functions from one place, which V8 cannot make fast.
+ */
+interface Wrapped {
+  readonly plan: PlanSwitch;
+  readonly proto: object;
+  readonly method: string;
+  readonly original: Fn;
+  readonly entry: EntryKind | undefined;
+  readonly spanName: string;
+  readonly attributes: Attributes;
+}
+
+/**
+ * The method the prototype holds at call time, so a `vi.spyOn(Class.prototype, m)` after decoration
+ * applies.
+ */
+function target({ proto, method, original }: Wrapped): Fn {
+  try {
+    const f = (proto as Record<string, unknown>)[method];
+    if (f === original) return original;
+    if (typeof f === "function" && !WRAPPERS.has(f)) return f as Fn;
+  } catch (error) {
+    diagnostics.countFailure("methods.lookup", error);
+  }
+  return original;
+}
+
+/** No span: calls the method, reporting to the sink when one is installed. */
+function untraced(
+  wrapped: Wrapped,
+  fn: Fn,
+  self: unknown,
+  args: unknown[],
+  sink: MethodCallSink | undefined,
+  t0: number,
+): unknown {
+  if (!sink) return Reflect.apply(fn, self, args);
+  const { plan, method } = wrapped;
+  let result: unknown;
+  try {
+    result = Reflect.apply(fn, self, args);
+  } catch (error) {
+    report(sink, plan, method, t0, true);
+    throw error;
+  }
+  if (isNativePromise(result)) {
+    try {
+      return Reflect.apply(promiseThen, result, [
+        (value: unknown) => {
+          report(sink, plan, method, t0, false);
+          return value;
+        },
+        (error: unknown) => {
+          report(sink, plan, method, t0, true);
+          throw error;
+        },
+      ]);
+    } catch (error) {
+      diagnostics.countFailure("methods.promise", error);
+      return result;
+    }
+  }
+  report(sink, plan, method, t0, false);
+  return result;
+}
+
+function invoke(wrapped: Wrapped, self: unknown, args: unknown[]): unknown {
+  const { plan, method, entry, spanName, attributes } = wrapped;
+  const fn = target(wrapped);
+  if (!plan.on) return Reflect.apply(fn, self, args);
+
+  let sink: MethodCallSink | undefined;
+  let t0 = 0;
+  let span: Span | undefined;
+  let ctx: Context | undefined;
+  try {
+    sink = getMethodCallSink();
+    if (sink) t0 = performance.now();
+    const active = context.active();
+    // D-119, D-120: a caller's span that has not started is inside a recorded trace, and asking for
+    // its context would start it.
+    // Suppressed tracing gets no span whatever happens, so no stand-in either.
+    const canWait =
+      entry === undefined && active.getValue(SUPPRESS_TRACING_KEY) !== true;
+    const caller = canWait ? trace.getSpan(active) : undefined;
+    const inPending = caller instanceof LazySpan && caller.pending;
+    const sc = inPending ? undefined : trace.getSpanContext(active);
+    let undecided: string | undefined;
+    if (inPending) undecided = caller.undecidedTrace;
+    else if (canWait) undecided = undecidedTraceOf(sc);
+    if (entry === "scheduled") {
+      // A scheduled tick always starts its own trace, linked to whatever was active (D-62): a
+      // timer callback can inherit the context of whatever registered it.
+      span = startNestrixSpan(
+        trace.getTracer(TRACER_NAME),
+        spanName,
+        {
+          kind: SpanKind.INTERNAL,
+          attributes,
+          root: true,
+          links: hasIds(sc) ? [{ context: sc }] : undefined,
+        },
+        active,
+      );
+    } else if (!inPending && underUnsampledParent(sc)) {
+      // No span; if the parent was dropped by maxSpansPerTrace, count this one too (D-78).
+      noteSkippedSpan(active, SpanKind.INTERNAL, attributes);
+    } else if (
+      (inPending ||
+        undecided !== undefined ||
+        (plan.minDurationMs > 0 &&
+          canWait &&
+          hasIds(sc) &&
+          sc.isRemote !== true)) &&
+      // At the limit the call goes to the sampler, which counts it as dropped.
+      (undecided === undefined ||
+        plan.minDurationMs > 0 ||
+        reserveSpan(undecided))
+    ) {
+      // The first span of the trace in this process is never left out, so not under a remote one.
+      span = new LazySpan(
+        TRACER_NAME,
+        spanName,
+        SpanKind.INTERNAL,
+        attributes,
+        active,
+        plan.minDurationMs,
+        undecided,
+        inPending ? caller : undefined,
+      );
+    } else if (
+      entry === "job" ||
+      hasIds(inPending ? trace.getSpanContext(active) : sc)
+    ) {
+      // Ordinary methods: a child of the active span; with no valid active span they get none
+      // (D-67). BullMQ `process` starts a root when there is none (D-62).
+      span = startNestrixSpan(
+        trace.getTracer(TRACER_NAME),
+        spanName,
+        { kind: SpanKind.INTERNAL, attributes },
+        active,
+      );
+    }
+    // A job's or scheduled tick's root is where `recordError` writes (D-93).
+    if (span) {
+      const withSpan = setActiveSpan(active, span);
+      if (entry === "scheduled") ctx = markLocalRoot(withSpan, span);
+      else if (span instanceof LazySpan) ctx = withSpan;
+      else ctx = withLocalRoot(active, span, withSpan);
+    }
+  } catch (error) {
+    diagnostics.countFailure("methods.start-span", error);
+    if (span) endSpan(span);
+    span = undefined;
+    ctx = undefined;
+  }
+  if (!span || !ctx) return untraced(wrapped, fn, self, args, sink, t0);
+
+  // 0: not entered, 1: returned, 2: threw. The method's own throw is captured and rethrown below,
+  // so a failure of the context manager can be told apart from a failure of the method.
+  let state = 0;
+  let result: unknown;
+  let thrown: unknown;
+  try {
+    context.with(ctx, () => {
+      try {
+        result = Reflect.apply(fn, self, args);
+        state = 1;
+      } catch (error) {
+        thrown = error;
+        state = 2;
+      }
+    });
+  } catch (error) {
+    diagnostics.countFailure("methods.context", error);
+  }
+  if (state === 0) {
+    // The context manager failed before running the method: run it once, untraced.
+    endSpan(span);
+    return untraced(wrapped, fn, self, args, sink, t0);
+  }
+  if (state === 2) {
+    failSpan(span, thrown, entry !== undefined);
+    report(sink, plan, method, t0, true);
+    throw thrown;
+  }
+  // Only plain native promises are followed. A Promise subclass may be lazy or carry its own API;
+  // other thenables and Observables are returned untouched and the span ends now (§4.3).
+  if (isNativePromise(result)) {
+    const s = span;
+    try {
+      return Reflect.apply(promiseThen, result, [
+        (value: unknown) => {
+          endSpan(s);
+          report(sink, plan, method, t0, false);
+          return value;
+        },
+        (error: unknown) => {
+          failSpan(s, error, entry !== undefined);
+          report(sink, plan, method, t0, true);
+          throw error;
+        },
+      ]);
+    } catch (error) {
+      diagnostics.countFailure("methods.promise", error);
+      endSpan(s);
+      report(sink, plan, method, t0, false);
+      return result;
+    }
+  }
+  endSpan(span);
+  report(sink, plan, method, t0, false);
+  return result;
+}
+
+/**
  * Builds the wrapper for one method of a class. The wrapper is a concise method, like the
- * original, so it has no `prototype` and is not constructible. It calls the method the prototype
- * holds at call time (so a `vi.spyOn(Class.prototype, m)` after decoration applies), falling back to
- * `original`.
+ * original, so it has no `prototype` and is not constructible.
  */
 export function makeWrapper(
   plan: PlanSwitch,
@@ -270,206 +486,18 @@ export function makeWrapper(
     "nestrix.component": plan.kind,
   };
   if (entry) attributes["nestrix.entry"] = entry;
-  const scheduled = entry === "scheduled";
-
-  function target(): Fn {
-    try {
-      const f = (proto as Record<string, unknown>)[method];
-      if (typeof f === "function" && !WRAPPERS.has(f)) return f as Fn;
-    } catch (error) {
-      diagnostics.countFailure("methods.lookup", error);
-    }
-    return original;
-  }
-
-  /** No span: calls the method, reporting to the sink when one is installed. */
-  function untraced(
-    fn: Fn,
-    self: unknown,
-    args: unknown[],
-    sink: MethodCallSink | undefined,
-    t0: number,
-  ): unknown {
-    if (!sink) return Reflect.apply(fn, self, args);
-    let result: unknown;
-    try {
-      result = Reflect.apply(fn, self, args);
-    } catch (error) {
-      report(sink, plan, method, t0, true);
-      throw error;
-    }
-    if (isNativePromise(result)) {
-      try {
-        return Reflect.apply(promiseThen, result, [
-          (value: unknown) => {
-            report(sink, plan, method, t0, false);
-            return value;
-          },
-          (error: unknown) => {
-            report(sink, plan, method, t0, true);
-            throw error;
-          },
-        ]);
-      } catch (error) {
-        diagnostics.countFailure("methods.promise", error);
-        return result;
-      }
-    }
-    report(sink, plan, method, t0, false);
-    return result;
-  }
-
-  function invoke(self: unknown, args: unknown[]): unknown {
-    const fn = target();
-    if (!plan.on) return Reflect.apply(fn, self, args);
-
-    let sink: MethodCallSink | undefined;
-    let t0 = 0;
-    let span: Span | undefined;
-    let ctx: Context | undefined;
-    try {
-      sink = getMethodCallSink();
-      if (sink) t0 = performance.now();
-      const active = context.active();
-      // D-119, D-120: a caller's span that has not started is inside a recorded trace, and asking for
-      // its context would start it.
-      // Suppressed tracing gets no span whatever happens, so no stand-in either.
-      const canWait =
-        entry === undefined && active.getValue(SUPPRESS_TRACING_KEY) !== true;
-      const caller = canWait ? trace.getSpan(active) : undefined;
-      const inPending = caller instanceof LazySpan && caller.pending;
-      const sc = inPending ? undefined : trace.getSpanContext(active);
-      let undecided: string | undefined;
-      if (inPending) undecided = caller.undecidedTrace;
-      else if (canWait) undecided = undecidedTraceOf(sc);
-      if (scheduled) {
-        // A scheduled tick always starts its own trace, linked to whatever was active (D-62): a
-        // timer callback can inherit the context of whatever registered it.
-        span = startNestrixSpan(
-          trace.getTracer(TRACER_NAME),
-          spanName,
-          {
-            kind: SpanKind.INTERNAL,
-            attributes,
-            root: true,
-            links: hasIds(sc) ? [{ context: sc }] : undefined,
-          },
-          active,
-        );
-      } else if (!inPending && underUnsampledParent(sc)) {
-        // No span; if the parent was dropped by maxSpansPerTrace, count this one too (D-78).
-        noteSkippedSpan(active, SpanKind.INTERNAL, attributes);
-      } else if (
-        (inPending ||
-          undecided !== undefined ||
-          (plan.minDurationMs > 0 &&
-            canWait &&
-            hasIds(sc) &&
-            sc.isRemote !== true)) &&
-        // At the limit the call goes to the sampler, which counts it as dropped.
-        (undecided === undefined ||
-          plan.minDurationMs > 0 ||
-          reserveSpan(undecided))
-      ) {
-        // The first span of the trace in this process is never left out, so not under a remote one.
-        span = new LazySpan(
-          TRACER_NAME,
-          spanName,
-          SpanKind.INTERNAL,
-          attributes,
-          active,
-          plan.minDurationMs,
-          undecided,
-          inPending ? caller : undefined,
-        );
-      } else if (
-        entry === "job" ||
-        hasIds(inPending ? trace.getSpanContext(active) : sc)
-      ) {
-        // Ordinary methods: a child of the active span; with no valid active span they get none
-        // (D-67). BullMQ `process` starts a root when there is none (D-62).
-        span = startNestrixSpan(
-          trace.getTracer(TRACER_NAME),
-          spanName,
-          { kind: SpanKind.INTERNAL, attributes },
-          active,
-        );
-      }
-      // A job's or scheduled tick's root is where `recordError` writes (D-93).
-      if (span) {
-        const withSpan = setActiveSpan(active, span);
-        if (scheduled) ctx = markLocalRoot(withSpan, span);
-        else if (span instanceof LazySpan) ctx = withSpan;
-        else ctx = withLocalRoot(active, span, withSpan);
-      }
-    } catch (error) {
-      diagnostics.countFailure("methods.start-span", error);
-      if (span) endSpan(span);
-      span = undefined;
-      ctx = undefined;
-    }
-    if (!span || !ctx) return untraced(fn, self, args, sink, t0);
-
-    // 0: not entered, 1: returned, 2: threw. The method's own throw is captured and rethrown below,
-    // so a failure of the context manager can be told apart from a failure of the method.
-    let state = 0;
-    let result: unknown;
-    let thrown: unknown;
-    try {
-      context.with(ctx, () => {
-        try {
-          result = Reflect.apply(fn, self, args);
-          state = 1;
-        } catch (error) {
-          thrown = error;
-          state = 2;
-        }
-      });
-    } catch (error) {
-      diagnostics.countFailure("methods.context", error);
-    }
-    if (state === 0) {
-      // The context manager failed before running the method: run it once, untraced.
-      endSpan(span);
-      return untraced(fn, self, args, sink, t0);
-    }
-    if (state === 2) {
-      failSpan(span, thrown, entry !== undefined);
-      report(sink, plan, method, t0, true);
-      throw thrown;
-    }
-    // Only plain native promises are followed. A Promise subclass may be lazy or carry its own API;
-    // other thenables and Observables are returned untouched and the span ends now (§4.3).
-    if (isNativePromise(result)) {
-      const s = span;
-      try {
-        return Reflect.apply(promiseThen, result, [
-          (value: unknown) => {
-            endSpan(s);
-            report(sink, plan, method, t0, false);
-            return value;
-          },
-          (error: unknown) => {
-            failSpan(s, error, entry !== undefined);
-            report(sink, plan, method, t0, true);
-            throw error;
-          },
-        ]);
-      } catch (error) {
-        diagnostics.countFailure("methods.promise", error);
-        endSpan(s);
-        report(sink, plan, method, t0, false);
-        return result;
-      }
-    }
-    endSpan(span);
-    report(sink, plan, method, t0, false);
-    return result;
-  }
-
+  const of: Wrapped = {
+    plan,
+    proto,
+    method,
+    original,
+    entry,
+    spanName,
+    attributes,
+  };
   const wrapped = {
     wrapped(this: unknown, ...args: unknown[]): unknown {
-      return invoke(this, args);
+      return invoke(of, this, args);
     },
   }.wrapped;
   WRAPPERS.add(wrapped);

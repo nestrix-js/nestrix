@@ -488,7 +488,10 @@ function bindConnectCallback(
   const parent = context.active();
   const bound = function (this: unknown, ...cbArgs: unknown[]) {
     settle(cbArgs[0], cbArgs[1]);
-    return context.with(parent, original, this, ...cbArgs);
+    // With a free client pg-pool answers on the next tick, still in this context.
+    return context.active() === parent
+      ? original.apply(this, cbArgs)
+      : context.with(parent, original, this, ...cbArgs);
   };
   return [bound, ...args.slice(1)];
 }

@@ -221,6 +221,7 @@ describe("describeSql", () => {
       text: 'SELECT "a" FROM t WHERE b = ?',
       operation: "SELECT",
       target: "t",
+      name: "SELECT t",
     };
     expect(describeSql(text, "postgresql")).toEqual(facts);
     expect(describeSql(text, "postgresql")).toEqual(facts);
@@ -234,7 +235,12 @@ describe("describeSql", () => {
   });
 
   it("takes what a driver may give: nothing, not a string, a very long text", () => {
-    const none = { text: undefined, operation: undefined, target: undefined };
+    const none = {
+      text: undefined,
+      operation: undefined,
+      target: undefined,
+      name: undefined,
+    };
     expect(describeSql(undefined, "postgresql")).toEqual(none);
     expect(describeSql(42, "mysql").text).toBe(sanitizeSql(42, "mysql"));
     const long = `SELECT ${"a, ".repeat(5_000)}b FROM t`;

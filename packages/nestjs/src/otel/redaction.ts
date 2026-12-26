@@ -67,6 +67,10 @@ export function redactSpan(
   }
   if (keep === false) return { outcome: "drop" };
   try {
+    if (isUnchanged(span, view)) {
+      const { attributes, status } = span;
+      return { outcome: "keep", attributes, eventAttributes: [], status };
+    }
     const attributes = toAttributes(view.attributes, steps.diagnostics);
     const eventAttributes = span.events.map((_event, i) =>
       toAttributes(view.events[i]?.attributes ?? {}, steps.diagnostics),
@@ -76,6 +80,30 @@ export function redactSpan(
   } catch (error) {
     return { outcome: "fail", error };
   }
+}
+
+/**
+ * Most spans have no events and come back from the steps as they were: they are exported as they are.
+ * Arrays always count as changed, as they were copied.
+ */
+function isUnchanged(span: ReadableSpan, view: RedactableSpan): boolean {
+  if (
+    span.events.length > 0 ||
+    view.status?.code !== span.status.code ||
+    view.status.message !== span.status.message
+  ) {
+    return false;
+  }
+  const before = span.attributes;
+  const after = view.attributes;
+  if (after === null || typeof after !== "object") return false;
+  const keys = Object.keys(before);
+  if (Object.keys(after).length !== keys.length) return false;
+  for (const key of keys) {
+    const value = before[key];
+    if (!isPrimitive(value) || after[key] !== value) return false;
+  }
+  return true;
 }
 
 /** A plain copy (arrays copied too) for a hook or the scrub to edit. Throws if `attributes` cannot be read. */

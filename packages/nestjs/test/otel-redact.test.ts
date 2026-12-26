@@ -236,3 +236,79 @@ it("without a hook, copies only the spans Nestrix's own rules can change (D-132)
   expect(JSON.stringify(exported)).not.toMatch(/abc|pw/);
   expect(counters.redactFailedSpans).toBe(1);
 });
+
+it("with a hook, copies only the spans the hook changed (D-132)", () => {
+  const exported: ReadableSpan[] = [];
+  const edits: Record<string, (s: RedactableSpan) => void> = {
+    nothing: () => {},
+    value: (s) => {
+      s.attributes.secret = "x";
+    },
+    removed: (s) => {
+      delete s.attributes.secret;
+    },
+    renamed: (s) => {
+      delete s.attributes.secret;
+      s.attributes.other = "x";
+    },
+    list: (s) => {
+      (s.attributes.list as string[])[0] = "x";
+    },
+    status: (s) => {
+      s.status.message = "x";
+    },
+  };
+  const spans = Object.keys(edits).map(
+    (name) =>
+      ({
+        name,
+        kind: 0,
+        status: { code: 2, message: "abc" },
+        attributes:
+          name === "list"
+            ? { list: ["abc"] }
+            : { secret: name === "status" ? "s" : "abc" },
+        events: [],
+        links: [],
+        spanContext: () => ({}),
+      }) as unknown as ReadableSpan,
+  );
+  createRedactingExporter(
+    {
+      export: (batch, done) => {
+        exported.push(...batch);
+        done({ code: 0 });
+      },
+      shutdown: async () => {},
+    },
+    {
+      scrub: undefined,
+      scrubs: undefined,
+      redact: (s) => edits[s.name]?.(s),
+      counters: {
+        exportedSpans: 0,
+        exportFailedSpans: 0,
+        redactDroppedSpans: 0,
+        redactFailedSpans: 0,
+      },
+      diagnostics: recordingDiagnostics(),
+    },
+  ).export(spans, () => {});
+  expect(exported.map((s, i) => s === spans[i])).toEqual([
+    true,
+    false,
+    false,
+    false,
+    false,
+    false,
+  ]);
+  const seen = exported.map((s) => [s.attributes, s.status.message]);
+  expect(seen).toEqual([
+    [{ secret: "abc" }, "abc"],
+    [{ secret: "x" }, "abc"],
+    [{}, "abc"],
+    [{ other: "x" }, "abc"],
+    [{ list: ["x"] }, "abc"],
+    [{ secret: "s" }, "x"],
+  ]);
+});

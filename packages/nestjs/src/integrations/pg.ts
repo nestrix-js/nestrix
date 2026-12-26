@@ -186,17 +186,10 @@ function textOf(config: unknown): unknown {
 }
 
 function pgCall(config: unknown, target: unknown): DbCall {
-  const {
-    text,
-    operation,
-    target: table,
-  } = describeSql(textOf(config), "postgresql");
   const t = (target ?? {}) as Record<string, unknown>;
   return {
     system: "postgresql",
-    text,
-    operation,
-    target: table,
+    ...describeSql(textOf(config), "postgresql"),
     namespace: toText(t.database),
     address: toText(t.host),
     port: toPort(t.port),

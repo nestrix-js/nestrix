@@ -92,6 +92,14 @@ function applyRedaction(
       options.counters.redactDroppedSpans++;
       continue;
     }
+    if (
+      result.attributes === span.attributes &&
+      result.status === span.status &&
+      span.links.length === 0
+    ) {
+      out.push(span);
+      continue;
+    }
     try {
       out.push(
         toExportedSpan(span, result, options.scrub, options.diagnostics),

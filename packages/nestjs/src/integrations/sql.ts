@@ -172,37 +172,55 @@ export interface SqlFacts {
   readonly text: string | undefined;
   readonly operation: string | undefined;
   readonly target: string | undefined;
+  /** The span's name; `undefined` without an operation. */
+  readonly name: string | undefined;
 }
 
-/** Statements remembered per dialect, and the longest one: at most about 4 MB. */
+/** Statements remembered per dialect and generation, and the longest one: at most about 8 MB. */
 const MAX_REMEMBERED = 500;
 const MAX_REMEMBERED_LENGTH = 4096;
-const remembered: Record<SqlDialect, Map<string, SqlFacts>> = {
-  postgresql: new Map(),
-  mysql: new Map(),
+interface Remembered {
+  now: Map<string, SqlFacts>;
+  before: Map<string, SqlFacts>;
+}
+const remembered: Record<SqlDialect, Remembered> = {
+  postgresql: { now: new Map(), before: new Map() },
+  mysql: { now: new Map(), before: new Map() },
 };
 
 /**
  * {@link sanitizeSql}, {@link sqlOperation} and {@link sqlTarget} of a statement, remembered by its
- * text: an application sends the same few hundred. Starts over when full, so statements with values
- * written into them cost memory only up to the bound.
+ * text: an application sends the same few hundred. Two generations, so statements with values
+ * written into them fill the memory up to its bound without pushing out the ones used all the time.
  */
 export function describeSql(text: unknown, dialect: SqlDialect): SqlFacts {
   const known = remembered[dialect];
-  const found = known.get(text as string);
-  if (found !== undefined) return found;
-  const sanitized = sanitizeSql(text, dialect);
-  const operation = sqlOperation(sanitized);
-  const facts: SqlFacts = {
-    text: sanitized === undefined ? undefined : flatString(sanitized),
-    operation,
-    target: sqlTarget(sanitized, operation),
-  };
+  let facts = known.now.get(text as string);
+  if (facts !== undefined) return facts;
+  facts = known.before.get(text as string) ?? readSql(text, dialect);
   if (typeof text === "string" && text.length <= MAX_REMEMBERED_LENGTH) {
-    if (known.size >= MAX_REMEMBERED) known.clear();
-    known.set(text, facts);
+    if (known.now.size >= MAX_REMEMBERED) {
+      known.before = known.now;
+      known.now = new Map();
+    }
+    known.now.set(text, facts);
   }
   return facts;
+}
+
+function readSql(text: unknown, dialect: SqlDialect): SqlFacts {
+  const sanitized = sanitizeSql(text, dialect);
+  const operation = sqlOperation(sanitized);
+  const target = sqlTarget(sanitized, operation);
+  return {
+    text: sanitized === undefined ? undefined : flatString(sanitized),
+    operation,
+    target,
+    name:
+      operation === undefined || target === undefined
+        ? operation
+        : flatString(`${operation} ${target}`),
+  };
 }
 
 const STRING_PREFIX = /^(?:[ebnx]|u&)$/i;

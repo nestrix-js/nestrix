@@ -23,7 +23,6 @@ import {
   ATTR_SERVER_ADDRESS,
   ATTR_SERVER_PORT,
 } from "@opentelemetry/semantic-conventions";
-import { flatString } from "../flat-string.js";
 import { LazySpan } from "../methods/lazy-span.js";
 import {
   recordClientError,
@@ -42,6 +41,8 @@ export interface DbCall {
   readonly operation: string | undefined;
   /** Name target (`db.collection.name`) when cheaply and unambiguously known. */
   readonly target: string | undefined;
+  /** The span's name when known; otherwise made of the operation and target. */
+  readonly name?: string | undefined;
   readonly namespace: string | undefined;
   readonly address: string | undefined;
   readonly port: number | undefined;
@@ -95,7 +96,7 @@ export function startDbSpan(
   parent: Context,
   startTime?: TimeInput,
 ): Span {
-  const name = flatString(dbSpanName(call));
+  const name = call.name ?? dbSpanName(call);
   const attributes = dbAttributes(call);
   if (startTime === undefined && !isSuppressed(parent)) {
     const held = LazySpan.undecided(
