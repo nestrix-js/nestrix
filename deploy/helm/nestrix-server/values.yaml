@@ -31,6 +31,7 @@ existingSecret:
 # -- Server settings (environment variables, see apps/server/README.md "Configuration").
 config:
   retentionDays: 7 # NESTRIX_RETENTION_DAYS, 1 to 3650
+  queryTimeoutMs: 30000 # NESTRIX_QUERY_TIMEOUT_MS, 1000 to 600000
   logLevel: info # NESTRIX_LOG_LEVEL
   publicUrl: "" # NESTRIX_PUBLIC_URL, the dashboard's https address (a link in alert messages)
   # -- NESTRIX_TRUSTED_PROXIES: the addresses of the ingress controller pods (CIDRs). Only a

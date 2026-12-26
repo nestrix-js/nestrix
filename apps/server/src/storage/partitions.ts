@@ -224,9 +224,18 @@ export class PartitionManager {
     this.now = options.now ?? Date.now;
   }
 
-  /** First run (errors propagate: the server should not start without partitions), then the timer. */
+  /**
+   * First run, then the timer. A failed first run (a long query holding a table past the lock
+   * timeout) stops the start only when today has no partition; anything else waits for the next run.
+   */
   async start(): Promise<void> {
-    await this.runOnce();
+    try {
+      await this.runOnce();
+    } catch (error) {
+      await this.refresh();
+      if (!this.hasDay(this.today())) throw error;
+      this.options.onError?.(error);
+    }
     this.timer = setInterval(() => {
       this.runOnce().catch((error) => this.options.onError?.(error));
     }, this.intervalMs);

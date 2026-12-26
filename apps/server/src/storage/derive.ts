@@ -133,6 +133,24 @@ export const UNSET_ENVIRONMENT = "unset";
 export const MAX_ENVIRONMENT_LENGTH = 256;
 
 /**
+ * Longest values, in UTF-8 bytes, of what a btree index holds: an index row is at most 2704 bytes,
+ * and one longer value failed the whole export, again on every retry.
+ */
+export const MAX_SERVICE_BYTES = 256;
+export const MAX_ROUTE_BYTES = 1024;
+export const MAX_METHOD_BYTES = 64;
+export const MAX_CODE_NAME_BYTES = 512;
+
+const encoder = new TextEncoder();
+
+/** `value` cut to `max` UTF-8 bytes, never inside a character. */
+export function cutBytes(value: string, max: number): string {
+  if (value.length * 3 <= max) return value;
+  const { read } = encoder.encodeInto(value, new Uint8Array(max));
+  return read === value.length ? value : value.slice(0, read);
+}
+
+/**
  * The environment of a resource (D-101): the string `deployment.environment.name`, else the string
  * `deployment.environment`; trimmed, cut to 256 characters, made safe for PostgreSQL. `null`
  * (unset) when neither is a non-empty string, or the value is `unset`. Never throws.
@@ -160,9 +178,13 @@ export function deriveResource(
   return {
     hash: createHash("sha256").update(canonicalJson(attributes)).digest("hex"),
     serviceName:
-      typeof name === "string" && name !== "" ? name : UNKNOWN_SERVICE,
+      typeof name === "string" && name !== ""
+        ? cutBytes(name, MAX_SERVICE_BYTES)
+        : UNKNOWN_SERVICE,
     serviceVersion:
-      typeof version === "string" && version !== "" ? version : null,
+      typeof version === "string" && version !== ""
+        ? cutBytes(version, MAX_SERVICE_BYTES)
+        : null,
     environment: environmentOf(attributes),
     attributes,
   };
@@ -249,6 +271,16 @@ function requestIdsOf(a: IngestAttributes): string[] {
 function stringAttr(a: IngestAttributes, key: string): string | null {
   const v = a[key];
   return typeof v === "string" && v !== "" ? v : null;
+}
+
+/** `stringAttr` for a value that becomes part of an index row. */
+function indexedName(
+  a: IngestAttributes,
+  key: string,
+  max: number,
+): string | null {
+  const v = stringAttr(a, key);
+  return v === null ? null : cutBytes(v, max);
 }
 
 /** The keep probability Nestrix writes on each local root it exports (issue #30, D-100). */
@@ -376,10 +408,22 @@ export function deriveSpan(
   const endMs = Number(endNs / 1_000_000n);
   const statusCode = span.status?.code ?? "unset";
   const isError = statusCode === "error";
-  const httpMethod = stringAttr(attributes, "http.request.method");
+  const httpMethod = indexedName(
+    attributes,
+    "http.request.method",
+    MAX_METHOD_BYTES,
+  );
   const httpStatus = statusCodeOf(attributes);
-  const className = stringAttr(attributes, "nestrix.class");
-  const methodName = stringAttr(attributes, "nestrix.method");
+  const className = indexedName(
+    attributes,
+    "nestrix.class",
+    MAX_CODE_NAME_BYTES,
+  );
+  const methodName = indexedName(
+    attributes,
+    "nestrix.method",
+    MAX_CODE_NAME_BYTES,
+  );
   const component = stringAttr(attributes, "nestrix.component");
   const events: StoredEvent[] = (span.events ?? []).map((e) => ({
     name: cleanString(String(e.name)),
@@ -424,7 +468,7 @@ export function deriveSpan(
     attributesJson: JSON.stringify(attributes),
     eventsJson: JSON.stringify(events),
     linksJson: JSON.stringify(links),
-    httpRoute: stringAttr(attributes, "http.route"),
+    httpRoute: indexedName(attributes, "http.route", MAX_ROUTE_BYTES),
     httpMethod,
     httpStatus,
     isRoot: parentSpanId === null,

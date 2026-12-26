@@ -34,7 +34,7 @@ describe("loadConfig", () => {
     expect(c.http).toEqual({
       maxConnections: 1024,
       requestTimeoutMs: 60_000,
-      headersTimeoutMs: 20_000,
+      headersTimeoutMs: 10_000,
     });
     expect(c.adminPassword).toBeUndefined();
     expect(c.sessionSecret).toHaveLength(32);

@@ -40,6 +40,11 @@ export type MetricFn = (
   nowMs: number,
 ) => Promise<number | null>;
 
+const HISTOGRAM_SUMS = Array.from(
+  { length: HISTOGRAM_BUCKETS },
+  (_, i) => `sum(hist[${i + 1}])::bigint`,
+).join(",");
+
 /** Sums of `route_minutes` over the rule's window (one query; histogram summed in SQL). */
 export function windowTotals(
   db: Pool | PoolClient,
@@ -81,17 +86,11 @@ export async function rangeTotals(
     max_ms: number | null;
     hist: string[] | null;
   }>(
-    `WITH w AS (
-       SELECT count, errors, max_ms, hist FROM route_minutes
-        WHERE service_name = $1 AND minute > $2 AND minute <= $3 ${routeClause}
-     )
-     SELECT (SELECT sum(count) FROM w)::bigint AS count,
-            (SELECT sum(errors) FROM w)::bigint AS errors,
-            (SELECT max(max_ms) FROM w) AS max_ms,
-            (SELECT array_agg(s ORDER BY i) FROM (
-               SELECT u.i, sum(u.h)::bigint AS s
-                 FROM w, unnest(w.hist) WITH ORDINALITY AS u(h, i)
-                GROUP BY u.i) b) AS hist`,
+    // One sum per bucket: unnesting every row's array cost seconds over a long SLO window.
+    `SELECT sum(count)::bigint AS count, sum(errors)::bigint AS errors, max(max_ms) AS max_ms,
+            ARRAY[${HISTOGRAM_SUMS}] AS hist
+       FROM route_minutes
+      WHERE service_name = $1 AND minute > $2 AND minute <= $3 ${routeClause}`,
     params,
   );
   const row = rows[0];

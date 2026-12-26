@@ -75,6 +75,8 @@ export interface MetaResponse {
     traces: number;
     spans: number;
     bytes: number;
+    /** Standalone server, a large store: `traces` and `spans` are the database's estimates. */
+    estimated?: boolean;
     maxTraces: number;
     maxBytes: number;
     /** Traces evicted to stay within the limits since the process started. */
@@ -503,7 +505,9 @@ export type ApiErrorCode =
   /** `413`: a write body over its limit. */
   | "payload_too_large"
   /** `415`: a write that is not `application/json`. */
-  | "unsupported_media_type";
+  | "unsupported_media_type"
+  /** `503`, standalone server: a read ran past `NESTRIX_QUERY_TIMEOUT_MS`, or waited that long. */
+  | "query_timeout";
 
 export interface ApiError {
   error: { code: ApiErrorCode; message: string };

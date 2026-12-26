@@ -71,7 +71,7 @@ import {
   HISTOGRAM_BUCKETS,
   HISTOGRAM_UPPER_BOUNDS_MS,
 } from "../storage/histogram.js";
-import { STORAGE_POOL } from "../storage/storage.module.js";
+import { STORAGE_READ_POOL } from "../storage/storage.module.js";
 import { droppedSpansOf } from "./dropped-spans.js";
 import {
   type ErrorOccurrence,
@@ -383,6 +383,9 @@ function depthsOf(spans: readonly SpanRecord[]): Map<SpanRecord, number> {
   return out;
 }
 
+/** Above this many spans (by the planner's estimate) `meta` reports estimates. */
+const EXACT_COUNT_BELOW = 1_000_000;
+
 @Injectable()
 export class QueryService {
   private readonly logger = new Logger("NestrixQuery");
@@ -392,7 +395,7 @@ export class QueryService {
   private statsCache: { at: number; value: MetaResponse["store"] } | undefined;
 
   constructor(
-    @Inject(STORAGE_POOL) private readonly pool: pg.Pool,
+    @Inject(STORAGE_READ_POOL) private readonly pool: pg.Pool,
     @Inject(SERVER_CONFIG) private readonly config: ServerConfig,
     @Inject(QUERY_OPTIONS) private readonly options: ResolvedQueryOptions,
   ) {}
@@ -412,21 +415,41 @@ export class QueryService {
     if (this.statsCache !== undefined && now - this.statsCache.at < ttl) {
       return this.statsCache.value;
     }
+    // The planner's own row counts, which cost nothing; counting rows one by one is only done
+    // while the estimate says it is cheap (D-135).
     const [row] = await this.rows<{
       traces: string;
       spans: string;
       bytes: string;
     }>(
-      `SELECT (SELECT count(*) FROM traces) AS traces,
-              (SELECT count(*) FROM spans) AS spans,
-              (SELECT coalesce(sum(pg_total_relation_size(i.inhrelid)), 0)
-                 FROM pg_inherits i
-                WHERE i.inhparent IN ('spans'::regclass, 'traces'::regclass)) AS bytes`,
+      `WITH parts AS (
+         SELECT t.parent, p.relid, greatest(c.reltuples, 0) AS tuples
+           FROM (VALUES ('spans'), ('traces')) AS t(parent),
+                LATERAL pg_partition_tree(t.parent::regclass) p
+           JOIN pg_class c ON c.oid = p.relid
+          WHERE p.isleaf
+       )
+       SELECT coalesce(sum(tuples) FILTER (WHERE parent = 'traces'), 0)::bigint AS traces,
+              coalesce(sum(tuples) FILTER (WHERE parent = 'spans'), 0)::bigint AS spans,
+              coalesce(sum(pg_total_relation_size(relid)), 0) AS bytes
+         FROM parts`,
     );
+    let traces = Number(row?.traces ?? 0);
+    let spans = Number(row?.spans ?? 0);
+    const estimated = spans >= EXACT_COUNT_BELOW;
+    if (!estimated) {
+      const [exact] = await this.rows<{ traces: string; spans: string }>(
+        `SELECT (SELECT count(*) FROM traces) AS traces,
+                (SELECT count(*) FROM spans) AS spans`,
+      );
+      traces = Number(exact?.traces ?? 0);
+      spans = Number(exact?.spans ?? 0);
+    }
     const value = {
-      traces: Number(row?.traces ?? 0),
-      spans: Number(row?.spans ?? 0),
+      traces,
+      spans,
       bytes: Number(row?.bytes ?? 0),
+      ...(estimated ? { estimated } : {}),
       // The database has no size or count limit of its own; retention is by day.
       maxTraces: 0,
       maxBytes: 0,

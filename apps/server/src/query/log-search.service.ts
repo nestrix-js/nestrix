@@ -25,7 +25,7 @@ import type {
 import type pg from "pg";
 import type { ServerConfig } from "../config.js";
 import { SERVER_CONFIG } from "../config.module.js";
-import { STORAGE_POOL } from "../storage/storage.module.js";
+import { STORAGE_READ_POOL } from "../storage/storage.module.js";
 import type { Values } from "./params.js";
 import { scopeOf, scopeSql } from "./scope.js";
 
@@ -106,7 +106,7 @@ export class LogSearchService {
   private active = 0;
 
   constructor(
-    @Inject(STORAGE_POOL) private readonly pool: pg.Pool,
+    @Inject(STORAGE_READ_POOL) private readonly pool: pg.Pool,
     @Inject(SERVER_CONFIG) private readonly config: ServerConfig,
   ) {}
 

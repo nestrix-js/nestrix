@@ -173,6 +173,8 @@ export interface ServerConfig {
   /** True when `sessionSecret` was generated at start (sessions do not survive a restart). */
   readonly sessionSecretGenerated: boolean;
   readonly retentionDays: number;
+  /** `NESTRIX_QUERY_TIMEOUT_MS`: longest one of the dashboard's statements may run (D-135). */
+  readonly queryTimeoutMs: number;
   /** `NESTRIX_MAX_SPANS_PER_TRACE` (D-78): spans stored per trace; later ones are counted, not stored. */
   readonly maxSpansPerTrace: number;
   readonly alerts: AlertsConfig;
@@ -292,7 +294,7 @@ export const DEFAULT_INGEST: Omit<
 };
 export const DEFAULT_HTTP: Omit<HttpServerConfig, "maxConnections"> = {
   requestTimeoutMs: 60_000,
-  headersTimeoutMs: 20_000,
+  headersTimeoutMs: 10_000,
 };
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -528,6 +530,14 @@ export function loadConfig(
       `NESTRIX_LOG_RETENTION_DAYS (${logRetentionDays}) cannot exceed NESTRIX_RETENTION_DAYS (${retentionDays}): log partitions are created and dropped with the span partitions.`,
     );
   }
+  const queryTimeoutMs = integer(
+    env,
+    "NESTRIX_QUERY_TIMEOUT_MS",
+    30_000,
+    1000,
+    600_000,
+    errors,
+  );
   const logsMaxPerTrace = integer(
     env,
     "NESTRIX_LOGS_MAX_PER_TRACE",
@@ -717,6 +727,7 @@ export function loadConfig(
           : Buffer.from(sessionSecretText, "utf8"),
       sessionSecretGenerated: sessionSecretText === undefined,
       retentionDays,
+      queryTimeoutMs,
       maxSpansPerTrace,
       alerts: Object.freeze({
         allowedHosts: Object.freeze(allowedHosts),
