@@ -13,6 +13,7 @@ import { NestrixModule } from "../../src/index.js";
           endpoint: "http://otel-collector:4318",
           headers: { authorization: "Bearer my-token" },
           timeoutMillis: 10_000,
+          compression: "gzip",
         },
         queue: {
           maxQueueSize: 2048,

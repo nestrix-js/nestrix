@@ -44,37 +44,41 @@ const BOUND = 800;
 const EXPORTER_TIMEOUT = 20_000;
 
 describe("shutdown bound", () => {
-  it("resolves near the bound, fails the in-flight export, and closes the exporter's socket", async () => {
-    const diagnostics = recordingDiagnostics();
-    const handle = setupTelemetry(
-      config({
-        export: {
-          otlp: otlp(hangingUrl, EXPORTER_TIMEOUT),
-          queue: {
-            maxQueueSize: 100,
-            maxExportBatchSize: 10,
-            scheduledDelayMillis: 10,
+  it.each(["none", "gzip"] as const)(
+    "resolves near the bound, fails the in-flight export, and closes the exporter's socket (%s)",
+    async (compression) => {
+      const diagnostics = recordingDiagnostics();
+      const handle = setupTelemetry(
+        config({
+          export: {
+            otlp: { ...otlp(hangingUrl, EXPORTER_TIMEOUT), compression },
+            queue: {
+              maxQueueSize: 100,
+              maxExportBatchSize: 10,
+              scheduledDelayMillis: 10,
+            },
           },
-        },
-        shutdownTimeoutMillis: BOUND,
-      }),
-      diagnostics,
-    );
-    for (let i = 0; i < 25; i++) trace.getTracer("b").startSpan(`s${i}`).end();
-    await expect.poll(() => openSockets).toBeGreaterThan(0);
+          shutdownTimeoutMillis: BOUND,
+        }),
+        diagnostics,
+      );
+      for (let i = 0; i < 25; i++)
+        trace.getTracer("b").startSpan(`s${i}`).end();
+      await expect.poll(() => openSockets).toBeGreaterThan(0);
 
-    const started = Date.now();
-    await handle.shutdown();
-    const took = Date.now() - started;
-    expect(took).toBeGreaterThanOrEqual(BOUND - 50);
-    expect(took).toBeLessThan(BOUND + 400);
-    expect(handle.counters.exportFailedSpans).toBe(25);
-    expect(handle.counters.exportedSpans).toBe(0);
-    expect(diagnostics.logs.has("otel.shutdown-timeout")).toBe(true);
-    // abort() destroyed the socket instead of leaving the request to its 20 s timeout.
-    await expect.poll(() => openSockets, { timeout: 1000 }).toBe(0);
-    expect(diagnostics.failures).toEqual([]);
-  });
+      const started = Date.now();
+      await handle.shutdown();
+      const took = Date.now() - started;
+      expect(took).toBeGreaterThanOrEqual(BOUND - 50);
+      expect(took).toBeLessThan(BOUND + 400);
+      expect(handle.counters.exportFailedSpans).toBe(25);
+      expect(handle.counters.exportedSpans).toBe(0);
+      expect(diagnostics.logs.has("otel.shutdown-timeout")).toBe(true);
+      // abort() destroyed the socket instead of leaving the request to its 20 s timeout.
+      await expect.poll(() => openSockets, { timeout: 1000 }).toBe(0);
+      expect(diagnostics.failures).toEqual([]);
+    },
+  );
 });
 
 /** Runs test/fixtures/otel-exit-child.mjs (src/*.ts through Node's type stripping). */

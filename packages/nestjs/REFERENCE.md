@@ -411,6 +411,7 @@ import { NestrixModule } from "@nestrix-js/nestjs";
           endpoint: "http://otel-collector:4318",
           headers: { authorization: "Bearer my-token" },
           timeoutMillis: 10_000,
+          compression: "gzip",
         },
         queue: {
           maxQueueSize: 2048,
@@ -501,6 +502,7 @@ An invalid `methods` or `integrations` value throws, like the other options.
 | `export.otlp.endpoint` | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` (used as given), then `OTEL_EXPORTER_OTLP_ENDPOINT` | Base URL such as `http://localhost:4318`; `/v1/traces` is appended. With no endpoint anywhere, nothing is exported. |
 | `export.otlp.headers` | `OTEL_EXPORTER_OTLP_HEADERS` and `OTEL_EXPORTER_OTLP_TRACES_HEADERS` | Headers sent with every export request, for example an API key. The option wins over both variables, key by key; the traces variable wins over the generic one. |
 | `export.otlp.timeoutMillis` | `10000` | Timeout per export request. Positive integer. |
+| `export.otlp.compression` | `OTEL_EXPORTER_OTLP_COMPRESSION` and its `_TRACES_`, `_LOGS_` and `_METRICS_` forms, then `gzip`; `none` when the endpoint is this machine (`localhost`, `127.x.x.x`, `[::1]`) | `"gzip"` or `"none"`, for the request bodies of all three signals. Every OTLP receiver must accept gzip. |
 
 ### `export.queue`
 
@@ -630,11 +632,12 @@ Ignored while the dashboard is off. See [Memory and the `store` option](#memory-
 | `OTEL_EXPORTER_OTLP_TRACES_HEADERS_FILE` | The same, for `OTEL_EXPORTER_OTLP_TRACES_HEADERS`. |
 | `OTEL_EXPORTER_OTLP_LOGS_HEADERS_FILE` | The same, for `OTEL_EXPORTER_OTLP_LOGS_HEADERS`. |
 | `OTEL_EXPORTER_OTLP_METRICS_HEADERS_FILE` | The same, for `OTEL_EXPORTER_OTLP_METRICS_HEADERS`. |
+| `OTEL_EXPORTER_OTLP_COMPRESSION` | `gzip` or `none`, for every signal. Unset: gzip, except to this machine. `none` turns it off. |
+| `OTEL_EXPORTER_OTLP_TRACES_COMPRESSION`, `OTEL_EXPORTER_OTLP_LOGS_COMPRESSION`, `OTEL_EXPORTER_OTLP_METRICS_COMPRESSION` | The same, for one signal; wins over the generic one. |
 | `OTEL_METRIC_EXPORT_INTERVAL` | Milliseconds between metric exports. Default `60000`; a value that is not a positive integer is ignored. |
 
 An option always wins over the variable of the same meaning. Nestrix itself reads no other `OTEL_*` variables. In particular `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG`, `OTEL_SDK_DISABLED` and `OTEL_EXPORTER_OTLP_PROTOCOL` are not read: use `sampleRate` (or `NESTRIX_SAMPLE_RATE`) and `enabled` (or `NESTRIX_ENABLED`), and note that export is OTLP/HTTP with protobuf only. The OTLP exporter Nestrix uses reads some on its own, though:
 
-- `OTEL_EXPORTER_OTLP_COMPRESSION` and `OTEL_EXPORTER_OTLP_TRACES_COMPRESSION` take effect (read by `@opentelemetry/otlp-exporter-base` 0.301.1; found in its source, not run through Nestrix).
 - `OTEL_EXPORTER_OTLP_TIMEOUT` has no effect: Nestrix always passes `timeoutMillis` (default 10000).
 - `OTEL_EXPORTER_OTLP_CERTIFICATE`, `…_CLIENT_CERTIFICATE` and `…_CLIENT_KEY` (and their `_TRACES_` forms) have no effect through Nestrix: the exporter uses them only to build its default HTTP agent, and Nestrix supplies its own agent factory, which wins in the exporter's configuration merge. Use a collector or proxy in front for mutual TLS.
 

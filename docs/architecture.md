@@ -396,7 +396,7 @@ NestrixModule.forRoot({
   sampleRate: 0.1, // ParentBased(TraceIdRatioBased), default NESTRIX_SAMPLE_RATE; ignored when the host owns the SDK
   sampling: { keepErrors: true, keepSlowerThanMs: false }, // local tail decision below rate 1 (D-100)
   export: {
-    otlp: { endpoint: 'http://otel-collector:4318', headers: {}, timeoutMillis: 10_000 }, // or `otlp: false`
+    otlp: { endpoint: 'http://otel-collector:4318', headers: {}, timeoutMillis: 10_000, compression: 'gzip' }, // or `otlp: false`
     queue: { maxQueueSize: 2048, maxExportBatchSize: 512, scheduledDelayMillis: 5000 },
   },
   ignore: {
