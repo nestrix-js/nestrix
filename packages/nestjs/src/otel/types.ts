@@ -5,6 +5,7 @@
  */
 import type { NestrixExportFailureCallback } from "../export-status.js";
 import type { RedactableSpan, RedactHook } from "../options.js";
+import type { OtlpCompression } from "../resolve-options.js";
 import type { StoreLimits } from "../store/limits.js";
 import type { TraceStore } from "../store/store.js";
 
@@ -14,6 +15,7 @@ export interface TelemetryOtlpConfig {
   readonly headers: Readonly<Record<string, string>>;
   /** Per export, including the exporter's own retries. */
   readonly timeoutMillis: number;
+  readonly compression: OtlpCompression;
 }
 
 export interface TelemetryQueueConfig {

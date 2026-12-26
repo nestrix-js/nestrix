@@ -170,5 +170,5 @@ export function config(
 }
 
 export function otlp(url: string, timeoutMillis = 2000) {
-  return { url, headers: {}, timeoutMillis };
+  return { url, headers: {}, timeoutMillis, compression: "none" as const };
 }

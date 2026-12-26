@@ -292,6 +292,63 @@ describe("resolveOptions environment", () => {
     ).toMatchObject({ timeoutMillis: 250 });
   });
 
+  it("exports are gzipped unless they stay on this machine; variables win over that, the option over both (D-134)", () => {
+    const of = (
+      endpoint: string,
+      env: Record<string, string> = {},
+      compression?: "gzip" | "none",
+    ) => {
+      const r = resolveOptions(
+        { export: { otlp: { endpoint, compression } }, logs: { export: true } },
+        env,
+      );
+      return [
+        r.export.otlp,
+        r.logs.otlp,
+        r.metrics ? r.metrics.export : false,
+      ].map((to) => (to ? (to as { compression?: string }).compression : to));
+    };
+    const all = (value: string) => [value, value, value];
+    for (const local of [
+      "http://localhost:4318",
+      "http://127.0.0.1:4318",
+      "http://[::1]:4318",
+    ]) {
+      expect(of(local)).toEqual(all("none"));
+    }
+    for (const remote of [
+      "https://nestrix.example.com",
+      "http://otel-collector:4318",
+      "http://10.0.0.5:4318",
+      "http://localhost.example.com",
+      "not a url",
+    ]) {
+      expect(of(remote)).toEqual(all("gzip"));
+    }
+    const generic = "OTEL_EXPORTER_OTLP_COMPRESSION";
+    expect(of("http://e", { [generic]: "none" })).toEqual(all("none"));
+    expect(of("http://localhost", { [generic]: " gzip " })).toEqual(
+      all("gzip"),
+    );
+    // A blank or unknown value counts as unset.
+    expect(of("http://e", { [generic]: "" })).toEqual(all("gzip"));
+    expect(of("http://e", { [generic]: "zstd" })).toEqual(all("gzip"));
+    expect(
+      of("http://e", {
+        [generic]: "none",
+        OTEL_EXPORTER_OTLP_LOGS_COMPRESSION: "gzip",
+      }),
+    ).toEqual(["none", "gzip", "none"]);
+    expect(
+      of("http://e", {
+        OTEL_EXPORTER_OTLP_TRACES_COMPRESSION: "none",
+        OTEL_EXPORTER_OTLP_METRICS_COMPRESSION: "none",
+      }),
+    ).toEqual(["none", "gzip", "none"]);
+    expect(of("http://e", { [generic]: "gzip" }, "none")).toEqual(all("none"));
+    expect(() => of("http://e", {}, "br" as "gzip")).toThrow(/compression/);
+  });
+
   it("NESTRIX_ENABLED false or 0 (any case) disables; other values do not", () => {
     for (const v of ["false", "FALSE", " False ", "0"]) {
       expect(isDisabledByEnv({ NESTRIX_ENABLED: v })).toBe(true);

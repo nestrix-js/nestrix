@@ -237,6 +237,9 @@ export function createPipeline(
       url: otlp.url,
       headers: { ...otlp.headers },
       timeoutMillis: otlp.timeoutMillis,
+      // The exporter's own type is an enum of these two words, in a package we do not depend on.
+      compression:
+        otlp.compression as NonNullable<OtlpExporterConfig>["compression"],
       httpAgentOptions: (protocol: string) => agents.factory(protocol),
     },
     diagnostics,

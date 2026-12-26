@@ -72,6 +72,7 @@ Method spans need `instrument: NestrixInstrument` in `main.ts`; without it these
 | `export.otlp.endpoint` | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` (used as given), then `OTEL_EXPORTER_OTLP_ENDPOINT` | Base URL such as `http://localhost:4318`; `/v1/traces` is appended. With no endpoint anywhere, nothing is exported. |
 | `export.otlp.headers` | `OTEL_EXPORTER_OTLP_HEADERS` and `OTEL_EXPORTER_OTLP_TRACES_HEADERS` | Headers sent with every export request, for example an API key. The option wins key by key; the traces variable wins over the generic one. |
 | `export.otlp.timeoutMillis` | `10000` | Timeout per export request. Positive integer; validated only when an endpoint resolves. |
+| `export.otlp.compression` | `OTEL_EXPORTER_OTLP_COMPRESSION` and its `_TRACES_`, `_LOGS_` and `_METRICS_` forms, then `gzip`; `none` when the endpoint is this machine (`localhost`, `127.x.x.x`, `[::1]`) | `"gzip"` or `"none"`, for the request bodies of all three signals. Every OTLP receiver must accept gzip. |
 | `export.queue.maxQueueSize` | `2048` | Spans buffered before new ones are dropped (counted, and logged once). See [Sizing the export queue](/guide/logs-and-metrics#sizing-the-export-queue). |
 | `export.queue.maxExportBatchSize` | `512` | Spans per export request; up to four requests are on the network at once while exports succeed. Must not exceed `maxQueueSize`. |
 | `export.queue.scheduledDelayMillis` | `5000` | How often a partial batch is exported. A full batch is exported at once. |
@@ -182,6 +183,8 @@ Ignored while the dashboard is off.
 | `OTEL_EXPORTER_OTLP_TRACES_HEADERS_FILE` | The same, for `OTEL_EXPORTER_OTLP_TRACES_HEADERS`. |
 | `OTEL_EXPORTER_OTLP_LOGS_HEADERS_FILE` | The same, for `OTEL_EXPORTER_OTLP_LOGS_HEADERS`. |
 | `OTEL_EXPORTER_OTLP_METRICS_HEADERS_FILE` | The same, for `OTEL_EXPORTER_OTLP_METRICS_HEADERS`. |
+| `OTEL_EXPORTER_OTLP_COMPRESSION` | `gzip` or `none`, for every signal. Unset: gzip, except to this machine. `none` turns it off. |
+| `OTEL_EXPORTER_OTLP_TRACES_COMPRESSION`, `OTEL_EXPORTER_OTLP_LOGS_COMPRESSION`, `OTEL_EXPORTER_OTLP_METRICS_COMPRESSION` | The same, for one signal; wins over the generic one. |
 | `OTEL_METRIC_EXPORT_INTERVAL` | Milliseconds between metric exports. Default `60000`; a value that is not a positive integer is ignored. |
 
 An option always wins over the variable of the same meaning. Nestrix reads no other `OTEL_*` variables, but the OTLP exporter it uses reads some on its own: `OTEL_EXPORTER_OTLP_COMPRESSION` takes effect; `OTEL_EXPORTER_OTLP_TIMEOUT` and the certificate and key variables have no effect through Nestrix (use a collector or proxy in front for mutual TLS). When your app owns the SDK, the export variables are your SDK's business.
