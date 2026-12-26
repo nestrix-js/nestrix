@@ -1,5 +1,5 @@
 // Global state: no host SDK; Nestrix owns the provider. Method calls held without a span while the
-// tail decision is open (issue #98, D-120): a dropped trace starts none, a kept one exports them all.
+// tail decision is open (issue #98, D-120), and database calls likewise (D-131): a dropped trace starts none, a kept one exports them all.
 import { setTimeout as sleep } from "node:timers/promises";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
@@ -13,6 +13,7 @@ import {
   trace,
 } from "@opentelemetry/api";
 import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
+import { endDbSpan, startDbSpan } from "../src/integrations/db-span.js";
 import { NestrixInstrument } from "../src/methods/instrument.js";
 import {
   configureMethods,
@@ -56,6 +57,23 @@ class Cart {
   }
   query(): void {
     trace.getTracer("db").startSpan("SELECT").end();
+  }
+  /** A database call as the drivers' wrappers make it. */
+  load(id: number, error?: Error): void {
+    const span = startDbSpan(
+      {
+        system: "postgresql",
+        text: "SELECT * FROM carts WHERE id = $1",
+        operation: "SELECT",
+        target: "carts",
+        namespace: "shop",
+        address: "db.internal",
+        port: 5432,
+      },
+      context.active(),
+    );
+    this.price.round(id);
+    endDbSpan(span, error);
   }
   wait(until: Promise<void>): Promise<void> {
     return until.then(() => undefined);
@@ -440,4 +458,78 @@ it("a trace the ratio keeps records its calls at once", async () => {
   const root = request(() => cart.total(3));
   expect(started).toBe(4);
   root.end();
+});
+
+it("a dropped trace starts no span for its database calls; one that failed keeps its trace", async () => {
+  const { cart } = setup();
+  request(() => cart.load(1)).end();
+  expect(started).toBe(0);
+  request(() => cart.load(1, new Error("deadlock"))).end();
+  await handle?.forceFlush();
+  await receiver.waitForSpans(4);
+  expect(receiver.spans.map((s) => s.name).sort()).toEqual([
+    "Cart.load",
+    "Price.round",
+    "SELECT carts",
+    "request",
+  ]);
+  expect(diagnostics.failures).toEqual([]);
+});
+
+it("a kept trace exports what one the ratio keeps does: spans, parents, kinds, attributes, errors", async () => {
+  /** The exported trace without ids and times. */
+  const shape = (parent: string | undefined): unknown[] =>
+    receiver.spans
+      .filter((s) => (s.parentSpanId || undefined) === parent)
+      .map((s) => ({
+        name: s.name,
+        kind: s.kind,
+        status: s.status,
+        attributes: { ...s.attributes, [ATTR_SAMPLING_PROBABILITY]: 0 },
+        events: s.events?.map((e) => e.name),
+        children: shape(s.spanId),
+      }))
+      .sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1));
+  const shapes: unknown[][] = [];
+  for (const sampleRate of [1, 0]) {
+    const { cart } = setup({ sampleRate });
+    fail(
+      request(() => {
+        cart.load(1);
+        cart.total(2);
+        cart.load(2, new Error("deadlock"));
+      }),
+    );
+    await handle?.forceFlush();
+    await receiver.waitForSpans(10);
+    shapes.push(shape(undefined));
+    await handle?.shutdown();
+    receiver.spans.length = 0;
+    resetMethodsForTests();
+  }
+  expect(JSON.stringify(shapes[0])).toContain("SELECT carts");
+  expect(shapes[1]).toEqual(shapes[0]);
+});
+
+it("database calls count against maxSpansPerTrace as spans do", async () => {
+  const { cart } = setup({ maxSpansPerTrace: 100 });
+  fail(
+    request(() => {
+      for (let i = 0; i < 60; i++) cart.load(i);
+    }),
+  );
+  await handle?.forceFlush();
+  await receiver.waitForSpans(100);
+  expect(receiver.spans).toHaveLength(100);
+  expect(one("request")?.attributes["nestrix.trace.spans_dropped"]).toBe(81);
+});
+
+it("a broken tracer does not reach a held database call (rule 1)", async () => {
+  const { cart } = setup();
+  const root = request(() => cart.load(1));
+  trace.getTracer = () => {
+    throw new Error("tracer");
+  };
+  expect(() => fail(root)).not.toThrow();
+  expect(started).toBe(0);
 });
