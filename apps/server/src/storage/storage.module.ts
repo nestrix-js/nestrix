@@ -109,8 +109,8 @@ class StorageLifecycle
     @Inject(SpanRollups) private readonly rollups: SpanRollups,
   ) {}
 
-  onApplicationBootstrap(): Promise<void> {
-    return this.rollups.start();
+  onApplicationBootstrap(): void {
+    void this.rollups.start();
   }
 
   async onApplicationShutdown(): Promise<void> {

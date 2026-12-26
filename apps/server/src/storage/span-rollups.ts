@@ -271,10 +271,12 @@ export class SpanRollups {
       this.options.onError?.(error);
     }
     if (this.stopped) return;
-    // The older traces get at most half of the time, so ingest is not starved.
-    const pause = more
-      ? Date.now() - startedAt
-      : (this.options.intervalMs ?? 5_000);
+    // At most half of the time, so neither the older traces nor a huge one that keeps growing
+    // starves ingest.
+    const pause = Math.max(
+      Date.now() - startedAt,
+      more ? 0 : (this.options.intervalMs ?? 5_000),
+    );
     this.timer = setTimeout(() => void this.start(), pause);
     this.timer.unref();
   }
@@ -334,6 +336,8 @@ export class SpanRollups {
     let broken: Error | undefined;
     try {
       await client.query("BEGIN");
+      // A step has a bounded size; cut off, it would only start again.
+      await client.query("SET LOCAL statement_timeout = 0");
       const { rows: locks } = await client.query<{ locked: boolean }>(
         "SELECT pg_try_advisory_xact_lock($1, $2) AS locked",
         [ADVISORY_CLASS, ROLLUP_LOCK],
@@ -368,7 +372,8 @@ export class SpanRollups {
     ]);
     await client.query(
       `INSERT INTO rollup_state (id, seq, from_trace)
-       SELECT 1, CASE WHEN is_called THEN last_value ELSE 0 END, ${NONE} FROM spans_ingest_seq`,
+       SELECT 1, CASE WHEN is_called THEN last_value ELSE 0 END,
+              CASE WHEN EXISTS (SELECT 1 FROM traces) THEN ${NONE} ELSE 0 END FROM spans_ingest_seq`,
     );
     return (await read()).rows[0] as State;
   }

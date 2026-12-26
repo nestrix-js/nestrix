@@ -66,7 +66,7 @@ export interface DependenciesResponse {
   fromUnixMs: number;
   toUnixMs: number;
   bucketMs: number;
-  /** Standalone server: true when only the newest sampled client and producer spans were read (see `AppMapResponse.truncated`). */
+  /** Standalone server: true when only the newer part of the range is counted (see `AppMapResponse.truncated`). */
   truncated?: boolean;
   dependencies: DependencyStats[];
   /**
