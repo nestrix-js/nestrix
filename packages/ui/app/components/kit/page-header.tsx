@@ -25,8 +25,10 @@ export function PageHeader({
       data-testid="page-header"
       className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3"
     >
-      <div className="min-w-0 space-y-0.5">
-        <h2 className="text-xl font-semibold tracking-tight">{title}</h2>
+      <div className="min-w-0 space-y-1">
+        <h2 className="text-2xl font-semibold tracking-tight text-balance">
+          {title}
+        </h2>
         <p className="text-sm text-muted-foreground">
           {description}
           {source && (

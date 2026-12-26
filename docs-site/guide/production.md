@@ -9,17 +9,17 @@ Ready-made deployments: a [Docker Swarm stack](https://github.com/nestrix-js/nes
 `:latest` moves. Pin the version **and** the digest, so a re-pushed tag cannot change what runs:
 
 ```yaml
-image: ghcr.io/nestrix-js/nestrix-server:0.6.0@sha256:c9fb43475334430c5bdd30e9302a9009abe12951932380c3951a6483d96822f6
+image: ghcr.io/nestrix-js/nestrix-server:0.14.0@sha256:e111be56c6eb373bf0d9501835c71398aa8eb5423349903fbc7aeddf8cff5731
 ```
 
 To read the digest of a release (the digest of the multi-architecture index is the one to pin):
 
 ```bash
-docker buildx imagetools inspect ghcr.io/nestrix-js/nestrix-server:0.6.0
-# Digest: sha256:c9fb4347…
+docker buildx imagetools inspect ghcr.io/nestrix-js/nestrix-server:0.14.0
+# Digest: sha256:e111be56…
 ```
 
-`0.6.0` and its digest are what `:latest` pointed to on 2026-11-18. When you move to a newer release, change the tag and the digest together; the [release notes](https://github.com/nestrix-js/nestrix/releases) say whether it needs anything beyond a restart (see [Upgrades](#upgrades)). Pin PostgreSQL and the proxy the same way; the stack and the chart do.
+`0.14.0` and its digest are what `:latest` pointed to on 2026-12-26. When you move to a newer release, change the tag and the digest together; the [release notes](https://github.com/nestrix-js/nestrix/releases) say whether it needs anything beyond a restart (see [Upgrades](#upgrades)). Pin PostgreSQL and the proxy the same way; the stack and the chart do.
 
 ## Sizing
 
@@ -36,7 +36,7 @@ The earlier preliminary run (`benchmarks/results/server-ingest.md`) saw 4% to 9%
 
 Memory for requests in flight is capped at 320 MiB for the whole server, but the process holds more than that at peak, because finished requests wait for the garbage collector. Measured with bursts of 19 MiB exports from slow clients (`benchmarks/results/ingest-memory.md`, Linux container, PostgreSQL): peak resident 632 MiB under a 768 MiB limit; at 512 MiB the server was killed for memory. Keep the limit at 768 MiB or more; do not lower it below about 650 MiB at the default budget.
 
-To run in less memory, lower the budget with `NESTRIX_INGEST_MEMORY_BUDGET_MB` (32 to 1024 MiB, D-117) and give the container at least **200 MiB + 1.6 × the budget** (**measured** at 32, 64 and 128 MiB in a Linux container; at 128 MiB a 352 MiB limit was killed for memory and 416 MiB held, see the server README, "Choosing a budget"). Below 320 MiB the per-request limits shrink with the budget (a 128 MiB budget allows 8 MiB bodies and 40 000 spans per request; **from the code**), so lower the exporters' batch size to match, and expect more 503s under bursts (exporters retry). Requests and limits for a 128 MiB budget, **estimate**: 256 MiB requested, 448 MiB limit.
+To run in less memory, lower the budget with `NESTRIX_INGEST_MEMORY_BUDGET_MB` (32 to 1024 MiB) and give the container at least **200 MiB + 1.6 × the budget** (**measured** at 32, 64 and 128 MiB in a Linux container; at 128 MiB a 352 MiB limit was killed for memory and 416 MiB held, see the server README, "Choosing a budget"). Below 320 MiB the per-request limits shrink with the budget (a 128 MiB budget allows 8 MiB bodies and 40 000 spans per request; **from the code**), so lower the exporters' batch size to match, and expect more 503s under bursts (exporters retry). Requests and limits for a 128 MiB budget, **estimate**: 256 MiB requested, 448 MiB limit.
 
 What the numbers leave out: dashboard queries (a heavy page on a large database costs PostgreSQL more than ingest does), traces with many more attributes, and network between the pieces.
 
@@ -115,7 +115,7 @@ Points to know:
 
 Migrations run when a server starts, in order, under a PostgreSQL advisory lock, so replicas starting together are safe. **There is no downgrade: take a backup first.**
 
-**Policy (expand/contract).** A migration may only add (tables, nullable or defaulted columns, indexes that old statements do not depend on) or relax a constraint. A change that removes, renames, retypes or re-keys something the previous release reads or writes is split in two: release N adds the new form and ships code that works with both, release N+1 removes the old one. The one exception is a migration listed in `apps/server/migrations/coordinated-stop.json`, which must also carry an upgrade note in its changeset and in the server README; its release says **stop all replicas first**, and you then scale to zero before deploying. CI enforces this: `scripts/check-old-writer.mjs` takes the SQL of the latest released server, runs the checks of its `INSERT` column lists and `ON CONFLICT` targets against a database migrated with the current migrations, and fails on any break that is not listed (D-109). It covers inserts and upserts, not reads, `UPDATE` or `DELETE`. **The environments release (migration `0016`) is the one listed exception:** see the next section.
+**Policy (expand/contract).** A migration may only add (tables, nullable or defaulted columns, indexes that old statements do not depend on) or relax a constraint. A change that removes, renames, retypes or re-keys something the previous release reads or writes is split in two: release N adds the new form and ships code that works with both, release N+1 removes the old one. The one exception is a migration listed in `apps/server/migrations/coordinated-stop.json`, which must also carry an upgrade note in its changeset and in the server README; its release says **stop all replicas first**, and you then scale to zero before deploying. CI enforces this: `scripts/check-old-writer.mjs` takes the SQL of the latest released server, runs the checks of its `INSERT` column lists and `ON CONFLICT` targets against a database migrated with the current migrations, and fails on any break that is not listed. It covers inserts and upserts, not reads, `UPDATE` or `DELETE`. **The environments release (migration `0016`) is the one listed exception:** see the next section.
 
 Evidence for "the previous version keeps working on the new schema for one minor", **measured** on 2026-11-18: with a database migrated by the 0.6.0 image (14 migrations), the 0.5.0 image started against it, accepted 200 traces and 400 log lines, and stored them, while a 0.6.0 server ran on the same database and did the same. Only ingest was exercised, not the dashboard.
 
@@ -130,7 +130,7 @@ Roll back by deploying the previous tag (for an additive release): that works on
 
 ### The environments release: stop all replicas first
 
-Migration `0016_environments.sql` replaces the primary keys of `route_minutes` and `class_minutes` with unique keys that include `environment`. A server from before this release still upserts them with the old `ON CONFLICT` columns, which PostgreSQL rejects after the migration (`there is no unique or exclusion constraint matching the ON CONFLICT specification`): an old replica still taking traffic fails its ingest transactions. A rolling update therefore must not be used for this release, whatever the chart or stack default is. Upgrade like this:
+Migration `0016_environments.sql` replaces the primary keys of `route_minutes` and `class_minutes` with unique keys that include `environment`. Release 0.8.0 added it, so this applies when you come from 0.7.0 or earlier. Such a server still upserts them with the old `ON CONFLICT` columns, which PostgreSQL rejects after the migration (`there is no unique or exclusion constraint matching the ON CONFLICT specification`): an old replica still taking traffic fails its ingest transactions. A rolling update therefore must not be used for this release, whatever the chart or stack default is. Upgrade like this:
 
 1. Back up with `pg_dump` (above). This is the only way back.
 2. Scale the server to zero and wait until nothing runs: `docker compose stop`, `docker service scale nestrix_server=0` (Swarm), or `kubectl -n nestrix scale deploy/nestrix-server --replicas=0` (Helm).
@@ -142,6 +142,14 @@ Ingest is down between steps 2 and 3. To roll back, stop the new replicas, resto
 ## A Collector next to the app
 
 An app sends straight to the server by default, and that is enough for most. While the server is down or restarting, though, an app keeps at most its export queue (2,048 spans) and drops the rest. If you cannot lose that, run an [OpenTelemetry Collector](https://opentelemetry.io/docs/collector/) next to the apps (a sidecar, or one per host) and point them at it with `OTEL_EXPORTER_OTLP_ENDPOINT`. It answers at once, keeps a queue on disk, and retries until the server takes it.
+
+```mermaid
+flowchart LR
+  A[Your app] -->|OTLP| C[Collector next to it]
+  C --> Q[(Queue on disk)]
+  Q -->|retries| S[Nestrix server]
+  S --> P[(PostgreSQL)]
+```
 
 [`examples/standalone/otel-collector.yaml`](https://github.com/nestrix-js/nestrix/blob/main/examples/standalone/otel-collector.yaml) is a complete configuration, and `docker-compose.collector.yml` beside it runs it. Two of its settings are not the defaults, and both matter:
 

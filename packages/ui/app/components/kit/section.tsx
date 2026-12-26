@@ -33,7 +33,7 @@ export function Section({
       data-testid={testId}
       aria-label={title}
       className={cn(
-        "min-w-0 rounded-lg border border-border",
+        "min-w-0 rounded-xl border border-border bg-background",
         flush ? "overflow-hidden" : "space-y-3 p-4",
         className,
       )}
@@ -45,7 +45,7 @@ export function Section({
         )}
       >
         <div className="min-w-0">
-          <h3 className="text-sm font-semibold">{title}</h3>
+          <h3 className="text-[0.95rem] font-semibold">{title}</h3>
           {description && (
             <p className="text-xs text-muted-foreground">{description}</p>
           )}

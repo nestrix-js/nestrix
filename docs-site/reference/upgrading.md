@@ -1,3 +1,3 @@
-# Upgrading from 0.x to 1.0
+# Upgrading
 
 <!--@include: ../../docs/upgrading.md{3,}-->

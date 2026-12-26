@@ -271,6 +271,7 @@ describe("rule validation", () => {
     [{ ...valid, webhookUrl: "http://127.0.0.1/" }, /loopback/],
     [[], /JSON object/],
     [null, /JSON object/],
+    [{ ...valid, route: "GET /orders/:id" }, /without the method/],
   ])("refuses %j", (body, message) => {
     const v = validateRuleInput(body, false, []);
     expect(v.ok).toBe(false);

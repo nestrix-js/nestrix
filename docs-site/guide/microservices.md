@@ -1,6 +1,22 @@
 # Microservices
 
+This page shows what Nestrix traces in NestJS microservices and what you set up for hybrid apps and hand-built clients.
+
 With `@nestjs/microservices` installed, Nestrix traces messages in both directions and connects them to the request that sent them. The trace context travels in the message's metadata: inside the packet for TCP and Redis, in headers for NATS, RabbitMQ, Kafka and MQTT 5.
+
+```mermaid
+sequenceDiagram
+  participant C as Browser
+  participant A as orders-api
+  participant B as billing-api
+  C->>A: POST /orders
+  A->>B: send invoice.create
+  B-->>A: the invoice
+  A->>B: emit order.placed
+  A-->>C: 201
+```
+
+Both messages carry the trace id, so all of it is one trace: the request, the message and its handler, and the event's handler, even after the response went out.
 
 - **Handler spans.** A `@MessagePattern` handler gets a `SERVER` span and an `@EventPattern` handler a `CONSUMER` span, named `<transport> <pattern>` (`tcp sum`, `kafka orders.created`), with `messaging.system`, `messaging.destination.name` and `messaging.operation.type = "process"`. The span is a child of the caller's span when the message carries trace context.
 - **Client spans.** `send` gets a `CLIENT` span per subscription and `emit` a `PRODUCER` span, and Nestrix adds the trace context to the outgoing packet. With no active span there is no span and no metadata.
@@ -48,4 +64,4 @@ Tested end to end with real brokers, as one connected trace across an HTTP reque
 - **gRPC** was not tested. Its clients have no `send` or `emit`, so they get no client span, and its handler spans are roots.
 - A custom transport is traced but named `rpc <pattern>` with no `messaging.system`. Kafka's `emitBatch` injects context but gets no span.
 
-A trace that a message handler starts shows in the dashboard's request list as type `other`, not `http`. Upstream `@opentelemetry/instrumentation-*` packages (Kafka, AMQP, MongoDB, gRPC) use the same API and join the same traces; set them up as their documentation says.
+A trace that a message handler starts has the type `other`, not `http`, so the **HTTP**, **Jobs** and **Scheduled** filters leave it out. Upstream `@opentelemetry/instrumentation-*` packages (Kafka, AMQP, MongoDB, gRPC) use the same API and join the same traces; set them up as their documentation says.

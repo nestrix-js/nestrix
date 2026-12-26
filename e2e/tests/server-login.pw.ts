@@ -64,12 +64,14 @@ for (const scheme of ["light", "dark"] as const) {
     await page.goto(`${base}/login`);
     await expect(page.getByLabel("Admin password")).toBeVisible();
     await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
-    // The stylesheet applied: the page takes the dashboard's background, not the browser's.
+    // The stylesheet applied: the page is the dashboard's frame (`--frame`), not the browser's white.
     expect(
       await page.evaluate(
         () => getComputedStyle(document.body).backgroundColor,
       ),
-    ).toBe(scheme === "dark" ? "oklch(0.145 0 0)" : "oklch(1 0 0)");
+    ).toBe(
+      scheme === "dark" ? "oklch(0.135 0.022 262)" : "oklch(0.235 0.058 262)",
+    );
     const shot = fileURLToPath(
       new URL(
         `../../packages/ui/test-results/p14-login${scheme === "dark" ? "-dark" : ""}.png`,

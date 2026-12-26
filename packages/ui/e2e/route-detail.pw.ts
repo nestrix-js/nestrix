@@ -50,7 +50,7 @@ test("a slower route: summary, ranked findings, KPIs and every card", async ({
   await recordViolations(page);
   await page.goto(url(ORDERS));
 
-  await expect(page.getByTestId("route-title")).toHaveText("POST/orders");
+  await expect(page.getByTestId("route-title")).toHaveText("POST /orders");
   await expect(page.getByTestId("breadcrumb")).toHaveText(
     "Overview/Routes/POST /orders",
   );
@@ -336,7 +336,7 @@ test("from the Overview: a thing to fix and a route row lead here", async ({
     .getByRole("link")
     .click();
   await expect(page).toHaveURL(/#\/route\?method=GET&route=%2Fsearch$/);
-  await expect(page.getByTestId("route-title")).toHaveText("GET/search");
+  await expect(page.getByTestId("route-title")).toHaveText("GET /search");
   // The breadcrumb goes back.
   await page
     .getByTestId("breadcrumb")
@@ -422,7 +422,7 @@ for (const scheme of ["dark", "light"] as const) {
       () => getComputedStyle(document.body).backgroundColor,
     );
     expect(background).toBe(
-      scheme === "dark" ? "oklch(0.145 0 0)" : "oklch(1 0 0)",
+      scheme === "dark" ? "oklch(0.175 0.024 262)" : "oklch(0.972 0.006 258)",
     );
     await page.screenshot({
       path: `${SHOTS}/route-detail-${scheme}.png`,

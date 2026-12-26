@@ -89,8 +89,8 @@ test("app-only: banner, kinds and the omitted row right under the root", async (
   );
   await expect(page.getByTestId("omitted-kinds").locator("li")).toHaveText([
     "Database: 7",
-    "Redis: 3",
-    "Other: 2",
+    "Cache: 3",
+    "Framework and other: 2",
   ]);
   await expect(page.getByTestId("omitted-docs-link")).toHaveAttribute(
     "href",
@@ -141,9 +141,7 @@ test("both sides, singular wording, and the row survives collapsing the root", a
   await expect(page.getByTestId("omitted-split")).toHaveText(
     "3 over the app's span limit, 1 over the server's",
   );
-  await expect(page.getByTestId("omitted-kinds")).toHaveText(
-    "App code (Nest): 3",
-  );
+  await expect(page.getByTestId("omitted-kinds")).toHaveText("Your code: 3");
   await page.getByTestId("span-toggle").first().click();
   await expect(page.getByTestId("span-row")).toHaveCount(1);
   await expect(page.getByTestId("omitted-row")).toHaveText("(omitted 4 spans)");

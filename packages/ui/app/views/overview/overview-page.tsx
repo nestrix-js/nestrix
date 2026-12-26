@@ -3,6 +3,7 @@ import type {
   OverviewResponse,
   RouteCompareRow,
   Slo,
+  TimeByKind,
 } from "@nestrix-js/protocol";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -17,8 +18,9 @@ import { Section } from "@/components/kit/section";
 import { SegmentedControl } from "@/components/kit/segmented-control";
 import { PERCENTILE_COLOR } from "@/components/kit/series-colors";
 import { SkeletonChart, SkeletonList } from "@/components/kit/skeletons";
+import { SourceLabel } from "@/components/kit/source-label";
 import { EmptyState, ErrorState } from "@/components/kit/states";
-import { TimeLegend, TimeStrip } from "@/components/kit/time-strip";
+import { TimeBand, TimeLegend, TimeStrip } from "@/components/kit/time-strip";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
   getErrorGroups,
@@ -72,25 +74,24 @@ function FixRow({ item }: { item: FixItem }) {
       data-testid="fix-item"
       data-kind={item.kind}
       className={cn(
-        "flex flex-wrap items-center gap-x-4 gap-y-3 border-t border-border px-4 py-3.5 first:border-t-0 sm:flex-nowrap",
-        failing && "bg-destructive/10",
+        "flex flex-wrap items-center gap-x-4 gap-y-3 border-t border-border p-4 first:border-t-0 sm:flex-nowrap",
+        failing && "bg-destructive/5",
       )}
     >
-      <Icon
+      <span
         aria-hidden
         className={cn(
-          "size-5 shrink-0",
-          failing ? "text-destructive-text" : "text-warning-text",
+          "grid size-10 shrink-0 place-items-center rounded-lg [&_svg]:size-5",
+          failing
+            ? "bg-destructive text-white"
+            : "bg-warning/15 text-warning-text",
         )}
-      />
+      >
+        <Icon />
+      </span>
       <div className="min-w-0 flex-1 basis-60 space-y-0.5">
         <h3 className="font-semibold break-words">{item.title}</h3>
-        <p
-          className={cn(
-            "text-sm break-words",
-            !failing && "text-muted-foreground",
-          )}
-        >
+        <p className="text-sm break-words text-muted-foreground">
           {item.reason}
           {item.code && (
             <>
@@ -128,7 +129,7 @@ function FixList({ items }: { items: readonly FixItem[] }) {
     <section
       aria-label="What to fix"
       data-testid="fix-list"
-      className="overflow-hidden rounded-lg border border-border"
+      className="overflow-hidden rounded-xl border border-border bg-background"
     >
       <ul>
         {shown.map((item) => (
@@ -204,10 +205,10 @@ function ChartBlock({
     <section
       data-testid={testId}
       aria-label={title}
-      className="min-w-0 space-y-3"
+      className="min-w-0 space-y-4 rounded-xl border border-border bg-background p-5"
     >
       <div className="flex flex-wrap items-baseline gap-x-5 gap-y-1">
-        <h3 className="font-semibold">{title}</h3>
+        <h3 className="mr-auto font-semibold">{title}</h3>
         {figures}
       </div>
       {children}
@@ -228,7 +229,7 @@ const Key = ({ color, text }: { color: string; text: string }) => (
 function Charts({ data }: { data: OverviewResponse }) {
   const { totals, previousTotals: before } = data;
   return (
-    <div className="grid gap-x-10 gap-y-8 lg:grid-cols-2">
+    <div className="grid gap-6 lg:grid-cols-2">
       <ChartBlock
         title="Requests"
         testId="card-throughput"
@@ -306,6 +307,43 @@ function Charts({ data }: { data: OverviewResponse }) {
   );
 }
 
+/** The band under the list of what to fix: what the app spends its time on. */
+function TimeCard({
+  data,
+  windowMinutes,
+}: {
+  data: OverviewResponse;
+  windowMinutes: number;
+}) {
+  const [service] = useService();
+  const [environment] = useEnvironment();
+  const times = Object.fromEntries(
+    data.timeByKind.map((t) => [t.key, t.ms]),
+  ) as TimeByKind;
+  if (!data.timeByKind.some((t) => t.ms > 0)) return null;
+  const scope = new URLSearchParams();
+  if (windowMinutes !== DEFAULT_WINDOW)
+    scope.set("windowMinutes", String(windowMinutes));
+  if (service) scope.set("service", service);
+  if (environment) scope.set("environment", environment);
+  return (
+    <section
+      data-testid="card-time"
+      aria-label="Where the time goes"
+      className="space-y-4 rounded-xl border border-border bg-background p-5"
+    >
+      <div className="flex flex-wrap items-baseline gap-x-3">
+        <h3 className="font-semibold">Where the time goes</h3>
+        <SourceLabel kind="traces" />
+      </div>
+      <TimeBand
+        times={times}
+        search={scope.size > 0 ? `?${scope.toString()}` : ""}
+      />
+    </section>
+  );
+}
+
 function RoutesTable({
   data,
   rows,
@@ -332,13 +370,13 @@ function RoutesTable({
   );
   const times = new Map((data.routeTimes ?? []).map((t) => [routeKey(t), t]));
   const max = slowest[0]?.after.p95Ms ?? 0;
-  const head = "px-3 py-2.5 text-xs font-medium whitespace-nowrap";
+  const head = "px-4 py-3 text-xs font-medium whitespace-nowrap";
   if (slowest.length === 0) return null;
   return (
     <section
       data-testid="card-routes"
       aria-label="Routes"
-      className="space-y-3"
+      className="space-y-3 pt-2"
     >
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
         <h3 className="font-semibold">Routes, slowest first</h3>
@@ -346,7 +384,7 @@ function RoutesTable({
           rows={slowest.map((r) => times.get(routeKey(r))?.timeByKind)}
         />
       </div>
-      <div className="overflow-x-auto rounded-lg border border-border">
+      <div className="overflow-x-auto rounded-xl border border-border bg-background">
         <table className="w-full min-w-[640px] text-sm">
           <thead className="text-left text-muted-foreground">
             <tr>
@@ -380,7 +418,7 @@ function RoutesTable({
                   data-testid="overview-route"
                   className="border-t border-border hover:bg-muted/50"
                 >
-                  <td className="px-3 py-2.5 font-mono whitespace-nowrap">
+                  <td className="px-4 py-3 font-mono whitespace-nowrap">
                     <Link
                       to={
                         routeDetailHref(row.method, row.route, {
@@ -397,12 +435,12 @@ function RoutesTable({
                       {describeMethod(row.method)} {describeRoute(row).label}
                     </Link>
                   </td>
-                  <td className="px-3 text-right tabular-nums">
+                  <td className="px-4 text-right tabular-nums">
                     {after.count.toLocaleString("en")}
                   </td>
                   <td
                     className={cn(
-                      "px-3 text-right tabular-nums",
+                      "px-4 text-right tabular-nums",
                       after.errors > 0
                         ? "font-semibold text-destructive-text"
                         : "text-muted-foreground",
@@ -412,18 +450,18 @@ function RoutesTable({
                       ? formatShare(after.errors / after.count)
                       : "none"}
                   </td>
-                  <td className="px-3">
+                  <td className="px-4">
                     <TimeStrip
                       times={times.get(routeKey(row))?.timeByKind}
                       value={after.p95Ms}
                       max={max}
                     />
                   </td>
-                  <td className="px-3 text-right whitespace-nowrap tabular-nums">
+                  <td className="px-4 text-right whitespace-nowrap tabular-nums">
                     {formatDuration(after.p95Ms)}
                   </td>
                   {covered && (
-                    <td className="px-3 text-right">
+                    <td className="px-4 text-right">
                       <Delta
                         text={formatChange(change)}
                         tone={toneOf(change, "up", 0.02)}
@@ -570,7 +608,7 @@ export function OverviewPage() {
   const period = `Last ${windowLabel(windowMinutes)}`;
 
   return (
-    <section className="space-y-8" aria-label="Overview">
+    <section className="space-y-6" aria-label="Overview">
       <PageHeader
         title={
           !ready || !traffic
@@ -641,6 +679,7 @@ export function OverviewPage() {
             </p>
           )}
           <Better items={data.better} />
+          <TimeCard data={data} windowMinutes={windowMinutes} />
           <Charts data={data} />
           <RoutesTable
             data={data}

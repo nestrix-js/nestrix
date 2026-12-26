@@ -73,6 +73,20 @@ function text(
 }
 
 /**
+ * The route of an SLO or an alert rule, as the rollups name it: `/orders/:id`, every method of it.
+ * The dashboard writes `GET /orders/:id`, and a rule saved with that would never count a request.
+ */
+export function routeText(value: unknown): string | { error: string } {
+  const v = text(value, "route", 512);
+  return typeof v === "string" && /^[A-Z]+ +\//.test(v)
+    ? {
+        error:
+          "route is the path without the method, such as /orders/:id. It covers every method of that path.",
+      }
+    : v;
+}
+
+/**
  * Checks a create (`partial` false) or update (`partial` true) body. Unknown fields, wrong types
  * and out-of-range values are refused. `latencyThresholdMs` belongs to `latency` SLOs only; on an
  * update the kind and threshold are checked together against `existing`.
@@ -127,7 +141,7 @@ export function validateSloInput(
     if (input.route === null || input.route === undefined) {
       fields.route = null;
     } else {
-      const v = text(input.route, "route", 512);
+      const v = routeText(input.route);
       if (typeof v !== "string") return fail(v.error);
       fields.route = v;
     }

@@ -7,6 +7,7 @@ import { Controller, Get, Logger, type LogLevel, Module } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
 import { context, TraceFlags, trace } from "@opentelemetry/api";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { dashboardLinkLine } from "../../src/dashboard/startup-token.js";
 import {
   getFailureCounts,
   resetDiagnosticsForTests,
@@ -142,6 +143,22 @@ describe("emitLog, unit", () => {
       "bad thing",
       '{"a":1}',
       "[object Object]",
+    ]);
+  });
+
+  it("leaves the token out of Nestrix's own startup link, and other messages as given", () => {
+    slots();
+    const line = dashboardLinkLine({
+      path: "/_nestrix",
+      port: 3000,
+      startupToken: "a-token_43",
+    });
+    expect(line).toContain("a-token_43");
+    emitLog({ level: "log", message: line });
+    emitLog({ level: "log", message: "GET /auth?token=mine" });
+    expect(exported.map((r) => r.body)).toEqual([
+      "Nestrix dashboard: http://localhost:3000/_nestrix/auth?token=REDACTED",
+      "GET /auth?token=mine",
     ]);
   });
 

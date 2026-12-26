@@ -1,0 +1,67 @@
+name: Docs
+
+# The documentation site (docs-site/). Every pull request and push builds it, which fails on a
+# broken link. It is published to GitHub Pages from `main` when no changeset is waiting for a
+# release, so it describes the newest release and not what is still on its way.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: docs build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      publish: ${{ steps.released.outputs.publish }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: pnpm docs:build
+      - id: released
+        name: Publish only what is released
+        if: github.ref == 'refs/heads/main'
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          waiting=$(find .changeset -name '*.md' ! -name README.md)
+          if [ -z "$waiting" ] || [ "$EVENT" = workflow_dispatch ]; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Not published: these changes wait for a release." >> "$GITHUB_STEP_SUMMARY"
+            echo "$waiting" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        if: steps.released.outputs.publish == 'true'
+        with:
+          path: docs-site/.vitepress/dist
+
+  publish:
+    needs: build
+    if: needs.build.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - id: pages
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

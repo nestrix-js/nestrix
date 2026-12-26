@@ -2,8 +2,19 @@
 
 `@nestrix-js/server` is a separate process that receives OTLP/HTTP traces from one or more services, stores them in PostgreSQL 18 and serves the same dashboard. Use it when you want history beyond one process's memory, several services in one place, or a dashboard that is not inside your app.
 
+```mermaid
+flowchart LR
+  A[orders-api, 3 copies] -->|traces, logs, metrics| S[Nestrix server]
+  B[billing-api] -->|traces, logs, metrics| S
+  W[worker] -->|traces, logs, metrics| S
+  S --> P[(PostgreSQL)]
+  S --> U[Dashboard]
+  S --> M[AI assistant, through MCP]
+  S --> H[Webhook, when an alert fires]
+```
+
 ::: warning Status
-The server is built and tested in the repository. It is private (not on npm). The Docker image is published to GHCR by the release workflow (`linux/amd64` and `linux/arm64`, with provenance and an SBOM), tagged `<version>` (for example `0.1.0`) and `latest`.
+The server is not on npm. It ships as a Docker image on GHCR (`linux/amd64` and `linux/arm64`, with provenance and an SBOM), tagged `<version>` (for example `0.14.0`) and `latest`.
 :::
 
 ## Run it
@@ -11,7 +22,13 @@ The server is built and tested in the repository. It is private (not on npm). Th
 Without cloning the repository:
 
 ```bash
-docker pull ghcr.io/nestrix-js/nestrix-server:0.6.0@sha256:c9fb43475334430c5bdd30e9302a9009abe12951932380c3951a6483d96822f6
+docker pull ghcr.io/nestrix-js/nestrix-server:0.14.0@sha256:e111be56c6eb373bf0d9501835c71398aa8eb5423349903fbc7aeddf8cff5731
+
+docker run -p 4318:4318 \
+  -e DATABASE_URL=postgres://user:password@host:5432/nestrix \
+  -e NESTRIX_INGEST_KEYS=<at least 32 characters> \
+  -e NESTRIX_ADMIN_PASSWORD=<at least 12 characters> \
+  ghcr.io/nestrix-js/nestrix-server:0.14.0
 ```
 
 The reference above is pinned to a version and digest; [Running in production](/guide/production) says how to read the digest of a release and gives sizing, storage growth, backup, upgrades and TLS. A [Docker Swarm stack](https://github.com/nestrix-js/nestrix/tree/main/deploy/swarm) and a [Helm chart](https://github.com/nestrix-js/nestrix/tree/main/deploy/helm/nestrix-server) are in the repository.
@@ -46,7 +63,10 @@ The server listens on one port (default `4318`):
 |---|---|
 | `POST /v1/traces` | OTLP/HTTP trace receiver (ingest key) |
 | `POST /v1/logs` | OTLP/HTTP log receiver: records with a trace id are kept next to the trace (ingest key) |
-| `GET /api/v1/*` | Query API, same shapes as the embedded dashboard (`meta`, `traces`, `traces/timeline`, `trace`, `trace/logs`, `errors`, `errors/groups`, `errors/insights`, `routes`, `routes/histogram`, `routes/compare`, `classes`, `queries`, `map`, `dependencies`, `overview`, `instances`, `remote-profiles`); session or API token |
+| `POST /v1/metrics` | OTLP/HTTP metric receiver, only with `NESTRIX_METRICS=on` or `all` (ingest key) |
+| `GET /api/v1/*` | Query API, same shapes as the embedded dashboard (`meta`, `traces`, `traces/timeline`, `trace`, `trace/logs`, `logs`, `errors`, `errors/groups`, `errors/insights`, `routes`, `routes/histogram`, `routes/compare`, `routes/explain`, `classes`, `queries`, `map`, `dependencies`, `overview`, `metrics/catalog`, `metrics/series`, `instances`, `remote-profiles`); session or API token |
+| `GET /livez`, `GET /readyz` | Health probes (no login, no key) |
+| `GET /api/v1/audit` | Audit log (admin session only) |
 | `POST /v1/nestrix/check-in`, `POST /v1/nestrix/profiles/:id` (and `/failed`) | [Remote CPU profiling](#remote-cpu-profiling), instance side (ingest key) |
 | `POST /api/v1/remote-profiles` | Start a remote capture (admin session only) |
 | `/api/v1/tokens` | Create, list and revoke API tokens (session only) |
@@ -56,7 +76,9 @@ The server listens on one port (default `4318`):
 
 Point each service at it with `OTEL_EXPORTER_OTLP_ENDPOINT` set to the server's address (for example `http://nestrix:4318`). When ingest keys are set, services also send a key in the `Authorization` header: use `OTEL_EXPORTER_OTLP_HEADERS=authorization=Bearer <key>` or `export.otlp.headers` in the module options.
 
-Traces and logs are accepted: set `logs: { export: true }` in the module options and the same endpoint receives the app's `NestrixLogger` records. Only records that carry a trace id are kept ([as context for the trace](/guide/dashboard#logs-next-to-the-trace): at most 200 per trace, body cut to 8,192 characters, partitioned by day and dropped with the spans). Unless you set `NESTRIX_METRICS=on` (the dashboard then charts them on its [Metrics page](/guide/logs-and-metrics#charts-in-the-standalone-server); see the [server README](https://github.com/nestrix-js/nestrix/blob/main/apps/server/README.md#historical-metrics-optional): Nestrix's own runtime metrics, stored per minute and served at `/api/v1/metrics`; `NESTRIX_METRICS=all` keeps the application's own metrics too), there is no `/v1/metrics`: send metrics to an OpenTelemetry Collector or a metrics backend, and use a log backend for logs you want to search. `/v1/metrics`, like any other `/v1/…` path the server does not ingest, answers `404` with an OTLP `google.rpc.Status` body, without a key; a Nestrix app that exports metrics there logs one line saying metrics are not accepted and stops exporting them, while traces and logs continue ([export health](/guide/logs-and-metrics#export-health)).
+To send the app's `NestrixLogger` records too, set `logs: { export: true }` in the module options. The same endpoint receives them. By default the server keeps only records that carry a trace id, [next to the trace](/guide/dashboard#logs-next-to-the-trace): at most 200 per trace, body cut to 8,192 characters. `NESTRIX_LOGS=all` keeps every record and lets you search them.
+
+Metrics are off by default. With `NESTRIX_METRICS=on` the server stores Nestrix's runtime metrics and the dashboard [charts them](/guide/logs-and-metrics#charts-in-the-standalone-server). `all` keeps your application's own metrics too. When it is off, `/v1/metrics` answers `404`; a Nestrix app then logs one line and stops exporting metrics, while traces and logs continue ([export health](/guide/logs-and-metrics#export-health)).
 
 ## Configuration
 
@@ -65,16 +87,41 @@ The server reads its configuration from the environment at start and validates i
 | Variable | Default | Meaning |
 |---|---|---|
 | `DATABASE_URL` | required | `postgres://` or `postgresql://` URL. |
+| `DATABASE_PASSWORD_FILE` | unset | File with the database password, added to the user in `DATABASE_URL`. |
 | `PORT` | `4318` | 1 to 65535. |
-| `NESTRIX_INGEST_KEYS` | none | Comma-separated ingest keys, each at least 32 characters. |
+| `NESTRIX_INGEST_KEYS` | none | Comma-separated ingest keys, each at least 32 characters. Write `<environment>:<key>` to bind a key to an environment. |
 | `NESTRIX_INGEST_AUTH` | unset | Only `none` is accepted: an explicit opt-out of ingest authentication for local demos, logged as a warning on every start. Setting it together with `NESTRIX_INGEST_KEYS` is an error. |
 | `NESTRIX_ADMIN_PASSWORD` | none | At least 12 characters. Without it the UI and query API answer 503 and a log line says why; ingest still works. |
-| `NESTRIX_SESSION_SECRET` | random per start | At least 32 characters. Part of the session signing key. Sessions end at every restart either way. |
+| `NESTRIX_SESSION_SECRET` | random per start | At least 32 characters. Part of the session signing key. Set the same value on every instance so sessions survive restarts and work on all of them. |
 | `NESTRIX_RETENTION_DAYS` | `7` | 1 to 3650. Daily partitions older than this are dropped. |
+| `NESTRIX_ADMIN_PASSWORD_LOGIN` | `true` | `false` turns password sign-in off. Needs single sign-on. |
+| `NESTRIX_TRUSTED_PROXIES` | unset | Addresses or CIDRs of your reverse proxies. Only they may name the client in `X-Forwarded-For`. |
+| `NESTRIX_OIDC_ISSUER` | unset | Turns on single sign-on (OpenID Connect). |
+| `NESTRIX_OIDC_CLIENT_ID`, `NESTRIX_OIDC_CLIENT_SECRET` | required with the issuer | The client registered at your identity provider. |
+| `NESTRIX_OIDC_ADMIN_GROUPS`, `NESTRIX_OIDC_ALLOWED_GROUPS` | empty | Who is an admin and who is a viewer. At least one is required with the issuer. |
+| `NESTRIX_OIDC_REDIRECT_URL` | `NESTRIX_PUBLIC_URL` + `/login/oidc/callback` | The callback URL registered at the provider. |
+| `NESTRIX_OIDC_SCOPES` | `openid email profile` | Scopes to ask for. |
+| `NESTRIX_OIDC_ROLE_CLAIM` | `groups` | The ID token claim that decides the role. |
+| `NESTRIX_OIDC_SESSION_SECONDS` | `3600` | 300 to 28800. |
+| `NESTRIX_LOGS` | `trace` | `all` also keeps log records without a trace id. |
+| `NESTRIX_LOG_RETENTION_DAYS` | `NESTRIX_RETENTION_DAYS` | Days of log lines kept. Not above `NESTRIX_RETENTION_DAYS`. |
+| `NESTRIX_LOGS_MAX_PER_TRACE` | `1000` | With `all`: 200 to 100000. |
+| `NESTRIX_LOGS_MAX_PER_MINUTE` | `30000` | With `all`: lines one process stores per minute. |
+| `NESTRIX_LOG_SEARCH_CONCURRENCY` | `2` | 1 to 16 log searches at once. |
+| `NESTRIX_METRICS` | `off` | `on`, `all` or `off`. |
+| `NESTRIX_METRICS_MAX_SERIES_PER_SERVICE` | `2000` | Active metric series per service. |
+| `NESTRIX_METRICS_MAX_SERIES` | `20000` | Active metric series in all. |
+| `NESTRIX_METRICS_MAX_NAMES_PER_SERVICE` | `200` | With `all`: application metric names per service. |
+| `NESTRIX_MAX_SPANS_PER_TRACE` | `50000` | 1000 to 10000000 spans stored per trace. |
+| `NESTRIX_INGEST_MEMORY_BUDGET_MB` | `320` | 32 to 1024. Memory for ingest requests in flight. |
+| `NESTRIX_LOG_FORMAT` | `json` in the image | `json` or `text`: the server's own log. |
+| `NESTRIX_LOG_LEVEL` | `info` | `verbose`, `debug`, `info`, `warn`, `error` or `fatal`. |
 | `NESTRIX_MAX_CONNECTIONS` | `1024` | Node's `server.maxConnections`. |
 | `NESTRIX_WEBHOOK_ALLOWED_HOSTS` | empty | Comma-separated hosts that alert webhooks may reach although they resolve to private addresses. |
 | `NESTRIX_PUBLIC_URL` | unset | The dashboard's `http(s)` address, used for links in alert notifications. |
 | `NESTRIX_INDEXED_ATTRIBUTES` | unset | Comma-separated span attribute keys (at most 16, for example `tenant.id`) stored per trace at ingest, so traces and errors can be filtered with `attr.<key>=<value>`. Nothing is indexed without it; a key listed later is not backfilled. |
+
+`DATABASE_URL`, `NESTRIX_INGEST_KEYS`, `NESTRIX_ADMIN_PASSWORD`, `NESTRIX_SESSION_SECRET` and `NESTRIX_OIDC_CLIENT_SECRET` also take a `_FILE` form that names a file, for Docker and Kubernetes secrets. The [server README](https://github.com/nestrix-js/nestrix/blob/main/apps/server/README.md#configuration) has the full rules.
 
 ## Ingest authentication
 
@@ -84,9 +131,11 @@ The receiver accepts `application/x-protobuf` and `application/json`, with optio
 
 ## Login
 
-`/login` serves a small form. `POST /login` checks the password in constant time, is limited to 5 attempts per minute per client address, and requires a same-origin `Origin` header. It sets an `HttpOnly`, `SameSite=Strict` session cookie (8 hours, `Secure` unless the request is plain HTTP to a loopback host) signed with HMAC. Changing the admin password ends every session, and so does restarting the server. Everything except `/v1/traces`, `/v1/logs`, `/login` and `/logout` needs a session, including paths added later (the query API's read routes also accept an [API token](#api-tokens)), and the API never emits CORS headers.
+`/login` serves a small form. `POST /login` checks the password in constant time, is limited to 5 attempts per minute per client address, and requires a same-origin `Origin` header. It sets an `HttpOnly`, `SameSite=Strict` session cookie (8 hours, `Secure` unless the request is plain HTTP to a loopback host) signed with HMAC. Changing the admin password ends every session. A restart does too, unless `NESTRIX_SESSION_SECRET` is set. Everything except the ingest routes, the health probes, `/login` and `/logout` needs a session, including paths added later (the query API's read routes also accept an [API token](#api-tokens)), and the API never emits CORS headers.
 
-Behind a reverse proxy, pass the `Host` header through or the `Origin` check fails. All visitors then share the proxy's login rate limit.
+Behind a reverse proxy, pass the `Host` header through or the `Origin` check fails. Set `NESTRIX_TRUSTED_PROXIES` too, or all visitors share one login rate limit.
+
+With `NESTRIX_OIDC_ISSUER` set, people sign in with your identity provider as admin or viewer. See [Users, roles and single sign-on](https://github.com/nestrix-js/nestrix/blob/main/apps/server/README.md#users-roles-and-single-sign-on).
 
 ## API tokens
 
@@ -96,7 +145,7 @@ For tools that read the server without a browser, such as the Nestrix MCP server
 curl -H "Authorization: Bearer $NESTRIX_TOKEN" https://nestrix.example.com/api/v1/traces?limit=10
 ```
 
-A token reads `GET`/`HEAD` on every route of the query API (`/api/v1/meta`, `traces`, `traces/timeline`, `trace`, `trace/logs`, `errors`, `errors/groups`, `errors/insights`, `routes`, `routes/histogram`, `routes/compare`, `classes`, `queries`, `map`, `dependencies`, `overview`, and the read routes for instances and remote profiles), and nothing else: not the dashboard, not the token, alert or SLO routes, never a write, and never ingest (ingest keys and API tokens are separate). Revoking a token on the Settings page stops it at the next request. Refused tokens count toward the login's global budget of failed attempts, within an allowance of 5 refused tokens a minute per client, so one client guessing tokens cannot lock the others out; a valid token is never refused by either limit. At most 100 tokens can be active. The [Security model](/guide/security#standalone-server-api-tokens) page has the rules.
+A token reads `GET`/`HEAD` on every route of the query API (`/api/v1/meta`, `traces`, `traces/timeline`, `trace`, `trace/logs`, `logs`, `errors`, `errors/groups`, `errors/insights`, `routes`, `routes/histogram`, `routes/compare`, `routes/explain`, `classes`, `queries`, `map`, `dependencies`, `overview`, `metrics/catalog`, `metrics/series`, and the read routes for instances and remote profiles), and nothing else: not the dashboard, not the token, alert or SLO routes, never a write, and never ingest (ingest keys and API tokens are separate). Revoking a token on the Settings page stops it at the next request. Refused tokens count toward the login's global budget of failed attempts, within an allowance of 5 refused tokens a minute per client, so one client guessing tokens cannot lock the others out; a valid token is never refused by either limit. At most 100 tokens can be active. The [Security model](/guide/security#standalone-server-api-tokens) page has the rules.
 
 ## Retention and storage
 
@@ -109,6 +158,16 @@ When more than one service name has been seen, the dashboard shows a service sel
 ## Alerting
 
 Alert rules (error rate, p95 or an SLO's burn rate over a window, for one service or route) are managed on the dashboard's **Alerts** page (list, create, edit, delete, send a test notification, delivery history) or through `/api/v1/alerts`, and notify a webhook when they fire and when they resolve. Webhooks are signed (`x-nestrix-signature`, HMAC-SHA256 of the timestamp and body) and refused when the host resolves to a private address, unless it is in `NESTRIX_WEBHOOK_ALLOWED_HOSTS`. The server's README has the rule fields and a verification example.
+
+```mermaid
+flowchart LR
+  A[OK] -->|over| B[Pending]
+  B -->|still over| C[Firing: webhook sent]
+  B -->|under| D[OK, nothing sent]
+  C -->|under| E[OK: resolved is sent]
+```
+
+A window with fewer requests than the rule's minimum is **no data**. It changes nothing: a firing rule keeps firing.
 
 ## SLOs
 
@@ -128,6 +187,20 @@ NestrixModule.forRoot({
 ```
 
 How it works:
+
+```mermaid
+sequenceDiagram
+  participant A as You
+  participant S as Nestrix server
+  participant I as One instance of your app
+  I->>S: check in, every 15 seconds
+  A->>S: capture 30 s
+  I->>S: check in
+  S-->>I: a capture to make
+  I->>I: record the CPU profile
+  I->>S: upload it
+  S-->>A: flame graph
+```
 
 1. Each instance sends a check-in (`POST /v1/nestrix/check-in`, with the ingest key) a few seconds after it starts and then every 15 seconds, with its service name, instance id, version, host name, pid and Node.js version. The Profiler tab lists the instances seen in the last 2 minutes.
 2. An admin picks an instance and a duration (15 to 120 seconds in the page, 1 to 120 in the API) and starts a capture. It waits as `pending`, so it begins at the instance's next check-in, up to 15 seconds later.

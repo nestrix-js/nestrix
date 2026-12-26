@@ -99,21 +99,19 @@ export function AreaChart({
   const order = stacked
     ? series.map((_, i) => series.length - 1 - i)
     : series.map((_, i) => i);
-  const gridLines = (stroke: string, opacity: number) =>
-    grid.map((v) => (
-      <line
-        key={v}
-        data-testid="chart-gridline"
-        x1="0"
-        x2={CHART_W}
-        y1={gridY(v)}
-        y2={gridY(v)}
-        stroke={stroke}
-        strokeOpacity={opacity}
-        strokeWidth="1"
-        vectorEffect="non-scaling-stroke"
-      />
-    ));
+  const gridLines = grid.map((v) => (
+    <line
+      key={v}
+      data-testid="chart-gridline"
+      x1="0"
+      x2={CHART_W}
+      y1={gridY(v)}
+      y2={gridY(v)}
+      stroke="var(--border)"
+      strokeWidth="1"
+      vectorEffect="non-scaling-stroke"
+    />
+  ));
   const prevPath = previous ? linePath(previous, max) : "";
   return (
     <div data-testid={testId} className="space-y-1">
@@ -125,7 +123,7 @@ export function AreaChart({
           aria-label={label}
           className={`${heightClass} w-full`}
         >
-          {!stacked && gridLines("var(--border)", 1)}
+          {gridLines}
           {prevPath !== "" && (
             <path
               data-line="prev"
@@ -166,8 +164,6 @@ export function AreaChart({
               </g>
             );
           })}
-          {/* Over opaque fills, so a light line in the page's colour. */}
-          {stacked && gridLines("var(--background)", 0.45)}
           {marks.map((m) => (
             <line
               key={m.id}

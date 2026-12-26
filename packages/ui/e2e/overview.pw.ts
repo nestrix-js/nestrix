@@ -148,7 +148,7 @@ for (const scheme of ["dark", "light"] as const) {
       ]);
       // Dark and light really differ; the tokens switch with the scheme.
       expect(background).toBe(
-        scheme === "dark" ? "oklch(0.145 0 0)" : "oklch(1 0 0)",
+        scheme === "dark" ? "oklch(0.175 0.024 262)" : "oklch(0.972 0.006 258)",
       );
       expect(scroll).toBeLessThanOrEqual(inner as number);
       await page.screenshot({

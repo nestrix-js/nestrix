@@ -12,6 +12,7 @@ import type {
   AlertWebhookPayload,
 } from "@nestrix-js/protocol";
 import type { Pool } from "pg";
+import { routeText } from "../slos/store.js";
 import { UNSET_ENVIRONMENT } from "../storage/derive.js";
 import { webhookUrlProblem } from "./webhook.js";
 
@@ -350,7 +351,7 @@ export function validateRuleInput(
     if (input.route === null || input.route === undefined) {
       fields.route = null;
     } else {
-      const v = text(input.route, "route", 512);
+      const v = routeText(input.route);
       if (typeof v !== "string") return fail(v.error);
       fields.route = v;
     }

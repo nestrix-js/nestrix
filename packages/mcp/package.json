@@ -2,6 +2,7 @@
   "name": "@nestrix-js/mcp",
   "version": "0.14.0",
   "description": "MCP server that lets an AI assistant read Nestrix traces, errors and statistics from an app's dashboard or the standalone server",
+  "homepage": "https://nestrix-js.github.io/nestrix/",
   "license": "Apache-2.0",
   "type": "module",
   "repository": {

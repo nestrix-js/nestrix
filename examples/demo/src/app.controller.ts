@@ -1,12 +1,21 @@
-import { Controller, Get, Headers, Param, ParseIntPipe } from "@nestjs/common";
+import {
+  Controller,
+  Get,
+  Param,
+  ParseIntPipe,
+  Post,
+  Query,
+} from "@nestjs/common";
+import { CheckoutService } from "./checkout.service.js";
 import { OrdersService } from "./orders.service.js";
-import { PricingService } from "./pricing.service.js";
+import { ProductsRepository } from "./products.repository.js";
 
 @Controller()
 export class AppController {
   constructor(
     private readonly orders: OrdersService,
-    private readonly pricing: PricingService,
+    private readonly products: ProductsRepository,
+    private readonly checkout: CheckoutService,
   ) {}
 
   @Get("health")
@@ -34,8 +43,16 @@ export class AppController {
     return this.orders.archived();
   }
 
-  @Get("quote")
-  quote(@Headers("host") host: string) {
-    return this.pricing.quote(`http://${host}`);
+  @Get("products")
+  catalogue() {
+    return this.products.all();
+  }
+
+  @Post("orders")
+  place(
+    @Query("customer", ParseIntPipe) customer: number,
+    @Query("product", ParseIntPipe) product: number,
+  ) {
+    return this.checkout.place(customer, product);
   }
 }

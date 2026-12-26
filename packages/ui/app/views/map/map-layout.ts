@@ -1,10 +1,10 @@
 import type { MapEdge, MapNode } from "@nestrix-js/protocol";
 import { formatFraction } from "@/components/kit/format";
 
-export const MAP_WIDTH = 760;
+export const MAP_WIDTH = 860;
 export const MAP_HEIGHT = 440;
 /** Targets sit on an ellipse, wider than tall, so side labels fit. */
-const RADIUS_X = 290;
+const RADIUS_X = 325;
 const RADIUS_Y = 160;
 /** With several services, they sit on a smaller inner ellipse and the targets stay outside it. */
 const INNER_RADIUS_X = 120;

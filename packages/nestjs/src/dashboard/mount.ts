@@ -21,7 +21,7 @@
  * Nothing escapes a handler to the host's exception filters (P0-S5 Q2), and no handler returns a
  * promise to the adapter.
  */
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import type { MetaResponse, RuntimeSample } from "@nestrix-js/protocol";
 import type { Diagnostics } from "../diagnostics.js";
 import { markDashboardHandlerReached } from "../http/request-state.js";
@@ -130,18 +130,45 @@ const DENIED: DashboardResponse = Object.freeze({
   minimal: true,
 });
 
-/** The `403` page of `'auto'` mode without the startup cookie. Static: no script, no inline style. */
+// The look of the dashboard's own page (`packages/ui/app/styles.css`): the logo and a card in its frame.
+const NEED_TOKEN_STYLE = `:root{color-scheme:light dark;--frame:oklch(.235 .058 262);--card:#fff;--text:oklch(.21 .035 262);--soft:oklch(.47 .03 260);--code:oklch(.955 .01 258)}
+@media (prefers-color-scheme:dark){:root{--frame:oklch(.135 .022 262);--card:oklch(.21 .027 262);--text:oklch(.965 .008 258);--soft:oklch(.74 .025 258);--code:oklch(.275 .03 262)}}
+body{margin:0;min-height:100vh;display:grid;place-content:center;gap:1.5rem;padding:1.5rem;box-sizing:border-box;background:var(--frame);font:1rem/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.brand{display:flex;align-items:center;gap:.6rem;margin:0;color:#fff;font-size:1.25rem;font-weight:600}
+svg{width:1.75rem;height:1.75rem}
+main{max-width:34rem;padding:2rem;border-radius:1rem;background:var(--card);color:var(--text)}
+h1{margin:0 0 .75rem;font-size:1.375rem;line-height:1.3;letter-spacing:-.01em}
+p{margin:0 0 1rem;color:var(--soft)}
+p:last-child{margin:0}
+pre{margin:0 0 1rem;padding:.75rem 1rem;border-radius:.5rem;background:var(--code);overflow-x:auto;font:.8125rem/1.5 ui-monospace,Menlo,Consolas,monospace}
+`;
+
+/** Allows that one static style by its hash, and nothing else: the page has no script and no asset. */
+const NEED_TOKEN_CSP = `default-src 'none'; style-src 'sha256-${createHash(
+  "sha256",
+)
+  .update(NEED_TOKEN_STYLE)
+  .digest(
+    "base64",
+  )}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
+
+/** The `403` page of `'auto'` mode without the startup cookie. Static: nothing of the request is in it. */
 export const NEED_TOKEN_PAGE = `<!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Nestrix dashboard</title>
+    <style>${NEED_TOKEN_STYLE}</style>
   </head>
   <body>
-    <h1>Open the dashboard from the startup link</h1>
-    <p>This dashboard only opens from the link Nestrix wrote to the application's log when it started, a line beginning with <code>Nestrix dashboard: http://localhost:</code> and ending in <code>/auth?token=&hellip;</code>.</p>
-    <p>Open that link in this browser. If the application restarted, open the new link: each start creates a new token.</p>
+    <p class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M5.5 28V15.5a10.5 10.5 0 0 1 21 0V28" fill="none" stroke="#fff" stroke-width="5"/><path d="M11.5 28V16a4.5 4.5 0 0 1 9 0v12z" fill="#5aa2ff"/></svg>Nestrix</p>
+    <main>
+      <h1>Open the dashboard from the startup link</h1>
+      <p>Nestrix wrote the link to your application's log when it started. It is the line that looks like this:</p>
+      <pre>Nestrix dashboard: http://localhost:3000/_nestrix/auth?token=&hellip;</pre>
+      <p>Open that link in this browser. If the application restarted, open the new link: each start creates a new token.</p>
+    </main>
   </body>
 </html>
 `;
@@ -155,7 +182,12 @@ type RouteKind = "page" | "api";
 function needToken(kind: RouteKind): DashboardResponse {
   return kind === "api"
     ? apiError(403, "forbidden", NEED_TOKEN_MESSAGE)
-    : { status: 403, contentType: HTML_TYPE, body: NEED_TOKEN_PAGE };
+    : {
+        status: 403,
+        contentType: HTML_TYPE,
+        body: NEED_TOKEN_PAGE,
+        headers: { "content-security-policy": NEED_TOKEN_CSP },
+      };
 }
 
 function internalError(kind: RouteKind): DashboardResponse {

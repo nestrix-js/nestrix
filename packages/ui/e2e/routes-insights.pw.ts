@@ -143,6 +143,43 @@ test("clicking a bar of the chart does the same as its entry in the list", async
   );
 });
 
+test("the line of a percentile stands in the bar that holds it", async ({
+  page,
+}) => {
+  mock.routeHistogram = (q) => histogram({ 7: 45 }, q);
+  await page.goto(url("?method=GET&route=%2Forders%2F%3Aid"));
+  const chart = page.getByTestId("chart-histogram");
+  await expect(chart.locator("canvas")).toBeVisible();
+  const bucket = BOUNDS.findIndex((bound) => 12 <= bound);
+  // The column with the most pixels of p50's colour, as a bucket number.
+  const found = () =>
+    chart.evaluate((el) => {
+      const canvas = el.querySelector("canvas") as HTMLCanvasElement;
+      const plot = (
+        el.querySelector(".u-over") as Element
+      ).getBoundingClientRect();
+      const probe = document.createElement("canvas").getContext("2d");
+      const ctx = canvas.getContext("2d");
+      if (!probe || !ctx) throw new Error("no canvas");
+      probe.fillStyle = getComputedStyle(document.documentElement)
+        .getPropertyValue("--chart-1")
+        .trim();
+      probe.fillRect(0, 0, 1, 1);
+      const [r, g, b] = probe.getImageData(0, 0, 1, 1).data;
+      const { width, height } = canvas;
+      const { data } = ctx.getImageData(0, 0, width, height);
+      const hits = new Array<number>(width).fill(0);
+      for (let i = 0; i < data.length; i += 4)
+        if (data[i] === r && data[i + 1] === g && data[i + 2] === b)
+          hits[(i / 4) % width] = (hits[(i / 4) % width] ?? 0) + 1;
+      const x =
+        (hits.indexOf(Math.max(...hits)) / width) * canvas.clientWidth -
+        (plot.left - canvas.getBoundingClientRect().left);
+      return Math.floor((x / plot.width) * 30);
+    });
+  await expect.poll(found).toBe(bucket);
+});
+
 test("a route without requests in the window says so instead of drawing an empty chart", async ({
   page,
 }) => {

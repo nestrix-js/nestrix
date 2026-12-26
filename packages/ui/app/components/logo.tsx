@@ -8,10 +8,7 @@ export function LogoMark({ className }: { className?: string }) {
         stroke="currentColor"
         strokeWidth="5"
       />
-      <path
-        d="M11.5 28V16a4.5 4.5 0 0 1 9 0v12z"
-        className="fill-[#1d6fe0] dark:fill-[#5aa2ff]"
-      />
+      <path d="M11.5 28V16a4.5 4.5 0 0 1 9 0v12z" className="fill-mark" />
     </svg>
   );
 }

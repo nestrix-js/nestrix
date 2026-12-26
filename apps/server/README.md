@@ -4,21 +4,23 @@ The standalone Nestrix server. One process, one port (default `4318`), backed by
 
 | Path | What |
 |---|---|
-| `POST /v1/traces` | OTLP/HTTP receiver (protobuf or JSON, optional gzip) |
+| `POST /v1/traces`, `/v1/logs` | OTLP/HTTP receiver (protobuf or JSON, optional gzip) |
+| `POST /v1/metrics` | The same for metrics, only with `NESTRIX_METRICS=on` or `all` |
+| `GET /livez`, `/readyz` | Health probes |
 | `POST /v1/nestrix/*` | Remote CPU profiling, instance side: check-in and profile upload (ingest key) |
 | `GET /api/v1/*` | Query API, the same shapes as the embedded dashboard, plus alert rules and remote profiles |
 | `/` | The dashboard (the `@nestrix-js/ui` build) |
 | `/login`, `/logout` | Admin sign-in |
 
-Use it when you want history beyond one process's memory, several services in one place, or a dashboard that is not inside your app. It is private (not on npm) and distributed as a Docker image on GHCR (`linux/amd64` and `linux/arm64`, with build provenance and an SBOM). Tags are `<version>` (for example `0.1.0`) and `latest`, the newest stable release.
+Use it when you want history beyond one process's memory, several services in one place, or a dashboard that is not inside your app. It is private (not on npm) and distributed as a Docker image on GHCR (`linux/amd64` and `linux/arm64`, with build provenance and an SBOM). Tags are `<version>` (for example `0.14.0`) and `latest`, the newest stable release.
 
 ## Run with Docker
 
 Without cloning the repository:
 
 ```bash
-docker pull ghcr.io/nestrix-js/nestrix-server:0.6.0@sha256:c9fb43475334430c5bdd30e9302a9009abe12951932380c3951a6483d96822f6
-docker run -p 4318:4318 -e DATABASE_URL=postgres://… -e NESTRIX_INGEST_KEYS=… -e NESTRIX_ADMIN_PASSWORD=… ghcr.io/nestrix-js/nestrix-server:0.6.0@sha256:c9fb43475334430c5bdd30e9302a9009abe12951932380c3951a6483d96822f6
+docker pull ghcr.io/nestrix-js/nestrix-server:0.14.0@sha256:e111be56c6eb373bf0d9501835c71398aa8eb5423349903fbc7aeddf8cff5731
+docker run -p 4318:4318 -e DATABASE_URL=postgres://… -e NESTRIX_INGEST_KEYS=… -e NESTRIX_ADMIN_PASSWORD=… ghcr.io/nestrix-js/nestrix-server:0.14.0@sha256:e111be56c6eb373bf0d9501835c71398aa8eb5423349903fbc7aeddf8cff5731
 ```
 
 The image is pinned by version and digest so a re-pushed tag cannot change what runs; `:latest` also exists but moves. How to read the digest of a release, sizing, storage growth, backup and restore, upgrades and TLS are in [docs-site/guide/production.md](../../docs-site/guide/production.md); a Docker Swarm stack is in [`deploy/swarm/`](../../deploy/swarm/README.md) and a Helm chart in [`deploy/helm/nestrix-server/`](../../deploy/helm/nestrix-server/README.md).
@@ -68,7 +70,7 @@ Docker Compose (the image already has this check; the form is for another image 
 ```yaml
 services:
   nestrix:
-    image: ghcr.io/nestrix-js/nestrix-server:0.6.0@sha256:c9fb43475334430c5bdd30e9302a9009abe12951932380c3951a6483d96822f6
+    image: ghcr.io/nestrix-js/nestrix-server:0.14.0@sha256:e111be56c6eb373bf0d9501835c71398aa8eb5423349903fbc7aeddf8cff5731
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4318/readyz').then(r=>process.exit(r.status===200?0:1),()=>process.exit(1))"]
       interval: 5s
@@ -108,7 +110,7 @@ Docker Swarm secrets and Kubernetes secret volumes arrive as files. For `DATABAS
 ```yaml
 services:
   nestrix:
-    image: ghcr.io/nestrix-js/nestrix-server:0.6.0@sha256:c9fb43475334430c5bdd30e9302a9009abe12951932380c3951a6483d96822f6
+    image: ghcr.io/nestrix-js/nestrix-server:0.14.0@sha256:e111be56c6eb373bf0d9501835c71398aa8eb5423349903fbc7aeddf8cff5731
     environment:
       DATABASE_URL: postgres://nestrix@postgres:5432/nestrix
       DATABASE_PASSWORD_FILE: /run/secrets/db_password
@@ -227,7 +229,7 @@ Read-only, revocable tokens let tools such as the Nestrix MCP server (`@nestrix-
 - **Create, list and revoke** them on the dashboard's **Settings** page, or with the API from a signed-in session: `POST /api/v1/tokens` with `{"name": "..."}` (answers the token once), `GET /api/v1/tokens` (names, display prefixes, created and last-used times; no secrets), `DELETE /api/v1/tokens/:id` (revoke). A token can never manage tokens. Writes need a same-origin `Origin`, like every write.
 - A token looks like `nxt_` followed by 43 characters. The server stores only its SHA-256 hash and its first 8 characters for display, so a lost token cannot be shown again: revoke it and create another. At most 100 tokens can be active.
 - **Use:** `Authorization: Bearer nxt_...`. Never in a query string or a cookie; those are ignored.
-- **What a token reads:** `GET` and `HEAD` on every read route of the query API: `/api/v1/meta`, `/api/v1/traces` (and `/traces/timeline`), `/api/v1/trace` (and `/trace/logs`), `/api/v1/errors` (and `/errors/groups`), `/api/v1/routes` (and `/routes/histogram`, `/routes/compare`), `/api/v1/classes`, `/api/v1/queries`, `/api/v1/map`, `/api/v1/dependencies`, and the remote-profiling reads `/api/v1/instances`, `/api/v1/remote-profiles` (and `/:id`, `/:id/download`). Nothing else: a request with a token on the dashboard, `/login`, `/logout`, the token routes, alerts or SLOs (reads included: alert rules hold webhook URLs) or any write, starting a remote capture included, answers 401, even if it also carries a session cookie. The ingest routes (`/v1/traces`, `/v1/logs`, `/v1/nestrix/…`) take only ingest keys; an API token is not an ingest key and an ingest key is not an API token.
+- **What a token reads:** `GET` and `HEAD` on every read route of the query API: `/api/v1/meta`, `/api/v1/traces` (and `/traces/timeline`), `/api/v1/trace` (and `/trace/logs`), `/api/v1/logs`, `/api/v1/errors` (and `/errors/groups`, `/errors/insights`), `/api/v1/routes` (and `/routes/histogram`, `/routes/compare`, `/routes/explain`), `/api/v1/classes`, `/api/v1/queries`, `/api/v1/map`, `/api/v1/dependencies`, `/api/v1/overview`, `/api/v1/metrics/catalog`, `/api/v1/metrics/series`, and the remote-profiling reads `/api/v1/instances`, `/api/v1/remote-profiles` (and `/:id`, `/:id/download`). Nothing else: a request with a token on the dashboard, `/login`, `/logout`, the token routes, alerts or SLOs (reads included: alert rules hold webhook URLs) or any write, starting a remote capture included, answers 401, even if it also carries a session cookie. The ingest routes (`/v1/traces`, `/v1/logs`, `/v1/nestrix/…`) take only ingest keys; an API token is not an ingest key and an ingest key is not an API token.
 - **Revocation is immediate:** every request looks the token up in the database, so the next request after a revoke is refused.
 - **Failures share the login's budget, within a per-client allowance:** a refused token counts toward the global budget of 60 failed logins a minute, but each client (by client address, as for the login limit) may count only 5 refused tokens a minute (kept in PostgreSQL like the login limit, so shared by every instance); beyond that its bad tokens answer 429 with `Retry-After` and are not counted. While the global budget is spent, further bad tokens answer 429 too, as `POST /login` does. A valid token is checked first and is never refused by either limit, so one client guessing tokens cannot lock out the others' tokens.
 - Tokens work only while some sign-in is configured (`NESTRIX_ADMIN_PASSWORD` or single sign-on; otherwise the API answers 503). A token is always a viewer: it never reaches an admin route, and `GET /api/v1/meta` reports it as `access: { role: "viewer", kind: "token" }`. `last_used_at` is updated at most once a minute. Tokens are never logged.
@@ -498,7 +500,7 @@ Several server instances can share one PostgreSQL database behind a load balance
 # docker-compose.yml (excerpt): two replicas behind one proxy, one database
 services:
   nestrix-a: &nestrix
-    image: ghcr.io/nestrix-js/nestrix-server:0.6.0@sha256:c9fb43475334430c5bdd30e9302a9009abe12951932380c3951a6483d96822f6
+    image: ghcr.io/nestrix-js/nestrix-server:0.14.0@sha256:e111be56c6eb373bf0d9501835c71398aa8eb5423349903fbc7aeddf8cff5731
     environment:
       DATABASE_URL: postgres://nestrix:${PGPASSWORD}@postgres:5432/nestrix
       NESTRIX_INGEST_KEYS: ${NESTRIX_INGEST_KEYS}

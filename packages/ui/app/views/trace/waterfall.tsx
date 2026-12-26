@@ -14,6 +14,7 @@ import { CATEGORY_BG } from "@/components/kit/category-style";
 import { SourceLabel } from "@/components/kit/source-label";
 import { formatDuration } from "@/lib/format";
 import {
+  failureOrigins,
   firstFailure,
   isSlowDbSpan,
   repeatedQueries,
@@ -50,7 +51,8 @@ import { QueriesPanel } from "@/views/trace/queries-panel";
 import { SpanDetail } from "@/views/trace/span-detail";
 import { TimeSummary } from "@/views/trace/time-summary";
 
-const ROW_HEIGHT = 28;
+const ROW_HEIGHT = 30;
+const HEAD_HEIGHT = 32;
 const MAX_HEIGHT = 560;
 const INDENT_PX = 14;
 const MAX_INDENT_LEVELS = 24;
@@ -125,6 +127,10 @@ export function Waterfall({
     () => (failed ? firstFailure(trace.spans) : undefined),
     [failed, trace.spans],
   );
+  const origins = useMemo(
+    () => new Set(failureOrigins(trace.spans).map((s) => s.spanId)),
+    [trace.spans],
+  );
   const used = useMemo(
     () => new Set(trace.spans.map(categoryOf)),
     [trace.spans],
@@ -161,7 +167,8 @@ export function Waterfall({
   const ticks = useMemo(() => scaleTicks(tree.totalMs), [tree.totalMs]);
   const selected = selectedId ? tree.byId.get(selectedId) : undefined;
   const viewport = Math.min(
-    (rows.length + (omittedAfter >= 0 ? 1 : 0)) * ROW_HEIGHT + ROW_HEIGHT,
+    // The two last pixels are the box's own border.
+    (rows.length + (omittedAfter >= 0 ? 1 : 0)) * ROW_HEIGHT + HEAD_HEIGHT + 2,
     MAX_HEIGHT,
   );
 
@@ -320,18 +327,18 @@ export function Waterfall({
             }
             tabIndex={0}
             onKeyDown={onKeyDown}
-            className="overflow-auto rounded-lg border border-border outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+            className="overflow-auto rounded-xl border border-border bg-background outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
             style={{ height: viewport }}
           >
             <div className="min-w-[420px] sm:min-w-[640px]">
               <div
                 role="row"
                 data-testid="waterfall-scale"
-                className="sticky top-0 z-10 flex h-7 border-b border-border bg-muted text-xs text-muted-foreground"
+                className="sticky top-0 z-10 flex h-8 border-b border-border bg-background text-xs text-muted-foreground"
               >
                 <div
                   role="columnheader"
-                  className="w-40 shrink-0 sm:w-72 px-2 py-1.5"
+                  className="w-40 shrink-0 sm:w-72 xl:w-88 px-3 py-2 font-medium"
                 >
                   Span
                 </div>
@@ -340,12 +347,12 @@ export function Waterfall({
                     <span
                       key={tick.leftPct}
                       data-testid="scale-tick"
-                      className="absolute top-1.5 whitespace-nowrap tabular-nums"
+                      className="absolute top-2 whitespace-nowrap tabular-nums"
                       style={{
                         left: `${tick.leftPct}%`,
                         transform:
                           i === ticks.length - 1
-                            ? "translateX(-100%)"
+                            ? "translateX(calc(-100% - 6px))"
                             : undefined,
                       }}
                     >
@@ -372,7 +379,7 @@ export function Waterfall({
                       >
                         <div
                           role="gridcell"
-                          className="w-40 shrink-0 sm:w-72 truncate px-2"
+                          className="w-40 shrink-0 sm:w-72 xl:w-88 truncate px-2"
                           style={{
                             paddingLeft:
                               8 +
@@ -403,6 +410,7 @@ export function Waterfall({
                       gridPcts={ticks.map((t) => t.leftPct)}
                       selected={row.node.span.spanId === selectedId}
                       highlighted={highlighted.has(row.node.span.spanId)}
+                      origin={origins.has(row.node.span.spanId)}
                       critical={critical.has(row.node.span.spanId)}
                       logSummary={spanLogs.get(row.node.span.spanId)}
                       onSelect={() => {
@@ -465,6 +473,7 @@ function WaterfallRow({
   gridPcts,
   selected,
   highlighted,
+  origin,
   critical,
   logSummary,
   onSelect,
@@ -479,6 +488,8 @@ function WaterfallRow({
   gridPcts: number[];
   selected: boolean;
   highlighted: boolean;
+  /** The failure started in this span (a failed span around it is drawn paler). */
+  origin: boolean;
   critical: boolean;
   logSummary?: SpanLogSummary | undefined;
   onSelect: () => void;
@@ -519,7 +530,7 @@ function WaterfallRow({
     >
       <div
         role="gridcell"
-        className="relative flex w-40 shrink-0 sm:w-72 items-center gap-1 overflow-hidden px-2"
+        className="relative flex w-40 shrink-0 sm:w-72 xl:w-88 items-center gap-1 overflow-hidden px-2"
         style={{ paddingLeft: 8 + indent }}
       >
         {Array.from({ length: levels }, (_, level) => (
@@ -575,10 +586,7 @@ function WaterfallRow({
         >
           {span.name}
         </span>
-        <span
-          data-testid="span-kind"
-          className="hidden shrink-0 rounded bg-muted px-1 text-[10px] uppercase tracking-wide text-muted-foreground sm:inline"
-        >
+        <span data-testid="span-kind" className="sr-only">
           {span.kind}
         </span>
         {logSummary ? (
@@ -611,9 +619,11 @@ function WaterfallRow({
           data-left-pct={leftPct}
           data-width-pct={widthPct}
           className={cn(
-            "absolute top-1/2 h-3.5 min-w-[2px] -translate-y-1/2 rounded-[3px]",
+            "absolute top-1/2 h-4 min-w-[2px] -translate-y-1/2 rounded-[4px]",
             error
-              ? "bg-destructive"
+              ? origin
+                ? "bg-destructive"
+                : "bg-destructive/35"
               : slow
                 ? "bg-warning"
                 : CATEGORY_BG[categoryOf(span)],

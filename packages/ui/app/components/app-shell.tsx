@@ -217,12 +217,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     "grid size-9 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-secondary hover:text-foreground [&_svg]:size-4";
 
   return (
-    <div className="min-h-screen md:flex">
+    <div className="min-h-screen bg-frame md:flex">
       <aside
         data-testid="sidebar"
         data-collapsed={collapsed}
         className={cn(
-          "border-border bg-muted/40 max-md:border-b md:sticky md:top-0 md:h-dvh md:shrink-0 md:overflow-y-auto md:border-r",
+          "frame md:sticky md:top-0 md:h-dvh md:shrink-0 md:overflow-y-auto",
           collapsed ? "md:w-16" : "md:w-56",
         )}
       >
@@ -238,8 +238,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               collapsed && "md:sr-only",
             )}
           >
-            <span className="flex items-center gap-2 text-base font-semibold">
-              <LogoMark className="size-5 shrink-0" />
+            <span className="flex items-center gap-2 text-lg font-semibold tracking-tight">
+              <LogoMark className="size-6 shrink-0" />
               Nestrix
             </span>
             {serviceName && (
@@ -305,10 +305,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       })}
                       className={cn(
                         "flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-sm text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground",
-                        "data-[status=active]:bg-secondary data-[status=active]:font-medium data-[status=active]:text-foreground",
+                        "data-[status=active]:bg-secondary data-[status=active]:font-medium data-[status=active]:text-foreground data-[status=active]:[&>svg]:text-mark",
                         ((item.to === "/routes" && onRouteDetail) ||
                           (item.to === "/requests" && onTrace)) &&
-                          "bg-secondary font-medium text-foreground",
+                          "bg-secondary font-medium text-foreground [&>svg]:text-mark",
                         collapsed && "md:justify-center",
                       )}
                     >
@@ -338,8 +338,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           ))}
         </nav>
       </aside>
-      <div className="min-w-0 flex-1">
-        <header className="border-b border-border">
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="frame">
           <div
             className={cn(
               PAGE_COLUMN,
@@ -452,20 +452,23 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </div>
           </div>
         </header>
-        <main className={cn(PAGE_COLUMN, "space-y-6 py-6")}>
-          {/* While `meta` fails, TanStack keeps the last good answer, so the tabs, the service picker and the mode chip stay. */}
-          {meta.isError && (
-            <div
-              role="alert"
-              data-testid="connection-banner"
-              className="flex items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive-text"
-            >
-              <TriangleAlert aria-hidden className="size-4 shrink-0" />
-              {lostConnectionText(meta.dataUpdatedAt)}
-            </div>
-          )}
-          {/* A switch of environment remounts the page: no list, store or cached answer of the old one stays. */}
-          <Fragment key={selectedEnvironment ?? ""}>{children}</Fragment>
+        {/* The page, nested in the frame: its corner turns where the menu meets the bar. */}
+        <main className="flex-1 bg-page max-md:rounded-t-2xl md:rounded-tl-2xl">
+          <div className={cn(PAGE_COLUMN, "space-y-6 pt-7 pb-12")}>
+            {/* While `meta` fails, TanStack keeps the last good answer, so the tabs, the service picker and the mode chip stay. */}
+            {meta.isError && (
+              <div
+                role="alert"
+                data-testid="connection-banner"
+                className="flex items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive-text"
+              >
+                <TriangleAlert aria-hidden className="size-4 shrink-0" />
+                {lostConnectionText(meta.dataUpdatedAt)}
+              </div>
+            )}
+            {/* A switch of environment remounts the page: no list, store or cached answer of the old one stays. */}
+            <Fragment key={selectedEnvironment ?? ""}>{children}</Fragment>
+          </div>
         </main>
       </div>
     </div>

@@ -282,7 +282,7 @@ export function ComparePanel({
               ? "No regressions."
               : `${regressions} ${regressions === 1 ? "route" : "routes"} regressed (p95 at least ${REGRESSION.p95Ratio * 100}% and ${REGRESSION.p95Ms} ms slower, or the error rate up ${REGRESSION.errorRate * 100} points).`}
           </p>
-          <div className="rounded-lg border border-border">
+          <div className="rounded-xl border border-border bg-background">
             <Table data-testid="compare-table">
               <TableHeader>
                 <TableRow className="hover:bg-transparent">

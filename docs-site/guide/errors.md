@@ -55,7 +55,7 @@ It never throws, it counts an error object once per trace (when a method span or
 
 ### From a global exception filter
 
-D-14 rules out a global exception filter in Nestrix, so the errors only a filter sees (guards, middleware, anything thrown before the interceptor) are reported by your own filter:
+Nestrix registers no global exception filter, so the errors only a filter sees (guards, middleware, anything thrown before the interceptor) are reported by your own filter:
 
 ```ts
 import { type ArgumentsHost, Catch, type ExceptionFilter, HttpException } from "@nestjs/common";

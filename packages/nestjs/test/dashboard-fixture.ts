@@ -4,6 +4,7 @@
 // `NestFactory` or `@nestjs/testing`, with whatever host layers a test asks for (global prefix,
 // URI versioning, `useSecurityHeaders()`, permissive CORS), and listens on a real socket.
 import "reflect-metadata";
+import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -216,14 +217,25 @@ export function corsHeaders(headers: Headers): string[] {
   );
 }
 
+/**
+ * The policy of the 403 page: nothing loads or runs, and the one style allowed is the page's own,
+ * by its hash.
+ */
+export function needTokenCsp(page: Fetched): string {
+  const style = /<style>([\s\S]*?)<\/style>/.exec(page.text)?.[1] ?? "";
+  const hash = createHash("sha256").update(style).digest("base64");
+  return `default-src 'none'; style-src 'sha256-${hash}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
+}
+
 /** Differences from the header set of backlog P2 "Public API" (empty when it is all there). */
 export function headerProblems(
   r: Fetched,
   cacheControl = "no-store",
+  csp: string = NESTRIX_CSP,
 ): string[] {
   const problems: string[] = [];
   const want: Record<string, string> = {
-    "content-security-policy": NESTRIX_CSP,
+    "content-security-policy": csp,
     "x-content-type-options": "nosniff",
     "x-frame-options": "DENY",
     "referrer-policy": "no-referrer",

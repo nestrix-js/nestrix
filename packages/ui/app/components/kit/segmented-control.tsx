@@ -18,7 +18,7 @@ export function SegmentedControl<T extends string | number>({
   return (
     <fieldset
       aria-label={label}
-      className="inline-flex min-w-0 gap-0.5 rounded-lg border border-border bg-muted/40 p-0.5"
+      className="inline-flex min-w-0 gap-0.5 rounded-lg border border-border bg-background p-0.5"
     >
       {options.map((option) => (
         <button

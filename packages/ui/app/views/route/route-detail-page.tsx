@@ -175,7 +175,7 @@ export function RouteDetailPage() {
         <Breadcrumb label="no route" />
         <div
           data-testid="no-route"
-          className="space-y-2 rounded-lg border border-border p-6 text-center"
+          className="space-y-2 rounded-xl border border-border bg-background p-6 text-center"
         >
           <p className="font-medium">No route selected.</p>
           <p className="text-sm text-muted-foreground">
@@ -204,13 +204,11 @@ export function RouteDetailPage() {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="space-y-1">
           <h2
-            className="font-mono text-2xl font-medium"
+            className="text-2xl font-semibold tracking-tight"
             data-testid="route-title"
             title={routeKey({ method: query.method ?? "*", route })}
           >
-            {query.method !== null && (
-              <span className="mr-2 text-success">{query.method}</span>
-            )}
+            {query.method !== null && <span>{query.method} </span>}
             {described.label}
           </h2>
           <div className="flex flex-wrap items-center gap-2">

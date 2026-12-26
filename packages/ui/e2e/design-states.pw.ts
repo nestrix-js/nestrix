@@ -40,16 +40,22 @@ const look = (el: Locator) =>
     };
   });
 
-/** The colour a token class resolves to, read from a throwaway element. */
-const tokenColor = (page: Page, className: string) =>
-  page.evaluate((cls) => {
-    const el = document.createElement("span");
-    el.className = cls;
-    document.body.append(el);
-    const color = getComputedStyle(el).color;
-    el.remove();
-    return color;
-  }, className);
+/**
+ * The colour a token class resolves to inside `parent`, read from a throwaway element: the frame
+ * around the page (the menu, the bar) has values of its own.
+ */
+const tokenColor = (page: Page, className: string, parent = "main") =>
+  page.evaluate(
+    ([cls, within]) => {
+      const el = document.createElement("span");
+      el.className = cls as string;
+      document.querySelector(within as string)?.append(el);
+      const color = getComputedStyle(el).color;
+      el.remove();
+      return color;
+    },
+    [className, parent],
+  );
 
 for (const scheme of ["light", "dark"] as const) {
   test(`error text uses the readable token, not the fill colour (${scheme})`, async ({
@@ -67,7 +73,9 @@ for (const scheme of ["light", "dark"] as const) {
     const readable = await tokenColor(page, "text-destructive-text");
     const fill = await tokenColor(page, "text-destructive");
     expect(readable).not.toBe(fill);
-    expect((await look(chip)).color).toBe(readable);
+    expect((await look(chip)).color).toBe(
+      await tokenColor(page, "text-destructive-text", "header.frame"),
+    );
     expect((await look(page.getByTestId("connection-banner"))).color).toBe(
       readable,
     );

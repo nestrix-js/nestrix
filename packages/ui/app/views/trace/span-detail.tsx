@@ -189,7 +189,7 @@ export function SpanDetail({
     <aside
       data-testid="span-detail"
       aria-label="Span detail"
-      className="w-full shrink-0 space-y-4 rounded-lg border border-border p-4 lg:w-96"
+      className="w-full shrink-0 space-y-4 rounded-xl border border-border bg-background p-4 lg:w-96"
     >
       <div className="flex items-start justify-between gap-2">
         <h3

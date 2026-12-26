@@ -439,7 +439,7 @@ export function createMcpServer(
     "route_stats",
     {
       title: "Route statistics",
-      description: `Per-route request count, errors, error rate and latency percentiles (p50, p95, p99, max) over the last 15 minutes (default) up to 30 days (windowMinutes), slowest p95 first, at most 25 routes. ${statisticsCounting()} Resets when the app restarts.`,
+      description: `Per-route request count, errors, error rate and latency percentiles (p50, p95, p99, max) over the last 15 minutes (default) or 60; a standalone server also takes up to 30 days (windowMinutes), slowest p95 first, at most 25 routes. ${statisticsCounting()} Resets when the app restarts.`,
       inputSchema: { windowMinutes, service, environment },
       annotations: READ_ONLY,
     },
@@ -550,7 +550,7 @@ export function createMcpServer(
     {
       title: "Start a CPU capture",
       description:
-        "Starts a CPU profile of the running app and returns its hottest functions by self time. Only works on an app's embedded dashboard (not the Nestrix server) with the profiler available (see overview). WARNING: starting a capture pauses the whole app briefly (about 10 ms per MB of compiled code, tens of milliseconds in a small app), and the app runs a little slower while capturing; do not use it on a production app without the owner's agreement. One capture runs at a time, and a new one cannot start within 10 seconds of the last. The tool waits until the capture ends (duration plus up to 10 seconds), so generate the traffic to profile meanwhile; a long duration may exceed your client's tool timeout.",
+        "Starts a CPU profile of the running app and returns its hottest functions by self time. Only works on an app's embedded dashboard (on the Nestrix server, a person starts it from the Profiler page) with the profiler available (see overview). WARNING: starting a capture pauses the whole app briefly (about 10 ms per MB of compiled code, tens of milliseconds in a small app), and the app runs a little slower while capturing; do not use it on a production app without the owner's agreement. One capture runs at a time, and a new one cannot start within 10 seconds of the last. The tool waits until the capture ends (duration plus up to 10 seconds), so generate the traffic to profile meanwhile; a long duration may exceed your client's tool timeout.",
       inputSchema: {
         durationSeconds: z
           .number()
@@ -573,7 +573,7 @@ export function createMcpServer(
         const meta = await client.meta();
         if (meta.mode === "standalone") {
           throw new NestrixError(
-            "CPU profiling is only available on an app's embedded dashboard. NESTRIX_URL points to the Nestrix server, which has no profiler. Point NESTRIX_URL at the app's dashboard (for example http://localhost:3000/_nestrix) to profile it.",
+            "CPU profiling is only available on an app's embedded dashboard. NESTRIX_URL points to the Nestrix server: capture there from its Profiler page, or point NESTRIX_URL at the app's dashboard (for example http://localhost:3000/_nestrix) to profile it.",
             0,
           );
         }

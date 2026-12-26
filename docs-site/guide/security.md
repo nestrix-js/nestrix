@@ -1,5 +1,7 @@
 # Security model
 
+This page explains who can open the dashboard, how to set up authentication, and what the dashboard can expose.
+
 The dashboard is closed unless something positive opens it, and its API never emits CORS headers. There are two ways to open it: `ui: 'auto'` for development, and `ui: { enabled: true, auth }` for everything else.
 
 ## Local-only default (`ui: 'auto'`)
@@ -9,6 +11,16 @@ The dashboard is closed unless something positive opens it, and its API never em
 - `NODE_ENV` is `development` or unset. Any other value, an empty string included, turns it off for the whole run, and Nestrix logs one line saying so.
 - The request's socket peer is loopback (`127.0.0.0/8`, `::1`, `::ffff:127.x.y.z`), its `Host` header names a loopback host, and none of `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host`, `X-Forwarded-Proto`, `X-Real-IP` and `Via` is present. Nestrix reads the raw socket and raw headers, never `req.ip` or `req.hostname`, which follow client-supplied headers when your app trusts proxies.
 - The request carries the startup token cookie.
+
+```mermaid
+flowchart LR
+  E{Development?} -->|yes| L{This machine?}
+  E -->|no| X[404]
+  L -->|no| X
+  L -->|yes| T{Cookie?}
+  T -->|no| P[403: open the link from the log]
+  T -->|yes| D[Dashboard]
+```
 
 A request that fails any other check gets a bare `404` with an empty body. A loopback request without the cookie gets a `403` page telling you to open the link from the log.
 
@@ -56,7 +68,7 @@ The dashboard never sends CORS allow headers, whatever your CORS setup, and remo
 
 ## Starting a CPU capture
 
-Starting a [profiler](/guide/dashboard#profiler) capture (`POST <path>/api/v1/profiles`) is the dashboard's only request that changes anything. The [MCP server](/guide/mcp) can start one too: it sends the same-origin headers itself, alongside the token. It must first pass the same access rules as every other dashboard request (a refusal there is the bare `404`), and then all of these, or it is refused before any capture starts:
+Starting a [profiler](./dashboard#profiler) capture (`POST <path>/api/v1/profiles`) is the dashboard's only request that changes anything. The [MCP server](./mcp) can start one too: it sends the same-origin headers itself, alongside the token. It must first pass the same access rules as every other dashboard request (a refusal there is the bare `404`), and then all of these, or it is refused before any capture starts:
 
 - `Sec-Fetch-Site: same-origin`, sent exactly once. Browsers set this header and pages cannot; a page on another port of the same host is `same-site` and is refused. Browsers send it only to HTTPS or localhost origins, so **starting a capture needs HTTPS or localhost**: over plain HTTP to another host every start gets `403` although the dashboard shows the button (the dashboard explains this). Use HTTPS, `localhost` or an SSH tunnel.
 - Exactly one `Origin` header, equal to the server's own origin: the request's `Host` with `http` or `https` (on a TLS socket, `https` only). Behind a reverse proxy, pass the original `Host` (nginx: `proxy_set_header Host $host;`), or starts are refused.
@@ -69,7 +81,7 @@ One exception to "never with CORS headers": a body parser of your host can answe
 
 ## Standalone server API tokens
 
-The [standalone server](/guide/standalone-server#api-tokens) can issue named API tokens for tools such as the [MCP server](/guide/mcp). A token is **read-only**: it works as `Authorization: Bearer nxt_...` on `GET` and `HEAD` of the query API's read routes (`/api/v1/meta`, `traces`, `traces/timeline`, `trace`, `trace/logs`, `errors`, `errors/groups`, `errors/insights`, `routes`, `routes/histogram`, `routes/compare`, `classes`, `queries`, `map`, `dependencies`) and is refused (401) on everything else: the dashboard pages, token management, alert and SLO routes (reads too, because alert rules hold webhook URLs), every write, and ingest. Ingest keys and API tokens never stand in for each other. Only the SHA-256 hash is stored, the secret is shown once, revoking takes effect on the next request, and tokens are never logged or accepted in a URL or cookie. Refused tokens count toward the login's failed-attempt budget, but each client may use only 5 of those a minute, so one client guessing tokens cannot lock out the others. Send tokens over HTTPS.
+The [standalone server](./standalone-server#api-tokens) can issue named API tokens for tools such as the [MCP server](./mcp). A token is **read-only**: it works as `Authorization: Bearer nxt_...` on `GET` and `HEAD` of the query API's read routes (`/api/v1/meta`, `traces`, `traces/timeline`, `trace`, `trace/logs`, `errors`, `errors/groups`, `errors/insights`, `routes`, `routes/histogram`, `routes/compare`, `routes/explain`, `overview`, `classes`, `queries`, `map`, `dependencies`, `logs`, `metrics/catalog`, `metrics/series`, and the profiler's `instances` and `remote-profiles`) and is refused (401) on everything else: the dashboard pages, token management, alert and SLO routes (reads too, because alert rules hold webhook URLs), every write, and ingest. Ingest keys and API tokens never stand in for each other. Only the SHA-256 hash is stored, the secret is shown once, revoking takes effect on the next request, and tokens are never logged or accepted in a URL or cookie. Refused tokens count toward the login's failed-attempt budget, but each client may use only 5 of those a minute, so one client guessing tokens cannot lock out the others. Send tokens over HTTPS.
 
 In an embedded dashboard the equivalent for tools is `ui.auth.token` sent as a bearer header.
 
@@ -79,8 +91,8 @@ The dashboard's routes are registered with the HTTP adapter's own `get`, so they
 
 ## What the dashboard exposes
 
-Only what is stored, after redaction: no request or response bodies, no bind parameters, no unlisted headers. See [Privacy](/faq#privacy).
+Only what is stored, after redaction: no request or response bodies, no bind parameters, no unlisted headers. See [Privacy](../faq#privacy).
 
-**Log lines are free text.** The [logs shown next to a trace](/guide/dashboard#logs-next-to-the-trace) are what your code logged, after the logger's `redact` option and without stack traces. Nestrix cannot know which words in a message are secret, so do not log secrets, and use `redact` for structured values. In the standalone server, only records that carry a trace id are kept, with their body cut to 8,192 characters and every attribute except `nestrix.log.context` dropped. `ui: { logs: false }` keeps no lines in an embedded dashboard.
+**Log lines are free text.** The [logs shown next to a trace](./dashboard#logs-next-to-the-trace) are what your code logged, after the logger's `redact` option and without stack traces. Nestrix cannot know which words in a message are secret, so do not log secrets, and use `redact` for structured values. In the standalone server, only records that carry a trace id are kept unless you set `NESTRIX_LOGS=all`. Each is kept with its body cut to 8,192 characters and every attribute except `nestrix.log.context` dropped. `ui: { logs: false }` keeps no lines in an embedded dashboard.
 
-**The profiler and the runtime view.** A CPU profile contains function names and file paths of your running code, not request data. Both are offered only where the dashboard is authenticated (the runtime view follows the dashboard; the profiler also needs `ui.profiler` not `false`).
+**The profiler and the runtime view.** A CPU profile contains function names and file paths of your running code, not request data. The runtime view is served wherever the dashboard is. The profiler is offered only where the dashboard is authenticated, and not with `ui.profiler: false`.

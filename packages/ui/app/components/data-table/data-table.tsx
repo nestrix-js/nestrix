@@ -43,7 +43,7 @@ export function DataTable<TData extends RowData>({
   return (
     <div className="space-y-3">
       {toolbar}
-      <div className="overflow-hidden rounded-lg border border-border">
+      <div className="overflow-hidden rounded-xl border border-border bg-background">
         <Table data-testid={testId} containerClassName={containerClassName}>
           <TableHeader>
             {table.getHeaderGroups().map((group) => (

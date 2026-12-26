@@ -1,5 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { pool } from "./db.js";
+import type { Product } from "./products.repository.js";
 
 export interface Order {
   id: number;
@@ -32,6 +33,29 @@ export class OrdersRepository {
       id,
     ]);
     return r.rows[0];
+  }
+
+  /** The order and the stock change together, or not at all. */
+  async insert(customerId: number, product: Product): Promise<number> {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const r = await client.query<{ id: number }>(
+        "INSERT INTO orders VALUES (nextval('order_id'), $1, $2, 'paid') RETURNING id",
+        [customerId, product.price],
+      );
+      await client.query(
+        "UPDATE products SET stock = stock - 1 WHERE id = $1",
+        [product.id],
+      );
+      await client.query("COMMIT");
+      return r.rows[0]?.id ?? 0;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 
   /** A deliberately slow report (pg_sleep), highlighted as a slow query. */

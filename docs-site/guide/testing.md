@@ -1,5 +1,7 @@
 # Testing your app
 
+This page shows how to keep Nestrix out of your tests, and how to assert on the spans your app creates.
+
 ## Keep Nestrix off by default
 
 In unit and e2e tests you usually want no dashboard, no export and no global OpenTelemetry state. Set `NESTRIX_ENABLED=false` for the test run (in the test script, or a Vitest/Jest setup file): Nestrix then registers nothing at all. Turn it on only in the tests that assert on spans.

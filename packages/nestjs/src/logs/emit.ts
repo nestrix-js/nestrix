@@ -48,6 +48,12 @@ export interface NestrixLogRecord {
   attributes?: Attributes;
 }
 
+/**
+ * Nestrix's own startup line (`dashboardLinkLine`): the terminal shows the whole link, but its
+ * token signs a browser in, so it does not leave the process with the exported logs.
+ */
+const STARTUP_LINK = /^(Nestrix dashboard: \S+\/auth\?token=)\S+/;
+
 function rawBodyOf(message: unknown): string {
   if (typeof message === "string") return message;
   if (message instanceof Error) return message.message;
@@ -59,7 +65,7 @@ function rawBodyOf(message: unknown): string {
 }
 
 function bodyOf(message: unknown): string {
-  const body = rawBodyOf(message);
+  const body = rawBodyOf(message).replace(STARTUP_LINK, "$1REDACTED");
   return body.length > MAX_BODY_LENGTH
     ? `${body.slice(0, MAX_BODY_LENGTH)}…`
     : body;

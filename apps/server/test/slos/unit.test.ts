@@ -116,6 +116,7 @@ describe("SLO input validation", () => {
     [{ ...ok, name: "" }, "name"],
     [{ name: "x" }, "required"],
     [[], "JSON object"],
+    [{ ...ok, route: "GET /orders/:id" }, "without the method"],
   ])("refuses %j", (body, message) => {
     const v = validateSloInput(body, false);
     expect(v.ok).toBe(false);

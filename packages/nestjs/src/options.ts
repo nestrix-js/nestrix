@@ -225,7 +225,7 @@ export type NestrixEnhancerKind = "guard" | "pipe" | "interceptor" | "filter";
 
 /**
  * Method spans (level 2, phase 3). They need `NestFactory.create(AppModule, { instrument: NestrixInstrument })`
- * in `main.ts`; these options only shape what is traced. Not applied under `@nestjs/testing` (D-48).
+ * in `main.ts`; these options only shape what is traced. Under `@nestjs/testing` they need Nest 12.7 or later (D-48).
  */
 export interface NestrixMethodsOptions {
   /**
