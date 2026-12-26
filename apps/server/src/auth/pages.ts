@@ -1,6 +1,6 @@
 /**
  * The server-rendered pages of the admin login: the form, and the page shown while no admin
- * password is configured. No script, no inline style (CSP `LOGIN_CSP`); one stylesheet at
+ * password is configured. No script but `reopenPage()`, no inline style (CSP `LOGIN_CSP`); one stylesheet at
  * `LOGIN_CSS_PATH`. Every dynamic string is a constant chosen here, never request input.
  *
  * The look follows the dashboard's tokens (`packages/ui/app/styles.css`): a card in
@@ -8,6 +8,8 @@
  * by `prefers-color-scheme`. The CSP allows no images or fonts, so the mark is inline SVG and the
  * text is in the system's font.
  */
+import { createHash } from "node:crypto";
+
 export const LOGIN_PATH = "/login";
 export const LOGOUT_PATH = "/logout";
 export const LOGIN_CSS_PATH = "/login.css";
@@ -153,6 +155,26 @@ export function signedInPage(): string {
 <p class="lead">Opening the dashboard…</p>
 <a class="button" href="/">Continue</a>`,
     '<meta http-equiv="refresh" content="0;url=/">\n',
+  );
+}
+
+/** Opens this address again from here. The other address in between makes it a new request, not a jump to its `#`. */
+const REOPEN =
+  'const to = location.href; history.replaceState(null, "", "/login"); location.replace(to);';
+
+export const REOPEN_CSP = `default-src 'none'; style-src 'self'; script-src 'sha256-${createHash("sha256").update(REOPEN).digest("base64")}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
+
+/**
+ * The answer to a link on another site (an alert opened from web mail, a trace shared in a chat).
+ * That request is refused what it asks for: it carries no `SameSite=Strict` cookie, and another
+ * site made it. This page then opens the same address as the server's own, `#` included.
+ */
+export function reopenPage(): string {
+  return page(
+    "Nestrix",
+    `<p class="lead">Opening the dashboard…</p>
+<a class="button" href="/">Continue</a>`,
+    `<script>${REOPEN}</script>\n`,
   );
 }
 

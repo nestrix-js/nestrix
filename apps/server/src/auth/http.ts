@@ -78,6 +78,14 @@ export function isCrossSite(req: IncomingMessage): boolean {
   }
 }
 
+/** Whether the browser says it opens a page in a tab (a link, an address), not a frame or a script's request. */
+export function opensPage(req: IncomingMessage): boolean {
+  return (
+    req.headers["sec-fetch-mode"] === "navigate" &&
+    req.headers["sec-fetch-dest"] === "document"
+  );
+}
+
 /** Number of `Host` lines on the wire (Node keeps only the first in `headers`). */
 function hostLineCount(req: IncomingMessage): number {
   let count = 0;
