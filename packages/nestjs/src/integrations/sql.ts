@@ -19,6 +19,8 @@
  * Never throws: callers run it inside a guarded body anyway.
  */
 
+import { flatString } from "../flat-string.js";
+
 export type SqlDialect = "postgresql" | "mysql";
 
 export const MAX_STATEMENT_LENGTH = 2048;
@@ -162,6 +164,63 @@ function dollarTagEnd(text: string, start: number): number {
     i++;
   }
   return -1;
+}
+
+/** What a span records of a statement. */
+export interface SqlFacts {
+  /** Sanitised text; `undefined` when the driver gave none. */
+  readonly text: string | undefined;
+  readonly operation: string | undefined;
+  readonly target: string | undefined;
+  /** The span's name; `undefined` without an operation. */
+  readonly name: string | undefined;
+}
+
+/** Statements remembered per dialect and generation, and the longest one: at most about 8 MB. */
+const MAX_REMEMBERED = 500;
+const MAX_REMEMBERED_LENGTH = 4096;
+interface Remembered {
+  now: Map<string, SqlFacts>;
+  before: Map<string, SqlFacts>;
+}
+const remembered: Record<SqlDialect, Remembered> = {
+  postgresql: { now: new Map(), before: new Map() },
+  mysql: { now: new Map(), before: new Map() },
+};
+
+/**
+ * {@link sanitizeSql}, {@link sqlOperation} and {@link sqlTarget} of a statement, remembered by its
+ * text: an application sends the same few hundred. Two generations, so statements with values
+ * written into them fill the memory up to its bound without pushing out the ones used all the time.
+ */
+export function describeSql(text: unknown, dialect: SqlDialect): SqlFacts {
+  const known = remembered[dialect];
+  let facts = known.now.get(text as string);
+  if (facts !== undefined) return facts;
+  facts = known.before.get(text as string) ?? readSql(text, dialect);
+  if (typeof text === "string" && text.length <= MAX_REMEMBERED_LENGTH) {
+    if (known.now.size >= MAX_REMEMBERED) {
+      known.before = known.now;
+      known.now = new Map();
+    }
+    known.now.set(text, facts);
+  }
+  return facts;
+}
+
+function readSql(text: unknown, dialect: SqlDialect): SqlFacts {
+  const sanitized = sanitizeSql(text, dialect);
+  const operation = sqlOperation(sanitized);
+  const target = sqlTarget(sanitized, operation);
+  return {
+    text: sanitized === undefined ? undefined : flatString(sanitized),
+    operation,
+    target,
+    name:
+      operation === undefined || target === undefined
+        ? operation
+        : flatString(`${operation} ${target}`),
+  };
 }
 
 const STRING_PREFIX = /^(?:[ebnx]|u&)$/i;

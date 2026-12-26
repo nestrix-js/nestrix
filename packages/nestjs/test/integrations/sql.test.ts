@@ -1,6 +1,7 @@
 // Statement sanitising (backlog P3-01 item 5). No global state.
 import { describe, expect, it } from "vitest";
 import {
+  describeSql,
   MAX_STATEMENT_LENGTH,
   sanitizeSql,
   sqlOperation,
@@ -210,5 +211,39 @@ describe("sqlOperation and sqlTarget", () => {
     expect(sqlOperation(UNPARSED_STATEMENT)).toBeUndefined();
     expect(sqlOperation("")).toBeUndefined();
     expect(sqlOperation(undefined)).toBeUndefined();
+  });
+});
+
+describe("describeSql", () => {
+  it("gives the same facts the second time, per dialect, and after more statements than it remembers", () => {
+    const text = 'SELECT "a" FROM t WHERE b = 1';
+    const facts = {
+      text: 'SELECT "a" FROM t WHERE b = ?',
+      operation: "SELECT",
+      target: "t",
+      name: "SELECT t",
+    };
+    expect(describeSql(text, "postgresql")).toEqual(facts);
+    expect(describeSql(text, "postgresql")).toEqual(facts);
+    // In MySQL "a" is a literal.
+    expect(describeSql(text, "mysql").text).toBe(my(text));
+    for (let i = 0; i < 1_200; i++)
+      expect(describeSql(`SELECT a FROM t${i}`, "postgresql").target).toBe(
+        `t${i}`,
+      );
+    expect(describeSql(text, "postgresql")).toEqual(facts);
+  });
+
+  it("takes what a driver may give: nothing, not a string, a very long text", () => {
+    const none = {
+      text: undefined,
+      operation: undefined,
+      target: undefined,
+      name: undefined,
+    };
+    expect(describeSql(undefined, "postgresql")).toEqual(none);
+    expect(describeSql(42, "mysql").text).toBe(sanitizeSql(42, "mysql"));
+    const long = `SELECT ${"a, ".repeat(5_000)}b FROM t`;
+    expect(describeSql(long, "postgresql").text).toBe(pg(long));
   });
 });

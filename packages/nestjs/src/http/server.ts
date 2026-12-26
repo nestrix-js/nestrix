@@ -39,11 +39,13 @@ import {
   ATTR_URL_SCHEME,
   ATTR_USER_AGENT_ORIGINAL,
 } from "@opentelemetry/semantic-conventions";
+import { setActiveSpan } from "../context/active-span.js";
 import {
   applyTraceAttributes,
   readTraceAttributes,
 } from "../context/trace-attributes.js";
 import type { Diagnostics } from "../diagnostics.js";
+import { flatString } from "../flat-string.js";
 import type { HttpRequestMetrics } from "../metrics/http.js";
 import type { UrlMatcher } from "../options.js";
 import { describeForeignRouteHook } from "../otel/detect.js";
@@ -423,7 +425,7 @@ export class HttpServerInstrumentation {
     // D-97: no `url.path` at start. Which value is safe depends on the route and the status,
     // both known only at `close`, and an attribute cannot be removed once set; `finish` writes it.
     if (!known) attributes[ATTR_HTTP_REQUEST_METHOD_ORIGINAL] = received;
-    if (query !== undefined) attributes[ATTR_URL_QUERY] = query;
+    if (query !== undefined) attributes[ATTR_URL_QUERY] = flatString(query);
     if (typeof rawReq.httpVersion === "string") {
       attributes[ATTR_NETWORK_PROTOCOL_VERSION] = rawReq.httpVersion;
     }
@@ -496,7 +498,7 @@ export class HttpServerInstrumentation {
       // Already closed before the hook ran: `close` will not come again.
       this.finish(state, rawReq, rawRes, responseHeadersSource, req);
     }
-    return trace.setSpan(parent, span).setValue(REQUEST_STATE_KEY, state);
+    return setActiveSpan(parent.setValue(REQUEST_STATE_KEY, state), span);
   }
 
   /**
@@ -689,10 +691,10 @@ export class HttpServerInstrumentation {
       if (state.route !== undefined) {
         state.span.setAttribute(
           ATTR_URL_PATH,
-          redactPathParams(raw, state.route, this.pathParams),
+          flatString(redactPathParams(raw, state.route, this.pathParams)),
         );
       } else if (status !== undefined && (status < 400 || status === 404)) {
-        state.span.setAttribute(ATTR_URL_PATH, raw);
+        state.span.setAttribute(ATTR_URL_PATH, flatString(raw));
       }
     } catch (error) {
       this.diagnostics.countFailure("http.url-path", error);
@@ -765,7 +767,7 @@ export class HttpServerInstrumentation {
             RESPONSE_HEADER_PREFIX,
           );
           for (const key of Object.keys(attrs)) {
-            span.setAttribute(key, attrs[key] as string[]);
+            span.setAttribute(key, (attrs[key] as string[]).map(flatString));
           }
         } catch (error) {
           this.diagnostics.countFailure("http.response-headers", error);
@@ -774,7 +776,7 @@ export class HttpServerInstrumentation {
 
       if (route !== undefined) {
         span.setAttribute(ATTR_HTTP_ROUTE, route);
-        span.updateName(`${state.baseName} ${route}`);
+        span.updateName(flatString(`${state.baseName} ${route}`));
       }
 
       if (wasAborted(rawReq, rawRes)) {
