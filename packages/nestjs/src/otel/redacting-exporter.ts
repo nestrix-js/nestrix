@@ -112,13 +112,19 @@ function isClean(
   span: ReadableSpan,
   scrubs: RedactingExporterOptions["scrubs"],
 ): boolean {
-  if (scrubs === undefined || span.events.length + span.links.length > 0) {
-    return false;
+  try {
+    if (scrubs === undefined || span.events.length + span.links.length > 0) {
+      return false;
+    }
+    for (const name in span.attributes) {
+      if (typeof span.attributes[name] === "object" || scrubs(name)) {
+        return false;
+      }
+    }
+    return true;
+  } catch {
+    return false; // `redactSpan` fails on it too, counts it and drops the span
   }
-  for (const name in span.attributes) {
-    if (typeof span.attributes[name] === "object" || scrubs(name)) return false;
-  }
-  return true;
 }
 
 /**

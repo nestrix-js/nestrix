@@ -11,10 +11,17 @@ import {
 } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
 import { trace } from "@opentelemetry/api";
+import type { ReadableSpan, SpanExporter } from "@opentelemetry/sdk-trace";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { RedactableSpan } from "../src/options.js";
+import { createRedactingExporter } from "../src/otel/redacting-exporter.js";
 import { setupTelemetry } from "../src/otel/setup.js";
 import type { TelemetryHandle } from "../src/otel/types.js";
+import {
+  buildRedactedQueryKeys,
+  isScrubbedName,
+  scrubSpanAttributes,
+} from "../src/privacy.js";
 import {
   config,
   otlp,
@@ -176,4 +183,55 @@ describe("redaction in the owned pipeline", () => {
     ]);
     expect(diagnostics.logs.has("otel.redact.invalid-value")).toBe(true);
   });
+});
+
+it("without a hook, copies only the spans Nestrix's own rules can change (D-131)", () => {
+  const exported: ReadableSpan[] = [];
+  const counters = {
+    exportedSpans: 0,
+    exportFailedSpans: 0,
+    redactDroppedSpans: 0,
+    redactFailedSpans: 0,
+  };
+  const span = (attributes: object, events: object[] = []) =>
+    ({
+      name: "s",
+      kind: 0,
+      status: { code: 0 },
+      attributes,
+      events,
+      links: [],
+    }) as unknown as ReadableSpan;
+  const plain = span({ "code.function.name": "A.b", n: 1 });
+  const inner: SpanExporter = {
+    export: (spans, done) => {
+      exported.push(...spans);
+      done({ code: 0 });
+    },
+    shutdown: async () => {},
+  };
+  createRedactingExporter(inner, {
+    scrub: (s) => scrubSpanAttributes(s, buildRedactedQueryKeys([])),
+    scrubs: isScrubbedName,
+    redact: undefined,
+    counters,
+    diagnostics: recordingDiagnostics(),
+  }).export(
+    [
+      plain,
+      span({ "url.full": "https://me:pw@x.test/?token=abc" }),
+      span({ "http.request.header.authorization": ["Bearer abc"] }),
+      span({}, [{ name: "e", attributes: { "url.query": "token=abc" } }]),
+      span({
+        get broken() {
+          throw new Error("unreadable");
+        },
+      }),
+    ],
+    () => {},
+  );
+  expect(exported[0]).toBe(plain);
+  expect(exported).toHaveLength(4);
+  expect(JSON.stringify(exported)).not.toMatch(/abc|pw/);
+  expect(counters.redactFailedSpans).toBe(1);
 });
