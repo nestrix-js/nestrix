@@ -164,6 +164,45 @@ function dollarTagEnd(text: string, start: number): number {
   return -1;
 }
 
+/** What a span records of a statement. */
+export interface SqlFacts {
+  /** Sanitised text; `undefined` when the driver gave none. */
+  readonly text: string | undefined;
+  readonly operation: string | undefined;
+  readonly target: string | undefined;
+}
+
+/** Statements remembered per dialect, and the longest one: at most about 4 MB. */
+const MAX_REMEMBERED = 500;
+const MAX_REMEMBERED_LENGTH = 4096;
+const remembered: Record<SqlDialect, Map<string, SqlFacts>> = {
+  postgresql: new Map(),
+  mysql: new Map(),
+};
+
+/**
+ * {@link sanitizeSql}, {@link sqlOperation} and {@link sqlTarget} of a statement, remembered by its
+ * text: an application sends the same few hundred. Starts over when full, so statements with values
+ * written into them cost memory only up to the bound.
+ */
+export function describeSql(text: unknown, dialect: SqlDialect): SqlFacts {
+  const known = remembered[dialect];
+  const found = known.get(text as string);
+  if (found !== undefined) return found;
+  const sanitized = sanitizeSql(text, dialect);
+  const operation = sqlOperation(sanitized);
+  const facts: SqlFacts = {
+    text: sanitized,
+    operation,
+    target: sqlTarget(sanitized, operation),
+  };
+  if (typeof text === "string" && text.length <= MAX_REMEMBERED_LENGTH) {
+    if (known.size >= MAX_REMEMBERED) known.clear();
+    known.set(text, facts);
+  }
+  return facts;
+}
+
 const STRING_PREFIX = /^(?:[ebnx]|u&)$/i;
 const MYSQL_INTRODUCER = /^_[a-z0-9]+$/i;
 const COLLAPSE_IN = /\b(IN)\s*\(\s*(?:\?|\$\d+)(?:\s*,\s*(?:\?|\$\d+))+\s*\)/gi;

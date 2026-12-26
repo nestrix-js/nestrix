@@ -384,13 +384,9 @@ function waitHistogram(): Histogram | undefined {
 // Pool.prototype.connect
 // ---------------------------------------------------------------------------------------------
 
-interface ConnectPlan {
-  readonly args: unknown[];
-  readonly promise: boolean;
-  readonly settle: (error: unknown, client: unknown) => void;
-}
+type SettleConnect = (error: unknown, client: unknown) => void;
 
-function planConnect(pool: unknown, args: unknown[]): ConnectPlan | undefined {
+function planConnect(pool: unknown): SettleConnect | undefined {
   const c = config;
   if (c === undefined) return undefined;
   if (!c.metrics && c.waitThresholdMillis === false) return undefined;
@@ -404,7 +400,7 @@ function planConnect(pool: unknown, args: unknown[]): ConnectPlan | undefined {
     waitHistogram(); // binds the count instruments on first use
   }
   let settled = false;
-  const settle = (error: unknown, client: unknown): void => {
+  return (error, client) => {
     try {
       fault("pg.pool.connect.settle");
       if (settled) return;
@@ -442,17 +438,6 @@ function planConnect(pool: unknown, args: unknown[]): ConnectPlan | undefined {
       countFailure("integrations.pg.pool.connect.settle", e);
     }
   };
-  const [cb] = args;
-  if (typeof cb === "function") {
-    const original = cb as Fn;
-    const wrapped = function (this: unknown, ...cbArgs: unknown[]) {
-      settle(cbArgs[0], cbArgs[1]);
-      return original.apply(this, cbArgs);
-    } as Fn;
-    copyShape(wrapped, original);
-    return { args: [wrapped, ...args.slice(1)], promise: false, settle };
-  }
-  return { args, promise: true, settle };
 }
 
 function copyShape(wrapper: Fn, original: Fn): void {
@@ -464,10 +449,7 @@ function copyShape(wrapper: Fn, original: Fn): void {
   }
 }
 
-function followConnect(
-  result: unknown,
-  settle: (error: unknown, client: unknown) => void,
-): unknown {
+function followConnect(result: unknown, settle: SettleConnect): unknown {
   try {
     if (
       result !== null &&
@@ -492,18 +474,22 @@ function followConnect(
 }
 
 /**
- * `args` with a callback first argument replaced by one that runs in the caller's context (same
- * `this`, arguments, return value and exceptions). Other arguments pass through untouched.
+ * `args` with a callback first argument replaced by one that settles, then runs in the caller's
+ * context (same `this`, arguments, return value and exceptions). Other arguments pass through
+ * untouched.
  */
-function bindConnectCallback(args: unknown[]): unknown[] {
+function bindConnectCallback(
+  args: unknown[],
+  settle: SettleConnect,
+): unknown[] {
   const [cb] = args;
   if (typeof cb !== "function") return args;
   const original = cb as Fn;
   const parent = context.active();
   const bound = function (this: unknown, ...cbArgs: unknown[]) {
+    settle(cbArgs[0], cbArgs[1]);
     return context.with(parent, original, this, ...cbArgs);
-  } as Fn;
-  copyShape(bound, original);
+  };
   return [bound, ...args.slice(1)];
 }
 
@@ -513,29 +499,33 @@ function bindConnectCallback(args: unknown[]): unknown[] {
  */
 export function wrapPoolConnect(original: Fn, isActive: () => boolean): Fn {
   const wrapper = function connect(this: unknown, ...args: unknown[]) {
-    let plan: ConnectPlan | undefined;
+    let settle: SettleConnect | undefined;
     let callArgs = args;
     try {
       fault("pg.pool.connect");
       if (isActive()) {
         // pg-pool serves a queued callback synchronously inside the releasing caller's
         // `release()`: run it in this caller's context, not the releaser's.
-        callArgs = bindConnectCallback(args);
-        plan = planConnect(this, callArgs);
+        callArgs = bindConnectCallback(args, (error, client) =>
+          settle?.(error, client),
+        );
+        settle = planConnect(this);
       }
     } catch (error) {
       countFailure("integrations.pg.pool.connect", error);
-      plan = undefined;
+      settle = undefined;
     }
-    if (plan === undefined) return original.apply(this, callArgs);
+    if (settle === undefined) return original.apply(this, callArgs);
     let result: unknown;
     try {
-      result = original.apply(this, plan.args);
+      result = original.apply(this, callArgs);
     } catch (error) {
-      plan.settle(error, undefined);
+      settle(error, undefined);
       throw error;
     }
-    return plan.promise ? followConnect(result, plan.settle) : result;
+    return typeof args[0] === "function"
+      ? result
+      : followConnect(result, settle);
   } as Fn;
   copyShape(wrapper, original);
   return wrapper;
