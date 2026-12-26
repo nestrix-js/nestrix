@@ -61,7 +61,7 @@ For Claude Code, the `claude mcp add` command with the same two variables is in 
 | `search_logs` | Search the stored log lines (standalone server only) |
 | `start_profile` | A CPU profile of the running app (embedded dashboards only) |
 
-Ask in plain language, for example "why is `GET /orders` slow?": the assistant calls `explain_slowness`, then `get_trace` on the slowest request. `get_trace` puts repeated statements (the same SQL three or more times, a likely N+1) at the top, then errors with their first stack frames, slow spans and an indented span tree with self times. Output is compact, deterministic and truncated with a note. The [package README](https://github.com/nestrix-js/nestrix/blob/main/packages/mcp/README.md) says what each tool does.
+Ask in plain language, for example "why is `GET /orders` slow?": the assistant calls `explain_slowness`, then `get_trace` on the slowest request. `get_trace` puts repeated statements (the same SQL three or more times in a row, a likely N+1) at the top, then errors with their first stack frames, slow spans and an indented span tree with self times. Output is compact, deterministic and truncated with a note. The [package README](https://github.com/nestrix-js/nestrix/blob/main/packages/mcp/README.md) says what each tool does.
 
 ## What the assistant can see
 

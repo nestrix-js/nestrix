@@ -121,6 +121,25 @@ describe("repeated statements", () => {
     const t2 = buildTree(spaced);
     expect(repeatedStatements(t2.spans, t2.byId)[0]?.count).toBe(3);
   });
+
+  it("does not report a timer: calls with a second or more between them", () => {
+    const every = (ms: number) =>
+      buildTree({
+        ...nPlusOneTrace,
+        spans: [
+          span(1, undefined, "Job.run", 0, 10),
+          ...[0, 1, 2, 3].map((n) =>
+            span(n + 2, 1, "UPDATE", n * ms, 5, {
+              "db.query.text": REPEATED_SQL,
+            }),
+          ),
+        ],
+      });
+    const timer = every(10_000);
+    expect(repeatedStatements(timer.spans, timer.byId)).toEqual([]);
+    const loop = every(900);
+    expect(repeatedStatements(loop.spans, loop.byId)[0]?.count).toBe(4);
+  });
 });
 
 describe("renderTrace", () => {

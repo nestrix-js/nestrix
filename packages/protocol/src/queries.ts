@@ -19,14 +19,16 @@ export interface QueryStatement {
   errors: number;
   /** Traces in which the statement ran at least once. */
   traces: number;
-  /** Traces in which it ran 3 or more times: N+1 candidates. */
+  /** Traces in which it ran 3 or more times in a row (pauses under a second): N+1 candidates. */
   repeatedTraces: number;
   /**
-   * The trace that ran the statement the most times (the newest of equals), when one ran it 3 or
-   * more times. Absent otherwise, and from older backends (D-121).
+   * The trace that ran the statement the most times in a row (the newest of equals), when one ran
+   * it 3 or more times. Absent otherwise, and from older backends (D-121).
    */
   repeatedIn?: {
     traceId: string;
+    /** The name of the trace's root: `GET /orders`, or a job's. Absent from older backends. */
+    name?: string;
     /** Method and route of the trace's root, when it has them. */
     method?: string;
     route?: string;

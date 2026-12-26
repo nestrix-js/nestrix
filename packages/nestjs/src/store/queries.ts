@@ -15,8 +15,10 @@ import type { TraceStore } from "./store.js";
 export const MAX_STATEMENTS = 1000;
 /** Durations kept per statement for the p95; past it the percentile covers the first ones. */
 export const MAX_DURATION_SAMPLES = 2000;
-/** A statement that ran this many times in one trace is an N+1 candidate. */
+/** A statement that ran this many times in a row in one trace is an N+1 candidate. */
 export const REPEAT_THRESHOLD = 3;
+/** Calls with a longer pause between them are not one loop. */
+const RUN_PAUSE_MS = 1000;
 const MAX_EXAMPLES = 3;
 const CACHE_SYSTEMS = new Set(["redis", "valkey", "memcached"]);
 
@@ -54,6 +56,25 @@ export function statementOf(
   return { statement, system };
 }
 
+/**
+ * The most calls in a row, each starting less than `RUN_PAUSE_MS` after those before it ended. A
+ * timer that fires every few seconds, or a poll, stays in one trace but is no loop (D-130).
+ */
+function longestRun(calls: readonly SpanRecord[]): SpanRecord[] {
+  let longest: SpanRecord[] = [];
+  let run: SpanRecord[] = [];
+  let end = Number.NEGATIVE_INFINITY;
+  for (const call of [...calls].sort(
+    (a, b) => a.startTimeUnixMs - b.startTimeUnixMs,
+  )) {
+    if (call.startTimeUnixMs - end >= RUN_PAUSE_MS) run = [];
+    run.push(call);
+    end = Math.max(end, call.startTimeUnixMs + call.durationMs);
+    if (run.length > longest.length) longest = run;
+  }
+  return longest;
+}
+
 function quantile(values: readonly number[], q: number): number {
   if (values.length === 0) return 0;
   const sorted = values.slice().sort((a, b) => a - b);
@@ -81,7 +102,7 @@ export function buildQueryStats(
   try {
     store?.scanTraces(from, (root, spans, _resource, traceId) => {
       if (root.startTimeUnixMs > now) return;
-      const inTrace = new Map<string, { acc: Acc; n: number; maxMs: number }>();
+      const inTrace = new Map<string, { acc: Acc; calls: SpanRecord[] }>();
       for (const span of spans) {
         const s = statementOf(span);
         if (s === undefined) continue;
@@ -114,15 +135,12 @@ export function buildQueryStats(
           acc.durations.push(span.durationMs);
         }
         const t = inTrace.get(key);
-        if (t === undefined) {
-          inTrace.set(key, { acc, n: 1, maxMs: span.durationMs });
-        } else {
-          t.n++;
-          if (span.durationMs > t.maxMs) t.maxMs = span.durationMs;
-        }
+        if (t === undefined) inTrace.set(key, { acc, calls: [span] });
+        else t.calls.push(span);
       }
-      for (const { acc, n, maxMs } of inTrace.values()) {
+      for (const { acc, calls } of inTrace.values()) {
         acc.traces++;
+        const n = longestRun(calls).length;
         if (n >= REPEAT_THRESHOLD) {
           acc.repeatedTraces++;
           const best = acc.repeated;
@@ -136,6 +154,7 @@ export function buildQueryStats(
             const route = text(root.attributes["http.route"]);
             acc.repeated = {
               traceId,
+              name: root.name,
               times: n,
               startMs,
               ...(method === undefined ? {} : { method }),
@@ -143,7 +162,10 @@ export function buildQueryStats(
             };
           }
         }
-        acc.examples.push({ traceId, ms: maxMs });
+        acc.examples.push({
+          traceId,
+          ms: calls.reduce((max, c) => Math.max(max, c.durationMs), 0),
+        });
         acc.examples.sort((a, b) => b.ms - a.ms);
         if (acc.examples.length > MAX_EXAMPLES)
           acc.examples.length = MAX_EXAMPLES;

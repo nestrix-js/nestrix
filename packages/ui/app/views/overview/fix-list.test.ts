@@ -249,6 +249,14 @@ describe("buildFixList", () => {
           statement: "insert into t values ($1)",
           repeatedIn: { traceId: "b".repeat(32), times: 4 },
         }),
+        query({
+          statement: "update t set a = $1",
+          repeatedIn: {
+            traceId: "c".repeat(32),
+            name: "MailJob.run",
+            times: 3,
+          },
+        }),
         query({ kind: "cache" }),
       ],
     });
@@ -258,11 +266,20 @@ describe("buildFixList", () => {
         "One query could fetch them all.",
       ],
       [
-        "Something runs one query 4 times in one request",
+        "Something runs one query 4 times in one run",
+        "One statement could do them all.",
+      ],
+      [
+        "MailJob.run runs one query 3 times in one run",
         "One statement could do them all.",
       ],
     ]);
     expect(items[0]?.action.href).toBe(`/traces/${"a".repeat(32)}`);
+    expect(items.map((i) => i.action.label)).toEqual([
+      "Open a request",
+      "Open a run",
+      "Open a run",
+    ]);
   });
 
   it("lists a slow route with where its time goes, unless it is listed as slower already", () => {

@@ -5,8 +5,10 @@ import { isErrorSpan } from "@/lib/trace-tree";
 
 /** A database span longer than this is highlighted in the waterfall. */
 export const SLOW_DB_MS = 100;
-/** A statement seen this many times in one trace is listed as repeated. */
+/** A statement seen this many times in a row in one trace is listed as repeated. */
 export const REPEAT_MIN_COUNT = 3;
+/** Calls with a longer pause between them are not one loop. */
+const RUN_PAUSE_MS = 1000;
 
 /** A database span carries `db.system.name` (current convention) or `db.system` (legacy). */
 export const isDbSpan = (span: SpanRecord): boolean =>
@@ -31,31 +33,52 @@ export const isTransactionControl = (statement: string): boolean =>
   );
 
 /**
- * Statements (`db.query.text` of database spans) that occur `minCount` or more times, most
+ * The most calls in a row, each starting less than `RUN_PAUSE_MS` after those before it ended. A
+ * timer that fires every few seconds, or a poll, stays in one trace but is no loop (D-130).
+ */
+function longestRun(calls: readonly SpanRecord[]): SpanRecord[] {
+  let longest: SpanRecord[] = [];
+  let run: SpanRecord[] = [];
+  let end = Number.NEGATIVE_INFINITY;
+  for (const call of [...calls].sort(
+    (a, b) => a.startTimeUnixMs - b.startTimeUnixMs,
+  )) {
+    if (call.startTimeUnixMs - end >= RUN_PAUSE_MS) run = [];
+    run.push(call);
+    end = Math.max(end, call.startTimeUnixMs + call.durationMs);
+    if (run.length > longest.length) longest = run;
+  }
+  return longest;
+}
+
+/**
+ * Statements (`db.query.text` of database spans) that run `minCount` or more times in a row, most
  * total time first (ties: higher count, then text). Transaction control is left out.
  */
 export function repeatedQueries(
   spans: readonly SpanRecord[],
   minCount = REPEAT_MIN_COUNT,
 ): RepeatedQuery[] {
-  const groups = new Map<string, RepeatedQuery>();
+  const groups = new Map<string, SpanRecord[]>();
   for (const span of spans) {
     if (!isDbSpan(span)) continue;
     const text = span.attributes["db.query.text"];
     if (typeof text !== "string" || text === "" || isTransactionControl(text))
       continue;
-    const group = groups.get(text) ?? {
-      text,
-      count: 0,
-      totalMs: 0,
-      spanIds: [],
-    };
-    group.count += 1;
-    group.totalMs += span.durationMs;
-    group.spanIds.push(span.spanId);
-    groups.set(text, group);
+    const group = groups.get(text);
+    if (group === undefined) groups.set(text, [span]);
+    else group.push(span);
   }
-  return [...groups.values()]
+  return [...groups]
+    .map(([text, all]) => {
+      const calls = longestRun(all);
+      return {
+        text,
+        count: calls.length,
+        totalMs: calls.reduce((sum, c) => sum + c.durationMs, 0),
+        spanIds: calls.map((c) => c.spanId),
+      };
+    })
     .filter((g) => g.count >= minCount)
     .sort(
       (a, b) =>

@@ -233,7 +233,7 @@ export function QueriesPage() {
               ? "Built from the traces stored by the server, which hold only what was sampled."
               : "Built from the sampled traces in the store, not from every query."}{" "}
             Statements are as the instrumentation sanitised them. N+1 counts the
-            traces where a statement ran 3 or more times.
+            traces where a statement ran 3 or more times in a row.
           </PageNote>
           {stats.data.truncated && (
             <p

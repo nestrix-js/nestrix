@@ -144,9 +144,54 @@ describe.skipIf(noDatabase)(`dashboard times ${skipReason}`, () => {
     ]);
     expect(await repeatedIn()).toEqual({
       traceId: tid(11),
+      name: expect.any(String),
       times: 4,
       method: "GET",
       route: "/items/:id",
+    });
+  });
+
+  it("does not count a timer's calls, and names a job by its trace", async () => {
+    const sql = "UPDATE locks SET expires_at = ?";
+    const job = (trace: number, name: string, ...calls: [number, number][]) => [
+      span({
+        traceId: tid(trace),
+        spanId: sid(trace),
+        name,
+        startMs: AT,
+        durationMs: 50,
+      }),
+      ...calls.map(([startMs, durationMs]) =>
+        span({
+          traceId: tid(trace),
+          spanId: sid(next++),
+          parentSpanId: sid(trace),
+          kind: "client",
+          startMs: AT + startMs,
+          durationMs,
+          attributes: { "db.system.name": "postgresql", "db.query.text": sql },
+        }),
+      ),
+    ];
+    const locks = async () =>
+      (
+        await server.json<QueryStatsResponse>("/api/v1/queries?service=jobs")
+      ).queries.find((q) => q.statement === sql);
+    await write(
+      "jobs",
+      job(700, "Heartbeat.run", [0, 5], [10_000, 5], [20_000, 5], [30_000, 5]),
+    );
+    expect(await locks()).toMatchObject({ count: 4, repeatedTraces: 0 });
+    expect((await locks())?.repeatedIn).toBeUndefined();
+
+    // Three in a row: the pause is from the end of the slow one, not of the short one beside it.
+    await write(
+      "jobs",
+      job(701, "Import.run", [0, 5000], [100, 5], [5500, 5], [30_000, 5]),
+    );
+    expect(await locks()).toMatchObject({
+      repeatedTraces: 1,
+      repeatedIn: { traceId: tid(701), name: "Import.run", times: 3 },
     });
   });
 

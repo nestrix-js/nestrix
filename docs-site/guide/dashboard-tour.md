@@ -46,7 +46,7 @@ The order follows the menu on the left, which folds to icons. Overview, Requests
 
 ## Queries
 
-*Which database statements are slow, frequent or run in a loop?* The slowest and most frequent statements as bar charts, and a table with total and mean time, calls per trace and an N+1 badge for statements that ran three or more times in one trace, with example traces. Statement text never contains bind values. **From sampled traces.**
+*Which database statements are slow, frequent or run in a loop?* The slowest and most frequent statements as bar charts, and a table with total and mean time, calls per trace and an N+1 badge for statements that ran three or more times in a row in one trace, with example traces. Statement text never contains bind values. **From sampled traces.**
 
 ![The Queries page: the slowest and the most frequent statements](../../docs/images/queries-light.webp)
 
