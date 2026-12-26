@@ -8,6 +8,7 @@ import {
   runMigrations,
 } from "../../src/storage/migrate.js";
 import {
+  dayBound,
   dayLabel,
   ensurePartitions,
   utcDay,
@@ -60,6 +61,7 @@ describe.skipIf(noDatabase)(`migrations ${skipReason}`, () => {
       "0023_spans_ingest_seq.sql",
       "0024_spans_ingest_seq_index.sql",
       "0025_metric_minutes_unit.sql",
+      "0027_span_rollups.sql",
     ];
     const applied = [...a.applied, ...b.applied];
     expect(applied).toEqual(all);
@@ -153,6 +155,13 @@ describe.skipIf(noDatabase)(`migrations ${skipReason}`, () => {
   });
 });
 
+/** `ensurePartitions` needs every table; these tests stop before some exist. */
+const addPartition = (pool: TestDb["pool"], table: string, day: number) =>
+  pool.query(
+    `CREATE TABLE ${table}_p${dayLabel(day)} PARTITION OF ${table}
+       FOR VALUES FROM ('${dayBound(day)}') TO ('${dayBound(day + 1)}')`,
+  );
+
 describe.skipIf(noDatabase)(
   `logs index pre-build (README upgrade note) ${skipReason}`,
   () => {
@@ -172,11 +181,12 @@ describe.skipIf(noDatabase)(
       await rm(join(dir, "0023_spans_ingest_seq.sql"));
       await rm(join(dir, "0024_spans_ingest_seq_index.sql"));
       await rm(join(dir, "0025_metric_minutes_unit.sql"));
+      await rm(join(dir, "0027_span_rollups.sql"));
       expect((await runMigrations(db.pool, dir)).applied.at(-1)).toBe(
         "0021_logs_search.sql",
       );
       const day = utcDay(Date.now());
-      await ensurePartitions(db.pool, [day]);
+      await addPartition(db.pool, "logs", day);
       const part = `logs_p${dayLabel(day)}`;
       // The README's statements, one by one (CONCURRENTLY cannot run in a transaction).
       const defs: Array<[string, string, string]> = [
@@ -217,6 +227,7 @@ describe.skipIf(noDatabase)(
         "0023_spans_ingest_seq.sql",
         "0024_spans_ingest_seq_index.sql",
         "0025_metric_minutes_unit.sql",
+        "0027_span_rollups.sql",
       ]);
       const after = await db.pool.query(
         "SELECT indexname FROM pg_indexes WHERE tablename = $1 ORDER BY 1",
@@ -263,12 +274,13 @@ describe.skipIf(noDatabase)(
       await rm(join(dir, "0023_spans_ingest_seq.sql"));
       await rm(join(dir, "0024_spans_ingest_seq_index.sql"));
       await rm(join(dir, "0025_metric_minutes_unit.sql"));
+      await rm(join(dir, "0027_span_rollups.sql"));
       expect((await runMigrations(db.pool, dir)).applied.at(-1)).toBe(
         "0022_logs_search_indexes.sql",
       );
       const now = Date.now();
       const days = [utcDay(now - 86_400_000), utcDay(now)];
-      await ensurePartitions(db.pool, days);
+      for (const day of days) await addPartition(db.pool, "spans", day);
       const parts = days.map((d) => `spans_p${dayLabel(d)}`);
       // The README's statements, one by one (CONCURRENTLY cannot run in a transaction).
       await db.pool.query(
@@ -306,6 +318,7 @@ describe.skipIf(noDatabase)(
         "0023_spans_ingest_seq.sql",
         "0024_spans_ingest_seq_index.sql",
         "0025_metric_minutes_unit.sql",
+        "0027_span_rollups.sql",
       ]);
       expect(await indexes()).toEqual(before);
       const parent = await db.pool.query<{ indisvalid: boolean }>(
@@ -337,9 +350,10 @@ describe.skipIf(noDatabase)(
         await rm(join(dir, "0023_spans_ingest_seq.sql"));
         await rm(join(dir, "0024_spans_ingest_seq_index.sql"));
         await rm(join(dir, "0025_metric_minutes_unit.sql"));
+        await rm(join(dir, "0027_span_rollups.sql"));
         await runMigrations(db2.pool, dir);
         const day = utcDay(Date.now());
-        await ensurePartitions(db2.pool, [day]);
+        await addPartition(db2.pool, "spans", day);
         const part = `spans_p${dayLabel(day)}`;
         await db2.pool.query(
           "INSERT INTO resources (hash, service_name, attributes) VALUES ('h', 'shop', '{}')",

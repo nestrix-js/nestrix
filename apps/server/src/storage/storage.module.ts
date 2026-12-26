@@ -17,6 +17,7 @@ import {
   type InjectionToken,
   Logger,
   Module,
+  type OnApplicationBootstrap,
   type OnApplicationShutdown,
   type Provider,
 } from "@nestjs/common";
@@ -25,6 +26,7 @@ import pg from "pg";
 import { runMigrations } from "./migrate.js";
 import { PartitionManager } from "./partitions.js";
 import { type StorageSchema, schema } from "./schema.js";
+import { SpanRollups } from "./span-rollups.js";
 import { PostgresIngestSink, type WriterOptions } from "./writer.js";
 
 export const STORAGE_POOL = Symbol.for("nestrix.storage.pool");
@@ -97,15 +99,23 @@ export function resolveStorageOptions(
   return resolved;
 }
 
-class StorageLifecycle implements OnApplicationShutdown {
+class StorageLifecycle
+  implements OnApplicationBootstrap, OnApplicationShutdown
+{
   constructor(
     @Inject(STORAGE_POOL) private readonly pool: pg.Pool,
     @Inject(STORAGE_PARTITIONS) private readonly partitions: PartitionManager,
     @Inject(PostgresIngestSink) private readonly sink: PostgresIngestSink,
+    @Inject(SpanRollups) private readonly rollups: SpanRollups,
   ) {}
+
+  onApplicationBootstrap(): Promise<void> {
+    return this.rollups.start();
+  }
 
   async onApplicationShutdown(): Promise<void> {
     this.partitions.stop();
+    await this.rollups.stop();
     await this.sink.close(10_000);
     await this.pool.end();
   }
@@ -186,6 +196,17 @@ export class StorageModule {
           }),
       },
       {
+        provide: SpanRollups,
+        inject: [STORAGE_POOL, STORAGE_PARTITIONS],
+        useFactory: (pool: pg.Pool, partitions: PartitionManager) =>
+          new SpanRollups(pool, partitions, {
+            onError: (error) =>
+              logger.warn(
+                `span rollups failed (tried again): ${(error as Error).message}`,
+              ),
+          }),
+      },
+      {
         provide: STORAGE_DB,
         inject: [STORAGE_POOL],
         useFactory: (pool: pg.Pool): StorageDb =>
@@ -198,6 +219,7 @@ export class StorageModule {
       STORAGE_DB,
       STORAGE_PARTITIONS,
       PostgresIngestSink,
+      SpanRollups,
     ];
     if (options.sinkToken !== undefined) {
       providers.push({

@@ -1,0 +1,455 @@
+/**
+ * The rollups behind the Overview, Map, Dependencies and Classes pages (D-136, migration 0027),
+ * kept from the stored spans beside ingest, by PostgreSQL: the writer's process does no work for
+ * them.
+ *
+ * What a trace adds to them can change when more of its spans arrive: a child makes its parent's
+ * own time smaller, a server span turns a call to a host into a call to a service, an earlier span
+ * becomes the root. So the unit of work is a trace. When a stored trace gets spans, what it added
+ * before is taken away and what it adds now is added, in one statement ({@link ROLL_UP}), from its
+ * spans before and after.
+ *
+ * `rollup_state` says exactly what is in the tables: the spans with an `ingest_seq` up to `seq` of
+ * the traces with a `traces.seq` from `from_trace`. A step changes the tables and that row in one
+ * transaction, under `ROLLUP_LOCK`, so a crash repeats a step and counts nothing twice, and several
+ * server instances take turns. Two kinds of step:
+ *
+ * - *New spans.* A trigger on `traces` queues every trace that got spans (`rollup_queue`), whatever
+ *   release wrote them. `ingest_seq` is committed in order (D-114), so a queue row that is visible
+ *   means all spans up to its `seq` are.
+ * - *Older traces*, once, after an upgrade: from the newest to the oldest, `from_trace` going down
+ *   to 0. Spans that such a trace gets meanwhile wait for it.
+ *
+ * A step runs every few seconds, and before a page is read ({@link SpanRollups.fresh}), so a page
+ * shows what was just stored.
+ */
+import type { Pool, PoolClient } from "pg";
+import { HISTOGRAM_BUCKETS, HISTOGRAM_UPPER_BOUNDS_MS } from "./histogram.js";
+import { ADVISORY_CLASS, ROLLUP_LOCK, TRACES_LOCK } from "./locks.js";
+import { DAY_MS, type PartitionManager } from "./partitions.js";
+
+/** What own time is spent on: a `<name>_ms` column each in `kind_minutes` and `trace_minutes`. */
+export const ROLLUP_KINDS = [
+  "db",
+  "http",
+  "redis",
+  "messaging",
+  "app",
+  "other",
+] as const;
+
+/** Traces in one step, and about the most spans in one statement (a larger trace goes alone). */
+const STEP_TRACES = 5_000;
+const STATEMENT_SPANS = 60_000;
+/** Targets per minute, service and environment; the calls to others are counted under `{}`. */
+export const MAX_MINUTE_TARGETS = 200;
+/** The longest attribute value kept in a target. */
+const MAX_VALUE = 256;
+/** `from_trace` before the first step: no trace is in the rollups. */
+const NONE = "9223372036854775807";
+
+/** The rule of `timeKeyOf` (query/overview-compute.ts) on a `spans` row `s`. */
+const KIND = `CASE
+        WHEN lower(coalesce(s.attributes->>'db.system.name', s.attributes->>'db.system')) IN ('redis', 'valkey', 'memcached') THEN 'redis'
+        WHEN coalesce(s.attributes->>'db.system.name', s.attributes->>'db.system') <> '' THEN 'db'
+        WHEN s.kind IN ('producer', 'consumer') OR s.attributes ? 'messaging.system' THEN 'messaging'
+        WHEN s.kind = 'client' AND s.attributes ?| array['http.request.method', 'http.method', 'url.full'] THEN 'http'
+        WHEN s.class_name IS NOT NULL OR s.attributes ? 'nestrix.component' THEN 'app'
+        ELSE 'other' END`;
+
+/** Between the values of {@link TARGET}. A value that has it (none should) ends there. */
+const SEPARATOR = "E'\\x1f'";
+const value = (key: string) =>
+  `split_part(left(s.attributes->>'${key}', ${MAX_VALUE}), ${SEPARATOR}, 1)`;
+const joined = (values: readonly string[]) =>
+  `concat(${values.join(`, ${SEPARATOR}, `)})`;
+const DATABASE_KEYS = ["db.namespace", "db.name"];
+const MESSAGING_KEYS = ["messaging.system", "messaging.destination.name"];
+/** The attributes `targetOf` (query/targets.ts) reads, in the order {@link TARGET} joins them. */
+const TARGET_KEYS = [
+  "db.system.name",
+  "db.system",
+  "server.address",
+  "server.port",
+  ...DATABASE_KEYS,
+  ...MESSAGING_KEYS,
+  "http.request.method",
+  "url.full",
+];
+/**
+ * What `targetOf` needs of a call, as one text to group by (a `jsonb` costs several times more to
+ * make and to compare): of a URL its host, of an HTTP method that it is there, of a database call
+ * nothing more.
+ */
+const TARGET = joined([
+  ...TARGET_KEYS.slice(0, 4).map(value),
+  `CASE WHEN concat(s.attributes->>'db.system.name', s.attributes->>'db.system') <> ''
+              THEN ${joined([...DATABASE_KEYS.map(value), "''", "''", "''", "''"])}
+              ELSE ${joined([
+                "''",
+                "''",
+                ...MESSAGING_KEYS.map(value),
+                "CASE WHEN s.attributes->>'http.request.method' <> '' OR s.attributes->>'http.method' <> '' THEN '*' END",
+                `left(substring(s.attributes->>'url.full' from '^[A-Za-z][A-Za-z0-9+.-]*://[^/?#]*'), ${MAX_VALUE})`,
+              ])} END`,
+]);
+/** {@link TARGET} as the attributes it was made of. */
+const TARGET_JSON = `jsonb_strip_nulls(jsonb_build_object(${TARGET_KEYS.map(
+  (key, i) =>
+    `'${key}', nullif(split_part(target, ${SEPARATOR}, ${i + 1}), '')`,
+).join(", ")}))`;
+
+const buckets = (f: (i: number) => string) =>
+  Array.from({ length: HISTOGRAM_BUCKETS }, (_, i) => f(i)).join(", ");
+/** `ms` is in bucket `i` of the latency histogram (`bucketIndex`). */
+const inBucket = (i: number) =>
+  [
+    ...(i === 0 ? [] : [`p.ms > ${HISTOGRAM_UPPER_BOUNDS_MS[i - 1]}`]),
+    ...(i === HISTOGRAM_BUCKETS - 1
+      ? []
+      : [`p.ms <= ${HISTOGRAM_UPPER_BOUNDS_MS[i]}`]),
+  ].join(" AND ");
+const kinds = (f: (column: string, kind: string) => string) =>
+  ROLLUP_KINDS.map((k) => f(`${k}_ms`, k)).join(", ");
+const added = (table: string, columns: readonly string[]) =>
+  columns.map((c) => `${c} = ${table}.${c} + EXCLUDED.${c}`).join(", ");
+const KIND_COLUMNS = ROLLUP_KINDS.map((k) => `${k}_ms`);
+const CALL_KEY = (row: string) =>
+  `hashtextextended(jsonb_build_array(${["service_name", "environment", "to_service", "to_environment", "target"].map((c) => row + c).join(", ")})::text, 0)`;
+const OUTCOMES = ["traces", "server_errors", "client_errors", "redirects"];
+
+/**
+ * Replaces what the traces `$1` (created at `$2`) added from their spans up to `ingest_seq` `$3` by
+ * what they add from those up to `$4`. `$5`: the start of the oldest day kept.
+ *
+ * `state` has the spans of both, the first with sign -1 (only of a trace that had spans). A trace's
+ * spans are looked for from a day before it was created, a bound that never changes, so what is
+ * taken away is what was added.
+ */
+const ROLL_UP = `
+WITH span AS MATERIALIZED (
+  SELECT i.position, x.* FROM unnest($1::text[], $2::timestamptz[]) WITH ORDINALITY AS i (trace_id, created, position)
+   CROSS JOIN LATERAL (
+     SELECT s.trace_id, s.span_id, s.parent_span_id, s.start_ns, date_trunc('minute', s.start_time) AS minute,
+            s.service_name, s.environment, s.kind, s.is_error, s.duration_ns::float8 / 1e6 AS ms,
+            s.class_name, s.method_name, s.http_method, s.http_route, s.http_status, s.resource_id,
+            coalesce(s.ingest_seq, 0) <= $3::bigint AS old,
+            ${KIND} AS spent_on,
+            CASE WHEN s.kind IN ('client', 'producer') THEN ${TARGET} END AS target
+       FROM spans s
+      WHERE s.trace_id = i.trace_id AND s.start_time >= i.created - interval '1 day'
+        AND coalesce(s.ingest_seq, 0) <= $4::bigint
+     OFFSET 0) x
+), state AS (
+  SELECT 1 AS sign, span.* FROM span
+  UNION ALL
+  SELECT -1, span.* FROM span WHERE old
+), own AS (
+  SELECT p.sign, p.trace_id, p.minute, p.service_name, p.environment, p.class_name, p.method_name, p.spent_on,
+         p.sign * greatest(0, p.ms - coalesce(c.ms, 0)) AS ms
+    FROM state p
+    LEFT JOIN (SELECT sign, trace_id, parent_span_id, sum(ms) AS ms FROM state
+                WHERE parent_span_id IS NOT NULL GROUP BY 1, 2, 3) c
+      ON c.sign = p.sign AND c.trace_id = p.trace_id AND c.parent_span_id = p.span_id
+), kind_rows AS (
+  INSERT INTO kind_minutes AS k (minute, service_name, environment, ${KIND_COLUMNS.join(", ")})
+  SELECT minute, service_name, environment, ${kinds((_, k) => `coalesce(sum(ms) FILTER (WHERE spent_on = '${k}'), 0)`)}
+    FROM own WHERE minute >= $5::timestamptz GROUP BY 1, 2, 3 ORDER BY 1, 2, 3
+  ON CONFLICT (minute, service_name, environment) DO UPDATE SET ${added("k", KIND_COLUMNS)}
+), class_rows AS (
+  INSERT INTO class_own_minutes AS c (minute, service_name, environment, class_name, method_name, calls, own_ms)
+  SELECT minute, service_name, environment, class_name, method_name, sum(sign), sum(ms)
+    FROM own WHERE class_name IS NOT NULL AND method_name IS NOT NULL AND minute >= $5::timestamptz
+   GROUP BY 1, 2, 3, 4, 5 ORDER BY 1, 2, 3, 4, 5
+  ON CONFLICT (minute, service_name, environment, class_name, method_name)
+    DO UPDATE SET ${added("c", ["calls", "own_ms"])}
+), call AS (
+  SELECT p.minute, p.service_name, p.environment, c.service_name AS to_service, c.environment AS to_environment,
+         CASE WHEN c.trace_id IS NULL THEN p.target END AS target,
+         sum(p.sign) AS calls, coalesce(sum(p.sign) FILTER (WHERE p.is_error), 0) AS errors, sum(p.sign * p.ms) AS total_ms,
+         max(ARRAY[p.ms, p.position]) AS slowest,
+         ${buckets((i) => `coalesce(sum(p.sign) FILTER (WHERE ${inBucket(i)}), 0) AS h${i}`)}
+    FROM state p
+    LEFT JOIN state c ON c.sign = p.sign AND c.trace_id = p.trace_id AND c.parent_span_id = p.span_id
+     AND c.kind IN ('server', 'consumer') AND c.service_name <> p.service_name
+   WHERE p.kind IN ('client', 'producer') AND p.minute >= $5::timestamptz
+   GROUP BY 1, 2, 3, 4, 5, 6
+), known AS (
+  -- A target has its own row when it has one already, or while there is room: a row is never
+  -- deleted, so a target is counted in the same row each time.
+  SELECT call.*,
+         to_service IS NOT NULL OR coalesce((SELECT true FROM call_minutes m
+           WHERE m.minute = call.minute AND m.key = ${CALL_KEY("call.")}), false) AS stored,
+         (SELECT count(*) FROM call_minutes m WHERE m.minute = call.minute
+             AND m.service_name = call.service_name AND m.environment IS NOT DISTINCT FROM call.environment) AS row_count
+    FROM call
+), placed AS (
+  SELECT minute, service_name, environment, to_service, to_environment,
+         CASE WHEN stored OR row_count + row_number() OVER (
+                PARTITION BY minute, service_name, environment, stored ORDER BY calls DESC, target) <= ${MAX_MINUTE_TARGETS}
+              THEN target ELSE '' END AS target,
+         calls, errors, total_ms, slowest, ${buckets((i) => `h${i}`)}
+    FROM known
+), call_rows AS (
+  INSERT INTO call_minutes AS m (minute, key, service_name, environment, to_service, to_environment, target,
+         calls, errors, total_ms, max_ms, example, hist)
+  SELECT minute, ${CALL_KEY("")},
+         service_name, environment, to_service, to_environment, CASE WHEN to_service IS NULL THEN ${TARGET_JSON} END,
+         sum(calls), sum(errors), sum(total_ms), (max(slowest))[1], ($1::text[])[(max(slowest))[2]],
+         ARRAY[${buckets((i) => `sum(h${i})::int`)}]
+    FROM placed GROUP BY minute, service_name, environment, to_service, to_environment, target ORDER BY 1, 2
+  ON CONFLICT (minute, key) DO UPDATE SET ${added("m", ["calls", "errors", "total_ms"])},
+    max_ms = greatest(m.max_ms, EXCLUDED.max_ms),
+    example = CASE WHEN EXCLUDED.max_ms > m.max_ms THEN EXCLUDED.example ELSE m.example END,
+    hist = nestrix_hist_add(m.hist, EXCLUDED.hist)
+), root AS (
+  -- The rule of src/storage/traces.ts: of the spans whose parent is not stored the earliest, one
+  -- with no parent before the others.
+  SELECT DISTINCT ON (c.sign, c.trace_id) c.sign, c.trace_id, c.minute, c.service_name, c.environment,
+         CASE WHEN c.kind = 'server' THEN c.http_method END AS method,
+         CASE WHEN c.kind = 'server' AND c.http_method IS NOT NULL THEN coalesce(c.http_route, '(unmatched)') END AS route,
+         c.http_status, c.is_error, c.resource_id
+    FROM state c
+    LEFT JOIN state p ON p.sign = c.sign AND p.trace_id = c.trace_id AND p.span_id = c.parent_span_id
+   WHERE p.span_id IS NULL
+   ORDER BY c.sign, c.trace_id, c.parent_span_id IS NOT NULL, c.start_ns, c.span_id
+)
+INSERT INTO trace_minutes AS t (minute, key, service_name, environment, method, route, release,
+       ${OUTCOMES.join(", ")}, ${KIND_COLUMNS.join(", ")})
+SELECT minute, hashtextextended(jsonb_build_array(service_name, environment, method, route, release)::text, 0),
+       service_name, environment, method, route, release, sum(r.sign),
+       coalesce(sum(r.sign) FILTER (WHERE is_error OR http_status >= 500), 0),
+       coalesce(sum(r.sign) FILTER (WHERE NOT is_error AND http_status BETWEEN 400 AND 499), 0),
+       coalesce(sum(r.sign) FILTER (WHERE NOT is_error AND http_status BETWEEN 300 AND 399), 0),
+       ${kinds((c) => `coalesce(sum(${c}), 0)`)}
+  FROM (SELECT root.*, (SELECT r.service_version FROM resources r WHERE r.id = root.resource_id) AS release FROM root) r
+  LEFT JOIN (SELECT sign, trace_id, ${kinds((c, k) => `sum(ms) FILTER (WHERE spent_on = '${k}') AS ${c}`)}
+               FROM own GROUP BY 1, 2) o ON o.sign = r.sign AND o.trace_id = r.trace_id AND r.method IS NOT NULL
+ WHERE minute >= $5::timestamptz
+ GROUP BY 1, 2, 3, 4, 5, 6, 7 ORDER BY 1, 2
+ON CONFLICT (minute, key) DO UPDATE SET ${added("t", [...OUTCOMES, ...KIND_COLUMNS])}`;
+
+interface State {
+  seq: string;
+  from_trace: string;
+  covered_from: Date | null;
+}
+
+interface Trace {
+  trace_id: string;
+  created: string;
+  span_count: number;
+}
+
+export interface SpanRollupsOptions {
+  /** Pause between two runs. Default 5 000. */
+  intervalMs?: number;
+  /** The longest a page waits for {@link SpanRollups.fresh}. Default 1 000. */
+  maxWaitMs?: number;
+  onError?: (error: unknown) => void;
+}
+
+export class SpanRollups {
+  private timer: NodeJS.Timeout | undefined;
+  private stopped = false;
+  private draining: Promise<void> | undefined;
+
+  constructor(
+    private readonly pool: Pool,
+    private readonly partitions: PartitionManager,
+    private readonly options: SpanRollupsOptions = {},
+  ) {}
+
+  /** The first run (the newest traces, after an upgrade), then the timer. Never rejects. */
+  async start(): Promise<void> {
+    const startedAt = Date.now();
+    let more = false;
+    try {
+      await this.addNew();
+      more = await this.addOlder();
+    } catch (error) {
+      this.options.onError?.(error);
+    }
+    if (this.stopped) return;
+    // The older traces get at most half of the time, so ingest is not starved.
+    const pause = more
+      ? Date.now() - startedAt
+      : (this.options.intervalMs ?? 5_000);
+    this.timer = setTimeout(() => void this.start(), pause);
+    this.timer.unref();
+  }
+
+  async stop(): Promise<void> {
+    this.stopped = true;
+    clearTimeout(this.timer);
+    await this.draining?.catch(() => undefined);
+  }
+
+  /**
+   * Adds the spans stored until now, waiting for that at most `maxWaitMs`. Returns the time (Unix
+   * ms) from which the rollups are complete: 0, except while older traces are still added.
+   */
+  async fresh(): Promise<number> {
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([
+      this.addNew().catch((error) => this.options.onError?.(error)),
+      new Promise((resolve) => {
+        timer = setTimeout(resolve, this.options.maxWaitMs ?? 1_000);
+      }),
+    ]);
+    clearTimeout(timer);
+    const { rows } = await this.pool.query<State>(
+      "SELECT from_trace::text AS from_trace, covered_from FROM rollup_state",
+    );
+    const state = rows[0];
+    if (state?.from_trace === "0") return 0;
+    return state?.covered_from?.getTime() ?? Date.now();
+  }
+
+  /** Steps over the queue until it is empty. Callers at the same time share one run. */
+  private addNew(): Promise<void> {
+    this.draining ??= (async () => {
+      try {
+        while (
+          !this.stopped &&
+          (await this.step((c, s) => this.newSpans(c, s)))
+        );
+      } finally {
+        this.draining = undefined;
+      }
+    })();
+    return this.draining;
+  }
+
+  /** One step over the traces stored before the rollups were. False when there are none left. */
+  private addOlder(): Promise<boolean> {
+    return this.step((c, s) => this.olderTraces(c, s));
+  }
+
+  /** One transaction under the lock; false when another instance has it. */
+  private async step(
+    work: (client: PoolClient, state: State) => Promise<boolean>,
+  ): Promise<boolean> {
+    const client = await this.pool.connect();
+    let broken: Error | undefined;
+    try {
+      await client.query("BEGIN");
+      const { rows: locks } = await client.query<{ locked: boolean }>(
+        "SELECT pg_try_advisory_xact_lock($1, $2) AS locked",
+        [ADVISORY_CLASS, ROLLUP_LOCK],
+      );
+      const more =
+        locks[0]?.locked === true &&
+        (await work(client, await this.state(client)));
+      await client.query("COMMIT");
+      return more;
+    } catch (error) {
+      await client.query("ROLLBACK").catch((e) => {
+        broken = e as Error;
+      });
+      throw error;
+    } finally {
+      client.release(broken);
+    }
+  }
+
+  private async state(client: PoolClient): Promise<State> {
+    const read = () =>
+      client.query<State>(
+        "SELECT seq::text AS seq, from_trace::text AS from_trace, covered_from FROM rollup_state",
+      );
+    const { rows } = await read();
+    if (rows[0] !== undefined) return rows[0];
+    // The first run ever. No writer is between its INSERT and its COMMIT while this has the lock,
+    // so every span up to the sequence's value is visible to the next statement.
+    await client.query("SELECT pg_advisory_xact_lock($1, $2)", [
+      ADVISORY_CLASS,
+      TRACES_LOCK,
+    ]);
+    await client.query(
+      `INSERT INTO rollup_state (id, seq, from_trace)
+       SELECT 1, CASE WHEN is_called THEN last_value ELSE 0 END, ${NONE} FROM spans_ingest_seq`,
+    );
+    return (await read()).rows[0] as State;
+  }
+
+  private async newSpans(client: PoolClient, state: State): Promise<boolean> {
+    const { rows } = await client.query<{ seq: string | null; full: boolean }>(
+      `SELECT max(seq)::text AS seq, count(*) = ${STEP_TRACES} AS full
+         FROM (SELECT seq FROM rollup_queue WHERE seq > $1::bigint ORDER BY seq LIMIT ${STEP_TRACES}) q`,
+      [state.seq],
+    );
+    const upTo = rows[0]?.seq ?? null;
+    if (upTo === null) return false;
+    const { rows: traces } = await client.query<Trace>(
+      `SELECT trace_id, min(partition_time)::text AS created, max(span_count) AS span_count
+         FROM traces
+        WHERE trace_id IN (SELECT trace_id FROM rollup_queue WHERE seq > $1::bigint AND seq <= $2::bigint)
+          AND seq >= $3::bigint
+        GROUP BY trace_id`,
+      [state.seq, upTo, state.from_trace],
+    );
+    await this.rollUp(client, traces, state.seq, upTo);
+    await client.query("DELETE FROM rollup_queue WHERE seq <= $1::bigint", [
+      upTo,
+    ]);
+    await client.query("UPDATE rollup_state SET seq = $1", [upTo]);
+    return rows[0]?.full === true;
+  }
+
+  private async olderTraces(
+    client: PoolClient,
+    state: State,
+  ): Promise<boolean> {
+    if (state.from_trace === "0") return false;
+    const { rows: traces } = await client.query<Trace & { trace_seq: string }>(
+      `SELECT trace_id, partition_time::text AS created, span_count, seq::text AS trace_seq
+         FROM traces WHERE seq < $1::bigint ORDER BY seq DESC LIMIT ${STEP_TRACES}`,
+      [state.from_trace],
+    );
+    // No trace has spans up to -1: all of them are added.
+    await this.rollUp(client, traces, "-1", state.seq);
+    const last = traces.length === STEP_TRACES ? traces.at(-1) : undefined;
+    await client.query(
+      "UPDATE rollup_state SET from_trace = $1, covered_from = $2",
+      [last?.trace_seq ?? "0", last?.created ?? null],
+    );
+    return last !== undefined;
+  }
+
+  private async rollUp(
+    client: PoolClient,
+    traces: readonly Trace[],
+    before: string,
+    upTo: string,
+  ): Promise<void> {
+    if (traces.length === 0) return;
+    // The statement joins its own intermediate results, whose sizes the planner cannot know: a
+    // nested loop over them would be quadratic. The one it needs (LATERAL) is still used.
+    await client.query("SET LOCAL enable_nestloop = off");
+    await client.query("SET LOCAL enable_mergejoin = off");
+    await client.query("SET LOCAL jit = off");
+    await client.query("SET LOCAL work_mem = '16MB'");
+    const oldest = new Date(this.partitions.acceptedDays().first * DAY_MS);
+    let part: Trace[] = [];
+    let spans = 0;
+    const run = () =>
+      client.query(ROLL_UP, [
+        part.map((t) => t.trace_id),
+        part.map((t) => t.created),
+        before,
+        upTo,
+        oldest,
+      ]);
+    for (const trace of traces) {
+      if (part.length > 0 && spans + trace.span_count > STATEMENT_SPANS) {
+        await run();
+        part = [];
+        spans = 0;
+      }
+      part.push(trace);
+      spans += trace.span_count;
+    }
+    await run();
+  }
+}

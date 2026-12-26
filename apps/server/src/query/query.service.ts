@@ -68,9 +68,8 @@ import {
   addHistograms,
   emptyHistogram,
   estimateQuantile,
-  HISTOGRAM_BUCKETS,
-  HISTOGRAM_UPPER_BOUNDS_MS,
 } from "../storage/histogram.js";
+import { SpanRollups } from "../storage/span-rollups.js";
 import { STORAGE_POOL } from "../storage/storage.module.js";
 import { droppedSpansOf } from "./dropped-spans.js";
 import {
@@ -97,7 +96,13 @@ import {
   withPreviousMap,
 } from "./previous-window.js";
 import { queriesSql } from "./queries-sql.js";
-import { classRollups, routeRollups } from "./rollup-sql.js";
+import {
+  type CallRollupRow,
+  callRollups,
+  classOwnTimes,
+  classRollups,
+  routeRollups,
+} from "./rollup-sql.js";
 import {
   bucketsOf,
   compareRows,
@@ -114,7 +119,7 @@ import {
   scopeWhere,
   UNSET_ENVIRONMENT,
 } from "./scope.js";
-import { TARGET_KEYS, targetOf } from "./targets.js";
+import { targetOf } from "./targets.js";
 import {
   bucketMsFor,
   DAY_MS,
@@ -133,11 +138,6 @@ const OVERFLOW_ID = "other:overflow";
 /** Targets in one dependencies response; those with the least total time are left out. */
 export const MAX_DEPENDENCIES = 200;
 
-/**
- * Spans a long range reads at most for the views built from stored spans (dependencies, map,
- * queries, own time of classes): the newest this many. A range with more answers `truncated`.
- */
-export const MAX_SPANS_READ = 200_000;
 /**
  * Spans one trace list page reads for `timeByKind`, by the traces' stored `span_count`; a row
  * that does not fit has no split, so large traces cannot hold a connection long.
@@ -195,30 +195,6 @@ class Params {
     this.values.push(value);
     return `$${this.values.length}`;
   };
-}
-
-/** `count(*) FILTER` columns h0..h29: the latency histogram of `column` (nanoseconds). */
-function histogramColumns(column: string): string {
-  const ms = `(${column}::float8 / 1e6)`;
-  const out: string[] = [];
-  for (let i = 0; i < HISTOGRAM_BUCKETS; i++) {
-    const lo = i === 0 ? undefined : HISTOGRAM_UPPER_BOUNDS_MS[i - 1];
-    const hi =
-      i === HISTOGRAM_BUCKETS - 1 ? undefined : HISTOGRAM_UPPER_BOUNDS_MS[i];
-    const conditions: string[] = [];
-    if (lo !== undefined) conditions.push(`${ms} > ${lo}`);
-    if (hi !== undefined) conditions.push(`${ms} <= ${hi}`);
-    out.push(
-      `count(*) FILTER (WHERE ${conditions.join(" AND ")})::int AS h${i}`,
-    );
-  }
-  return out.join(", ");
-}
-
-function histogramOf(row: Record<string, unknown>): number[] {
-  const hist = emptyHistogram();
-  for (let i = 0; i < HISTOGRAM_BUCKETS; i++) hist[i] = Number(row[`h${i}`]);
-  return hist;
 }
 
 const T_CURSOR = /^t([0-9a-z]{1,13})$/;
@@ -395,6 +371,7 @@ export class QueryService {
     @Inject(STORAGE_POOL) private readonly pool: pg.Pool,
     @Inject(SERVER_CONFIG) private readonly config: ServerConfig,
     @Inject(QUERY_OPTIONS) private readonly options: ResolvedQueryOptions,
+    @Inject(SpanRollups) private readonly rollups: SpanRollups,
   ) {}
 
   private async rows<T>(
@@ -893,6 +870,7 @@ export class QueryService {
    * Error spans of the window grouped by (type, normalised message, route); the newest 5,000 are
    * read (20,000 for a window over 60 minutes, `truncated` when that cap is reached). The 7 days before the window (newest 20,000) give the groups their history: first seen
    * ever, state, releases (P15-02); when that cap is hit, the history starts at the oldest row read.
+   * `history: false` leaves it out (the Overview uses the groups' counts only).
    */
   async errorGroups(
     windowMinutes: number,
@@ -900,6 +878,7 @@ export class QueryService {
     now: number = Date.now(),
     triage: TriageFilter = undefined,
     filters?: Values,
+    { history = true }: { history?: boolean } = {},
   ): Promise<ErrorGroupsResponse> {
     const empty = groupErrors([], windowMinutes, now);
     const windowCap = windowMinutes > 60 ? LONG_WINDOW_ROW_CAP : WINDOW_ROW_CAP;
@@ -918,13 +897,15 @@ export class QueryService {
         windowCap,
         { until: new Date(now + 1), attributes },
       ),
-      this.errorOccurrences(
-        new Date(historyStart),
-        new Date(empty.fromUnixMs),
-        scope,
-        HISTORY_ROW_CAP,
-        { attributes },
-      ),
+      history
+        ? this.errorOccurrences(
+            new Date(historyStart),
+            new Date(empty.fromUnixMs),
+            scope,
+            HISTORY_ROW_CAP,
+            { attributes },
+          )
+        : [],
       loadTriaged(this.pool, scope),
     ]);
     // Newest first (by start): a full page means older rows were left out.
@@ -1027,11 +1008,12 @@ export class QueryService {
     }
     const dir = options.ascending === true ? "ASC" : "DESC";
     const rows = await this.rows<OccurrenceRow>(
-      `SELECT ${OCCURRENCE_COLUMNS}
-         FROM spans s LEFT JOIN traces t ON t.trace_id = s.trace_id
-        WHERE ${where.join(" AND ")}
-        ORDER BY s.start_time ${dir}, s.trace_id ${dir}, s.span_id ${dir}
-        LIMIT ${limit}`,
+      occurrencesSql(
+        `${options.attributes === undefined ? "" : "JOIN traces t ON t.trace_id = s.trace_id"}
+          WHERE ${where.join(" AND ")}`,
+        `s.start_time ${dir}, s.trace_id ${dir}, s.span_id ${dir}`,
+        limit,
+      ),
       params.values,
     );
     return rows.map(occurrenceOf);
@@ -1050,12 +1032,12 @@ export class QueryService {
     limit: number,
   ): Promise<(ErrorOccurrence & { ingestSeq: string })[]> {
     const rows = await this.rows<OccurrenceRow & { ingest_seq: string }>(
-      `SELECT ${OCCURRENCE_COLUMNS}, s.ingest_seq::text AS ingest_seq
-         FROM spans s LEFT JOIN traces t ON t.trace_id = s.trace_id
-        WHERE ${occurrenceSql("s")}
-          AND s.ingest_seq > $1::bigint AND s.ingest_seq <= $2::bigint
-        ORDER BY s.ingest_seq
-        LIMIT ${Math.max(1, Math.floor(limit))}`,
+      occurrencesSql(
+        `WHERE ${occurrenceSql("s")}
+           AND s.ingest_seq > $1::bigint AND s.ingest_seq <= $2::bigint`,
+        "s.ingest_seq",
+        Math.max(1, Math.floor(limit)),
+      ),
       [after, upTo],
     );
     return rows.map((r) => ({ ...occurrenceOf(r), ingestSeq: r.ingest_seq }));
@@ -1421,8 +1403,13 @@ export class QueryService {
     fromMs: number,
     scope: Scope,
   ): Promise<boolean> {
+    const previousFromMs = fromMs - windowMinutes * MINUTE_MS;
     const since = await this.statisticsSince(scope);
-    return since !== undefined && since <= fromMs - windowMinutes * MINUTE_MS;
+    return (
+      since !== undefined &&
+      since <= previousFromMs &&
+      (await this.rollups.fresh()) <= previousFromMs
+    );
   }
 
   /** `classes` with the previous window (the same query for the window before), or why not. */
@@ -1493,65 +1480,13 @@ export class QueryService {
       scope,
     });
 
-    // Own time per call, from the stored method spans started in the window: both ends, on the
-    // current side as on the previous one, so a later call cannot move an earlier window (audit).
-    const own = new Map<string, Map<string, number>>();
-    let ownTimeTruncated = false;
-    if (rows.length > 0) {
-      const p = new Params();
-      const spanWhere = [
-        "s.class_name IS NOT NULL",
-        `s.start_time >= ${p.add(new Date(w.fromMs))}`,
-        `s.start_time < ${p.add(new Date(now + 1))}`,
-      ];
-      spanWhere.push(...scopeSql(scope, p.add, "s"));
-      const skewFrom = p.add(new Date(w.fromMs - SKEW_MS));
-      const ownRows = await this.rows<{
-        class_name: string;
-        method_name: string;
-        own_avg_ms: number;
-        truncated: boolean;
-      }>(
-        // One pass (the window's method spans once, their children summed once per parent). A
-        // child may start before its parent (another host's clock): children are bounded by the
-        // window start less a minute of skew, which still lets Postgres skip older partitions.
-        // At most the newest MAX_SPANS_READ method spans (one more, to tell a full range from a
-        // truncated one); a long range reads the newest of its spans only (D-107).
-        `WITH capped AS MATERIALIZED (
-           SELECT s.trace_id, s.span_id, s.class_name, s.method_name, s.duration_ns, s.start_time
-             FROM spans s
-            WHERE ${spanWhere.join(" AND ")}
-            ORDER BY s.start_time DESC
-            LIMIT ${MAX_SPANS_READ + 1}
-         ), win AS (
-           SELECT trace_id, span_id, class_name, method_name, duration_ns
-             FROM (SELECT * FROM capped ORDER BY start_time DESC LIMIT ${MAX_SPANS_READ}) k
-         ), kids AS (
-           SELECT c.trace_id, c.parent_span_id, sum(c.duration_ns) AS child_ns
-             FROM spans c
-            WHERE c.trace_id IN (SELECT trace_id FROM win)
-              AND c.parent_span_id IS NOT NULL
-              AND c.start_time >= ${skewFrom}
-            GROUP BY c.trace_id, c.parent_span_id
-         )
-         SELECT s.class_name, s.method_name,
-                avg(greatest(0, s.duration_ns - coalesce(ch.child_ns, 0)))::float8 / 1e6 AS own_avg_ms,
-                (SELECT count(*) FROM capped) > ${MAX_SPANS_READ} AS truncated
-           FROM win s
-           LEFT JOIN kids ch ON ch.trace_id = s.trace_id AND ch.parent_span_id = s.span_id
-          GROUP BY s.class_name, s.method_name`,
-        p.values,
-      );
-      for (const r of ownRows) {
-        if (r.truncated) ownTimeTruncated = true;
-        let byMethod = own.get(r.class_name);
-        if (byMethod === undefined) {
-          byMethod = new Map();
-          own.set(r.class_name, byMethod);
-        }
-        byMethod.set(r.method_name, Number(r.own_avg_ms));
-      }
-    }
+    // Own time per call, by the minute the method spans started in (D-136).
+    const coveredFromMs = await this.rollups.fresh();
+    const own = await classOwnTimes(this.pool, {
+      fromMs: w.fromMs,
+      toMs: w.last * MINUTE_MS,
+      scope,
+    });
 
     interface MethodAcc {
       calls: number;
@@ -1651,7 +1586,7 @@ export class QueryService {
       windowMinutes,
       fromUnixMs: w.fromMs,
       toUnixMs: now,
-      ...(ownTimeTruncated ? { ownTimeTruncated } : {}),
+      ...(coveredFromMs > w.fromMs ? { ownTimeTruncated: true } : {}),
       methodsEnabled: methodsState !== "off",
       methodsState,
       classes,
@@ -1719,7 +1654,7 @@ export class QueryService {
 
   /**
    * Outbound targets (the map's rule: client and producer spans that do not call into another
-   * service) with totals and a per-bucket series, from the stored spans.
+   * service) with totals and a per-bucket series, by the minute the call started in (D-136).
    */
   async dependencies(
     windowMinutes: number,
@@ -1729,50 +1664,14 @@ export class QueryService {
     const bucketMs = bucketMsFor(windowMinutes);
     const count = Math.ceil((windowMinutes * MINUTE_MS) / bucketMs);
     const first = Math.floor(now / bucketMs) - count + 1;
-    const from = new Date(first * bucketMs);
-    // Exclusive end: a span at `now + 0.4 ms` is not in this window (D-107).
-    const to = new Date(now + 1);
-    const t = new Params();
-    const fromParam = t.add(from);
-    const toParam = t.add(to);
-    const where = [
-      "s.kind IN ('client', 'producer')",
-      `s.start_time >= ${fromParam}`,
-      `s.start_time < ${toParam}`,
-      `NOT EXISTS (SELECT 1 FROM spans c
-                   WHERE c.trace_id = s.trace_id AND c.parent_span_id = s.span_id
-                     AND c.kind IN ('server', 'consumer') AND c.service_name <> s.service_name
-                     AND c.start_time >= ${fromParam}::timestamptz - interval '${SKEW_MS / 1000} seconds'
-                     AND c.start_time < ${toParam}::timestamptz + interval '${SKEW_MS / 1000} seconds')`,
-    ];
-    where.push(...scopeSql(scope, t.add, "s"));
-    const attributes = TARGET_KEYS.map((key) =>
-      key === "url.full"
-        ? `'url.full', to_jsonb(substring(s.attributes->>'url.full' from '^[A-Za-z][A-Za-z0-9+.-]*://[^/?#]*'))`
-        : `'${key}', s.attributes->'${key}'`,
-    ).join(", ");
-    const rows = await this.rows<Record<string, unknown>>(
-      `WITH capped AS MATERIALIZED (
-         SELECT s.start_time, s.trace_id, s.status_code, s.duration_ns, s.attributes
-           FROM spans s
-          WHERE ${where.join(" AND ")}
-          ORDER BY s.start_time DESC
-          LIMIT ${MAX_SPANS_READ + 1}
-       )
-       SELECT floor(extract(epoch FROM s.start_time) * 1000 / ${bucketMs})::bigint AS b,
-              jsonb_strip_nulls(jsonb_build_object(${attributes})) AS a,
-              count(*)::int AS calls,
-              count(*) FILTER (WHERE s.status_code = 'error')::int AS errors,
-              sum(s.duration_ns)::text AS sum_ns,
-              max(s.duration_ns)::text AS max_ns,
-              (array_agg(s.trace_id ORDER BY s.duration_ns DESC))[1] AS example,
-              ${histogramColumns("s.duration_ns")},
-              (SELECT count(*) FROM capped) > ${MAX_SPANS_READ} AS truncated
-         FROM (SELECT * FROM capped ORDER BY start_time DESC LIMIT ${MAX_SPANS_READ}) s
-        GROUP BY b, a`,
-      t.values,
-    );
-    const truncated = rows.some((r) => r.truncated === true);
+    const fromMs = first * bucketMs;
+    const coveredFromMs = await this.rollups.fresh();
+    const rows = await callRollups(this.pool, {
+      fromMs,
+      toMs: Math.floor(now / MINUTE_MS) * MINUTE_MS,
+      bucketMs,
+      scope,
+    });
 
     interface Part {
       calls: number;
@@ -1788,7 +1687,7 @@ export class QueryService {
     }
     const targets = new Map<string, Acc>();
     for (const r of rows) {
-      const node = targetOf(r.a as Record<string, unknown>);
+      const node = targetOf(r.target);
       let acc = targets.get(node.id);
       if (acc === undefined) {
         acc = {
@@ -1807,22 +1706,19 @@ export class QueryService {
         };
         targets.set(node.id, acc);
       }
-      const calls = Number(r.calls);
-      const maxMs = msOf(String(r.max_ns));
-      const hist = histogramOf(r);
-      acc.calls += calls;
-      acc.errors += Number(r.errors);
-      acc.totalMs += msOf(String(r.sum_ns));
-      if (maxMs > acc.maxMs) {
-        acc.maxMs = maxMs;
-        acc.example = typeof r.example === "string" ? r.example : undefined;
+      acc.calls += r.calls;
+      acc.errors += r.errors;
+      acc.totalMs += r.totalMs;
+      if (r.maxMs > acc.maxMs) {
+        acc.maxMs = r.maxMs;
+        acc.example = r.example;
       }
-      addHistograms(acc.hist, hist);
-      const bucket = acc.perBucket[Number(r.b) - first];
+      addHistograms(acc.hist, r.hist);
+      const bucket = acc.perBucket[(r.bucketMs - fromMs) / bucketMs];
       if (bucket !== undefined) {
-        bucket.calls += calls;
-        bucket.maxMs = Math.max(bucket.maxMs, maxMs);
-        addHistograms(bucket.hist, hist);
+        bucket.calls += r.calls;
+        bucket.maxMs = Math.max(bucket.maxMs, r.maxMs);
+        addHistograms(bucket.hist, r.hist);
       }
     }
     const dependencies: DependencyStats[] = [...targets.values()]
@@ -1854,10 +1750,10 @@ export class QueryService {
       });
     return {
       windowMinutes,
-      fromUnixMs: first * bucketMs,
+      fromUnixMs: fromMs,
       toUnixMs: now,
       bucketMs,
-      ...(truncated ? { truncated } : {}),
+      ...(coveredFromMs > fromMs ? { truncated: true } : {}),
       dependencies,
     };
   }
@@ -1938,94 +1834,18 @@ export class QueryService {
     now: number = Date.now(),
   ): Promise<AppMapResponse> {
     const w = windowOf(windowMinutes, now);
-    const from = new Date(w.fromMs);
-    // Exclusive end: a span at `now + 0.4 ms` is not in this window (D-107).
-    const to = new Date(now + 1);
-
-    // External targets: client and producer spans that do not call into another service.
-    const t = new Params();
-    const fromParam = t.add(from);
-    const toParam = t.add(to);
-    const targetWhere = [
-      "s.kind IN ('client', 'producer')",
-      `s.start_time >= ${fromParam}`,
-      `s.start_time < ${toParam}`,
-      `NOT EXISTS (SELECT 1 FROM spans c
-                   WHERE c.trace_id = s.trace_id AND c.parent_span_id = s.span_id
-                     AND c.kind IN ('server', 'consumer') AND c.service_name <> s.service_name
-                     AND c.start_time >= ${fromParam}::timestamptz - interval '${SKEW_MS / 1000} seconds'
-                     AND c.start_time < ${toParam}::timestamptz + interval '${SKEW_MS / 1000} seconds')`,
-    ];
-    targetWhere.push(...scopeSql(scope, t.add, "s"));
-    const attributes = TARGET_KEYS.map((key) =>
-      key === "url.full"
-        ? `'url.full', to_jsonb(substring(s.attributes->>'url.full' from '^[A-Za-z][A-Za-z0-9+.-]*://[^/?#]*'))`
-        : `'${key}', s.attributes->'${key}'`,
-    ).join(", ");
-    const targetRows = await this.rows<Record<string, unknown>>(
-      `WITH capped AS MATERIALIZED (
-         SELECT s.start_time, s.service_name, s.status_code, s.duration_ns, s.attributes
-           FROM spans s
-          WHERE ${targetWhere.join(" AND ")}
-          ORDER BY s.start_time DESC
-          LIMIT ${MAX_SPANS_READ + 1}
-       )
-       SELECT s.service_name, jsonb_strip_nulls(jsonb_build_object(${attributes})) AS a,
-              count(*)::int AS calls,
-              count(*) FILTER (WHERE s.status_code = 'error')::int AS errors,
-              max(s.duration_ns)::text AS max_ns,
-              ${histogramColumns("s.duration_ns")},
-              (SELECT count(*) FROM capped) > ${MAX_SPANS_READ} AS truncated
-         FROM (SELECT * FROM capped ORDER BY start_time DESC LIMIT ${MAX_SPANS_READ}) s
-        GROUP BY s.service_name, a`,
-      t.values,
-    );
-
-    // Service to service: a client or producer span whose child server or consumer span is in
-    // another service.
-    const e = new Params();
-    const eFrom = e.add(from);
-    const eTo = e.add(to);
-    const edgeWhere = [
-      "p.kind IN ('client', 'producer')",
-      "c.kind IN ('server', 'consumer')",
-      "c.service_name <> p.service_name",
-      `p.start_time >= ${eFrom}`,
-      `p.start_time < ${eTo}`,
-      `c.start_time >= ${eFrom}::timestamptz - interval '${SKEW_MS / 1000} seconds'`,
-      `c.start_time < ${eTo}::timestamptz + interval '${SKEW_MS / 1000} seconds'`,
-    ];
-    // An edge belongs to the scope when either end does.
-    const callerIn = scopeSql(scope, e.add, "p");
-    if (callerIn.length > 0) {
-      const calleeIn = scopeSql(scope, e.add, "c");
-      edgeWhere.push(
-        `((${callerIn.join(" AND ")}) OR (${calleeIn.join(" AND ")}))`,
-      );
-    }
-    const edgeRows = await this.rows<Record<string, unknown>>(
-      `WITH capped AS MATERIALIZED (
-         SELECT p.start_time, p.service_name AS from_service, c.service_name AS to_service,
-                p.status_code, p.duration_ns
-           FROM spans p
-           JOIN spans c ON c.trace_id = p.trace_id AND c.parent_span_id = p.span_id
-          WHERE ${edgeWhere.join(" AND ")}
-          ORDER BY p.start_time DESC
-          LIMIT ${MAX_SPANS_READ + 1}
-       )
-       SELECT p.from_service, p.to_service,
-              count(*)::int AS calls,
-              count(*) FILTER (WHERE p.status_code = 'error')::int AS errors,
-              max(p.duration_ns)::text AS max_ns,
-              ${histogramColumns("p.duration_ns")},
-              (SELECT count(*) FROM capped) > ${MAX_SPANS_READ} AS truncated
-         FROM (SELECT * FROM capped ORDER BY start_time DESC LIMIT ${MAX_SPANS_READ}) p
-        GROUP BY p.from_service, p.to_service`,
-      e.values,
-    );
-    const truncated =
-      targetRows.some((r) => r.truncated === true) ||
-      edgeRows.some((r) => r.truncated === true);
+    const coveredFromMs = await this.rollups.fresh();
+    // Targets: client and producer spans that do not call into another service. The others are
+    // calls from service to service.
+    const calls = await callRollups(this.pool, {
+      fromMs: w.fromMs,
+      toMs: w.last * MINUTE_MS,
+      bucketMs: 0,
+      scope,
+      services: true,
+    });
+    const targetRows = calls.filter((r) => r.toService === null);
+    const edgeRows = calls.filter((r) => r.toService !== null);
 
     // Service nodes: services seen in the window, plus both ends of every edge.
     // From `service_environments` (D-101): the same rows as `services`, kept per environment.
@@ -2039,10 +1859,9 @@ export class QueryService {
       s.values,
     );
     const serviceNames = new Set(seen.map((r) => r.name));
-    for (const r of targetRows) serviceNames.add(String(r.service_name));
-    for (const r of edgeRows) {
-      serviceNames.add(String(r.from_service));
-      serviceNames.add(String(r.to_service));
+    for (const r of calls) {
+      serviceNames.add(r.service);
+      if (r.toService !== null) serviceNames.add(r.toService);
     }
     const serviceId = (name: string) => `service:${name}`;
 
@@ -2059,22 +1878,22 @@ export class QueryService {
       into: Map<string, Acc>,
       key: string,
       init: () => Acc,
-      row: Record<string, unknown>,
+      row: CallRollupRow,
     ) => {
       let acc = into.get(key);
       if (acc === undefined) {
         acc = init();
         into.set(key, acc);
       }
-      acc.calls += Number(row.calls);
-      acc.errors += Number(row.errors);
-      acc.maxMs = Math.max(acc.maxMs, msOf(String(row.max_ns)));
-      addHistograms(acc.hist, histogramOf(row));
+      acc.calls += row.calls;
+      acc.errors += row.errors;
+      acc.maxMs = Math.max(acc.maxMs, row.maxMs);
+      addHistograms(acc.hist, row.hist);
     };
     const targets = new Map<string, Acc>();
     for (const r of targetRows) {
-      const node = targetOf(r.a as Record<string, unknown>);
-      const from = serviceId(String(r.service_name));
+      const node = targetOf(r.target);
+      const from = serviceId(r.service);
       accumulate(
         targets,
         `${from}\u0000${node.id}`,
@@ -2142,16 +1961,13 @@ export class QueryService {
       });
     }
     for (const r of edgeRows) {
-      const hist = histogramOf(r);
-      const calls = Number(r.calls);
-      const maxMs = msOf(String(r.max_ns));
       edges.push({
-        from: serviceId(String(r.from_service)),
-        to: serviceId(String(r.to_service)),
-        calls,
-        errors: Number(r.errors),
-        p50Ms: estimateQuantile(hist, calls, 0.5, maxMs),
-        p95Ms: estimateQuantile(hist, calls, 0.95, maxMs),
+        from: serviceId(r.service),
+        to: serviceId(String(r.toService)),
+        calls: r.calls,
+        errors: r.errors,
+        p50Ms: estimateQuantile(r.hist, r.calls, 0.5, r.maxMs),
+        p95Ms: estimateQuantile(r.hist, r.calls, 0.95, r.maxMs),
       });
     }
     edges.sort(
@@ -2171,7 +1987,7 @@ export class QueryService {
       windowMinutes,
       fromUnixMs: w.fromMs,
       toUnixMs: now,
-      ...(truncated ? { truncated } : {}),
+      ...(coveredFromMs > w.fromMs ? { truncated: true } : {}),
       nodes: [...serviceNodes, ...targetNodes],
       edges,
     };
@@ -2203,11 +2019,31 @@ type OccurrenceRow = ErrorRow & {
   start_text: string;
 };
 
-const OCCURRENCE_COLUMNS = `s.trace_id, s.span_id, s.name, s.kind, s.status_message, s.events,
+/**
+ * The first `limit` error spans (`spans s`, then `rest`) in `order`, with their traces' roots. The
+ * traces are looked up once the page is known: joined first, every stored trace was read and
+ * hashed for it. The stack traces stay in the database: nothing that reads occurrences uses them.
+ */
+function occurrencesSql(rest: string, order: string, limit: number): string {
+  return `WITH page AS MATERIALIZED (
+         SELECT s.trace_id, s.span_id, s.name, s.kind, s.status_message, s.events, s.start_ns, s.end_ns,
+                s.start_time, s.http_route, s.http_method, s.http_status, s.service_name, s.environment, s.ingest_seq
+           FROM spans s ${rest}
+          ORDER BY ${order} LIMIT ${limit}
+       )
+       SELECT s.trace_id, s.span_id, s.name, s.kind, s.status_message,
+              (SELECT coalesce(jsonb_agg(e #- '{attributes,exception.stacktrace}' ORDER BY i), '[]')
+                 FROM jsonb_array_elements(s.events) WITH ORDINALITY AS x (e, i)) AS events,
               s.start_ns::text AS start_ns, s.end_ns::text AS end_ns, s.start_time::text AS start_text,
               s.http_route, s.http_method, s.http_status, s.service_name, s.environment,
+              s.ingest_seq::text AS ingest_seq,
               t.http_route AS root_route, t.http_method AS root_method, t.http_status AS root_status,
-              t.release AS root_release`;
+              t.release AS root_release
+         FROM page s
+         LEFT JOIN (SELECT trace_id, http_route, http_method, http_status, release FROM traces
+                     WHERE trace_id = ANY (ARRAY(SELECT DISTINCT trace_id FROM page))) t ON t.trace_id = s.trace_id
+        ORDER BY ${order}`;
+}
 
 function occurrenceOf(r: OccurrenceRow): ErrorOccurrence {
   const hasRoot =
