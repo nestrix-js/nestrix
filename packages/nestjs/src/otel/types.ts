@@ -71,6 +71,11 @@ export interface TelemetryConfig {
    * exported span before `redact`. A throw drops the span and counts the failure.
    */
   readonly scrub?: ((span: RedactableSpan) => void) | undefined;
+  /**
+   * Whether `scrub` can change an attribute of this name. When set, a span it cannot change is
+   * exported without a copy, unless there is a `redact` hook.
+   */
+  readonly scrubs?: ((name: string) => boolean) | undefined;
   /** Upper bound for `shutdown()`. Default 5000. */
   readonly shutdownTimeoutMillis?: number | undefined;
   /**

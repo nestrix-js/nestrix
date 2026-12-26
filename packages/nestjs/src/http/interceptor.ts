@@ -29,6 +29,7 @@ import {
   exceptionType,
   recordExceptionEvent,
 } from "../errors/exception.js";
+import { flatString } from "../flat-string.js";
 import { interceptRpc } from "../microservices/server.js";
 import type { ResolvedOptions } from "../resolve-options.js";
 import { NESTRIX_OPTIONS } from "../tokens.js";
@@ -93,7 +94,7 @@ export class NestrixInterceptor implements NestInterceptor {
           if (className && handlerName) {
             state.span.setAttribute(
               ATTR_CODE_FUNCTION_NAME,
-              `${className}.${handlerName}`,
+              flatString(`${className}.${handlerName}`),
             );
           }
         }

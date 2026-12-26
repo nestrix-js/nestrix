@@ -68,7 +68,7 @@ import {
   type PgPoolConfig,
   wrapPoolConnect,
 } from "./pg-pool.js";
-import { sanitizeSql, sqlOperation, sqlTarget } from "./sql.js";
+import { describeSql } from "./sql.js";
 
 type Fn = (this: unknown, ...args: unknown[]) => unknown;
 
@@ -149,7 +149,7 @@ function countFailure(where: string, error: unknown): void {
 
 interface Token {
   readonly parent: Context;
-  /** Epoch milliseconds of the `pool.query()` call, for a span of a call that never reached a client. */
+  /** `performance.now()` at the `pool.query()` call, for a span of a call that never reached a client. */
   readonly startedAt: number;
   consumed: boolean;
 }
@@ -186,14 +186,10 @@ function textOf(config: unknown): unknown {
 }
 
 function pgCall(config: unknown, target: unknown): DbCall {
-  const text = sanitizeSql(textOf(config), "postgresql");
-  const operation = sqlOperation(text);
   const t = (target ?? {}) as Record<string, unknown>;
   return {
     system: "postgresql",
-    text,
-    operation,
-    target: sqlTarget(text, operation),
+    ...describeSql(textOf(config), "postgresql"),
     namespace: toText(t.database),
     address: toText(t.host),
     port: toPort(t.port),
@@ -242,13 +238,10 @@ function settleThen(
   cb: Fn,
   caller: Context,
 ): Fn {
-  return mirror(
-    function (this: unknown, ...args: unknown[]) {
-      settle(args[0]);
-      return context.with(caller, cb, this, ...args);
-    } as Fn,
-    cb,
-  );
+  return function (this: unknown, ...args: unknown[]) {
+    settle(args[0]);
+    return context.with(caller, cb, this, ...args);
+  };
 }
 
 /**
@@ -491,7 +484,7 @@ function planPoolQuery(pool: unknown, args: unknown[]): Plan | undefined {
         : Object.create(text);
   const token: Token = {
     parent: context.active(),
-    startedAt: nowMillis(),
+    startedAt: performance.now(),
     consumed: false,
   };
   tokens.set(config, token);
@@ -515,7 +508,7 @@ function planPoolQuery(pool: unknown, args: unknown[]): Plan | undefined {
       const span = startDbSpan(
         pgCall(config, options),
         token.parent,
-        token.startedAt,
+        performance.timeOrigin + token.startedAt,
       );
       endDbSpan(span, error, nowMillis());
     } catch (e) {

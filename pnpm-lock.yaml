@@ -289,6 +289,9 @@ importers:
       express-esm:
         specifier: workspace:*
         version: link:../examples/express-esm
+      pg:
+        specifier: ^8.23.1
+        version: 8.23.1
       reflect-metadata:
         specifier: ^0.2.2
         version: 0.2.2
