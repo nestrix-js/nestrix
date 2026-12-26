@@ -63,7 +63,7 @@ Two routes answer without a login or an API key, are never redirected to `/login
 | `GET /livez` | `200 {"status":"ok"}` while the process serves HTTP. Does not look at the database. |
 | `GET /readyz` | `200 {"status":"ok"}` when `SELECT 1` succeeds within 2 seconds, every migration file is recorded as applied and a partition exists for today in every table. Otherwise `503 {"status":"unavailable","reason":"…"}` with `database` (unreachable, refused or too slow), `migrations` or `partitions`; and `503` with `shutting-down` from the moment shutdown begins, so an orchestrator stops sending traffic first. |
 
-Stopping PostgreSQL turns `/readyz` to 503 on the next probe and back to 200 within a probe or two after it returns (a pooled connection that died with the database is discarded first); `/livez` stays 200. The database check uses the server's own connection pool, so a pool held by ingest for more than 2 seconds also reads as not ready. Concurrent probes share one check.
+Stopping PostgreSQL turns `/readyz` to 503 on the next probe and back to 200 within a probe or two after it returns (a pooled connection that died with the database is discarded first); `/livez` stays 200. The database check has a connection of its own, so neither a busy ingest nor slow dashboard pages read as not ready. Concurrent probes share one check.
 
 Docker Compose (the image already has this check; the form is for another image or for tuning):
 
@@ -172,11 +172,12 @@ Read once from the environment at start and validated. A bad value exits with on
 | `NESTRIX_INDEXED_ATTRIBUTES` | unset (nothing indexed) | Comma-separated span attribute keys (`tenant.id,app.client_id`), at most 16, each a letter then letters, digits, `_`, `.` or `-`. Their values are stored per trace at ingest and can then filter the trace list, the timeline, the errors and the error groups with `attr.<key>=<value>` (dashboard, query API, MCP tools). A key not listed is a `400`. Only spans ingested while a key is listed are indexed: adding a key later does not backfill. An invalid entry is a configuration error. See "Attribute filters". |
 | `NESTRIX_MAX_SPANS_PER_TRACE` | `50000` | Whole number, 1 000 to 10 000 000. Spans stored per trace; see "Span limit per trace". |
 | `NESTRIX_INGEST_MEMORY_BUDGET_MB` | unset (320) | Whole number, 32 to 1024, in MiB (1 MiB = 1 048 576 bytes). Memory for ingest requests in flight, whole server. Below 320 the per-request limits shrink in proportion, so one request at every limit still fits: 20 MiB body, 100 000 spans, 400 000 messages and 1 200 000 JSON values at 320 become 2 MiB, 10 000, 40 000 and 120 000 at 32. Above 320 they stay at the default and more requests are in flight at once. Size the container from it: see "Memory budget" under "Ingest". The effective limits are logged at start when it is set. |
+| `NESTRIX_QUERY_TIMEOUT_MS` | `30000` | 1000 to 600000. The longest one of the dashboard's database statements may run; the page then answers `503` `query_timeout`. See "Database connections" below. |
 | `NESTRIX_MAX_CONNECTIONS` | `1024` | Whole number, 1 to 1 000 000. Node's `server.maxConnections`. |
 | `NESTRIX_WEBHOOK_ALLOWED_HOSTS` | empty | Comma-separated host names or IP addresses (no scheme, port or path) that alert webhooks may reach although they resolve to private addresses. |
 | `NESTRIX_PUBLIC_URL` | unset | `http://` or `https://` address of the dashboard, without credentials, query or fragment. Put in alert notifications as a link. |
 
-Not configurable by environment: the ingest rate limit, the ingest limits below other than through `NESTRIX_INGEST_MEMORY_BUDGET_MB`, and the HTTP timeouts (`requestTimeout` 60 s, `headersTimeout` 20 s).
+Not configurable by environment: the ingest rate limit, the ingest limits below other than through `NESTRIX_INGEST_MEMORY_BUDGET_MB`, and the HTTP timeouts (`requestTimeout` 60 s, `headersTimeout` 10 s, both checked every 2 s).
 
 ## Environments
 
@@ -383,9 +384,20 @@ One job that fans out can put millions of spans in a single trace. The server st
 
 Route counts, error rates, SLOs and alert rules come from per-minute rollups written at ingest from the stored server spans. An app where Nestrix owns the sampler writes `nestrix.sampling.probability` on every local root it exports (the sample rate, or `1` for a request it kept because it failed or was slow), and the server counts such a request as `1 / probability` requests, rounded per span to a whole number without bias. So at `sampleRate: 0.1`, 1,000 requests count about 1,000 (the standard deviation of the estimate is about `sqrt(n * (1 - p) / p)` requests: about 95 for 1,000 requests at 0.1), failed requests count exactly, and an alert's `minRequests` sees the real traffic. A span without the attribute (your own SDK's sampler, another SDK, or a request whose sampling an upstream service decided) counts once, and the dashboard's note that statistics reflect the services' sampling still applies. Class statistics are not weighted.
 
+## Database connections
+
+One replica opens up to 15 connections: 10 for ingest, sign-in, alerts and other writes and background work, 4 for the dashboard's pages (and the API and MCP reads behind them), and 1 for `/readyz`.
+
+The 4 are limited so that reading can never take ingest's connections or the database's memory:
+
+- A statement that runs past `NESTRIX_QUERY_TIMEOUT_MS` (30 s) is cancelled and the page gets `503` with the code `query_timeout`, as it does when no connection became free in that time. A statement keeps running up to then when the browser has already left.
+- They use no parallel workers, so one statement uses one `work_mem` per sort or hash, not one per worker.
+
+Every connection sets `jit = off`: compiling the queries over many partitions took seconds each. Both are set on the connection, so they hold whatever the database's settings are. A connection pooler has to keep the session (`pool_mode = session` in PgBouncer).
+
 ## Retention and partitions
 
-`spans`, `traces`, the per-minute rollups and the trace logs (`logs`) are partitioned by UTC day. At start and then every hour the server creates partitions for today and the next two days and drops partitions older than `NESTRIX_RETENTION_DAYS`. With 7 and today 2026-11-11, 2026-11-04 is the oldest day kept: at least 7 days of data, up to nearly 8. Retention is by dropping partitions, so it is instant and leaves no dead rows. Per-route and per-class statistics are rolled up per minute at ingest; a retried export is not counted twice. Class counts are post-sampling, because the server sees only what services chose to export.
+`spans`, `traces`, the per-minute rollups and the trace logs (`logs`) are partitioned by UTC day. At start and then every hour the server creates partitions for today and the next two days and drops partitions older than `NESTRIX_RETENTION_DAYS`. A run waits at most 5 s for a table a long query holds, and is retried an hour later; at start it stops the server only when today has no partition. With 7 and today 2026-11-11, 2026-11-04 is the oldest day kept: at least 7 days of data, up to nearly 8. Retention is by dropping partitions, so it is instant and leaves no dead rows. Per-route and per-class statistics are rolled up per minute at ingest; a retried export is not counted twice. Class counts are post-sampling, because the server sees only what services chose to export.
 
 ## Error triage
 

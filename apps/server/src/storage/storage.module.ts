@@ -7,8 +7,9 @@
  * imports: [StorageModule.forRoot({ sinkToken: INGEST_SINK })]
  * ```
  *
- * `forRoot` is global, so the query API can inject `STORAGE_DB` (Drizzle, `StorageDb`) and
- * `STORAGE_POOL` (pg `Pool`) anywhere. Start-up fails with a clear error when the database is
+ * `forRoot` is global, so the query API can inject `STORAGE_DB` (Drizzle, `StorageDb`),
+ * `STORAGE_POOL` (pg `Pool`: ingest and writes), `STORAGE_READ_POOL` (the dashboard's reads) and
+ * `STORAGE_PROBE_POOL` (`/readyz`) anywhere (D-135). Start-up fails with a clear error when the database is
  * unreachable, a migration fails, or an applied migration was edited.
  */
 import {
@@ -28,6 +29,10 @@ import { type StorageSchema, schema } from "./schema.js";
 import { PostgresIngestSink, type WriterOptions } from "./writer.js";
 
 export const STORAGE_POOL = Symbol.for("nestrix.storage.pool");
+/** The dashboard's reads: bounded in number, time and memory, so they cannot starve ingest (D-135). */
+export const STORAGE_READ_POOL = Symbol.for("nestrix.storage.read-pool");
+/** `/readyz` alone, so a busy pool does not take the server out of a load balancer. */
+export const STORAGE_PROBE_POOL = Symbol.for("nestrix.storage.probe-pool");
 export const STORAGE_DB = Symbol.for("nestrix.storage.db");
 export const STORAGE_PARTITIONS = Symbol.for("nestrix.storage.partitions");
 const STORAGE_OPTIONS = Symbol.for("nestrix.storage.options");
@@ -45,6 +50,10 @@ export interface StorageOptions {
   sinkToken?: InjectionToken;
   /** Pool size. Default 10. */
   poolMax?: number;
+  /** Connections of the dashboard's reads, on top of `poolMax`. Default 4. */
+  readPoolMax?: number;
+  /** Longest one of the dashboard's statements may run. Default 30 s. */
+  queryTimeoutMs?: number;
   writer?: WriterOptions;
   /** Partition maintenance interval. Default one hour. */
   maintenanceIntervalMs?: number;
@@ -57,6 +66,8 @@ interface ResolvedStorageOptions {
   retentionDays: number;
   logRetentionDays: number;
   poolMax: number;
+  readPoolMax: number;
+  queryTimeoutMs: number;
   writer: WriterOptions;
   maintenanceIntervalMs: number;
   migrationsDir?: string;
@@ -89,6 +100,8 @@ export function resolveStorageOptions(
       retentionDays,
     ),
     poolMax: options.poolMax ?? 10,
+    readPoolMax: options.readPoolMax ?? 4,
+    queryTimeoutMs: options.queryTimeoutMs ?? 30_000,
     writer: options.writer ?? {},
     maintenanceIntervalMs: options.maintenanceIntervalMs ?? 3_600_000,
   };
@@ -97,17 +110,53 @@ export function resolveStorageOptions(
   return resolved;
 }
 
+const logger = new Logger("NestrixStorage");
+
+/**
+ * A pool of this server's connections. JIT is off on all of them: on large partitioned tables it
+ * cost the dashboard's queries seconds of compilation each, and memory (D-135). Set per connection,
+ * so it holds whatever the database's own settings are.
+ */
+export function createPool(
+  config: pg.PoolConfig,
+  settings: readonly string[] = [],
+): pg.Pool {
+  const set = ["jit = off", ...settings].map((s) => `SET ${s}`).join("; ");
+  const pool = new pg.Pool({
+    application_name: "nestrix-server",
+    connectionTimeoutMillis: 10_000,
+    ...config,
+    // pg-pool waits for this before handing the connection out (@types/pg does not list it).
+    onConnect: async (client: pg.ClientBase) => {
+      // While a connection is checked out, pg-pool does not listen for its errors: a database that
+      // drops it between two statements would end the process. The statement in flight, or the
+      // next one, still fails.
+      client.on("error", (error) =>
+        logger.warn(`database connection failed: ${error.message}`),
+      );
+      await client.query(set);
+    },
+  } as pg.PoolConfig);
+  // An idle client's error is emitted on the pool; unhandled, it would crash the process.
+  pool.on("error", (error) =>
+    logger.warn(`idle database connection failed: ${error.message}`),
+  );
+  return pool;
+}
+
 class StorageLifecycle implements OnApplicationShutdown {
   constructor(
     @Inject(STORAGE_POOL) private readonly pool: pg.Pool,
     @Inject(STORAGE_PARTITIONS) private readonly partitions: PartitionManager,
     @Inject(PostgresIngestSink) private readonly sink: PostgresIngestSink,
+    @Inject(STORAGE_READ_POOL) private readonly reads: pg.Pool,
+    @Inject(STORAGE_PROBE_POOL) private readonly probe: pg.Pool,
   ) {}
 
   async onApplicationShutdown(): Promise<void> {
     this.partitions.stop();
     await this.sink.close(10_000);
-    await this.pool.end();
+    await Promise.all([this.pool.end(), this.reads.end(), this.probe.end()]);
   }
 }
 
@@ -115,7 +164,6 @@ class StorageLifecycle implements OnApplicationShutdown {
 // biome-ignore lint/complexity/noStaticOnlyClass: Nest dynamic modules are classes with static `forRoot`.
 export class StorageModule {
   static forRoot(options: StorageOptions = {}): DynamicModule {
-    const logger = new Logger("NestrixStorage");
     const providers: Provider[] = [
       {
         provide: STORAGE_OPTIONS,
@@ -124,19 +172,37 @@ export class StorageModule {
       {
         provide: STORAGE_POOL,
         inject: [STORAGE_OPTIONS],
-        useFactory: (o: ResolvedStorageOptions) => {
-          const pool = new pg.Pool({
+        useFactory: (o: ResolvedStorageOptions) =>
+          createPool({ connectionString: o.databaseUrl, max: o.poolMax }),
+      },
+      {
+        provide: STORAGE_READ_POOL,
+        inject: [STORAGE_OPTIONS],
+        useFactory: (o: ResolvedStorageOptions) =>
+          createPool(
+            {
+              connectionString: o.databaseUrl,
+              max: o.readPoolMax,
+              // A statement waits for a connection as long as one may run.
+              connectionTimeoutMillis: o.queryTimeoutMs,
+            },
+            [
+              `statement_timeout = ${o.queryTimeoutMs}`,
+              // Each parallel worker takes its own work memory: on a small database server a few
+              // pages opened together were killed for lack of memory.
+              "max_parallel_workers_per_gather = 0",
+            ],
+          ),
+      },
+      {
+        provide: STORAGE_PROBE_POOL,
+        inject: [STORAGE_OPTIONS],
+        useFactory: (o: ResolvedStorageOptions) =>
+          createPool({
             connectionString: o.databaseUrl,
-            max: o.poolMax,
-            connectionTimeoutMillis: 10_000,
-            application_name: "nestrix-server",
-          });
-          // An idle client's error is emitted on the pool; unhandled, it would crash the process.
-          pool.on("error", (error) =>
-            logger.warn(`idle database connection failed: ${error.message}`),
-          );
-          return pool;
-        },
+            max: 1,
+            connectionTimeoutMillis: 2_000,
+          }),
       },
       {
         provide: STORAGE_PARTITIONS,
@@ -195,6 +261,8 @@ export class StorageModule {
     ];
     const exported: InjectionToken[] = [
       STORAGE_POOL,
+      STORAGE_READ_POOL,
+      STORAGE_PROBE_POOL,
       STORAGE_DB,
       STORAGE_PARTITIONS,
       PostgresIngestSink,

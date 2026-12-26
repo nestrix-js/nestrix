@@ -11,7 +11,7 @@ import type {
   TraceListResponse,
 } from "@nestrix-js/protocol";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { STORAGE_POOL } from "../../src/storage/storage.module.js";
+import { STORAGE_READ_POOL } from "../../src/storage/storage.module.js";
 import { PostgresIngestSink } from "../../src/storage/writer.js";
 import {
   batch,
@@ -272,7 +272,7 @@ describe.skipIf(noDatabase)(`dashboard times ${skipReason}`, () => {
   });
 
   it("answers the list without the split when its query fails", async () => {
-    const pool = server.app.get(STORAGE_POOL);
+    const pool = server.app.get(STORAGE_READ_POOL);
     const real = pool.query.bind(pool);
     const warn = vi.spyOn(Logger.prototype, "warn");
     const query = vi

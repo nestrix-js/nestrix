@@ -9,7 +9,7 @@ import type { OverviewResponse, OverviewStatusMix } from "@nestrix-js/protocol";
 import type pg from "pg";
 import { SlosService } from "../slos/slos.service.js";
 import { UNMATCHED_ROUTE } from "../storage/derive.js";
-import { STORAGE_POOL } from "../storage/storage.module.js";
+import { STORAGE_READ_POOL } from "../storage/storage.module.js";
 import { type FactsRow, factsOfRow, factsSql } from "./kind-sql.js";
 import {
   computeOverview,
@@ -51,7 +51,7 @@ interface WindowKindSqlRow extends KindSqlRow {
 @Injectable()
 export class OverviewService {
   constructor(
-    @Inject(STORAGE_POOL) private readonly pool: pg.Pool,
+    @Inject(STORAGE_READ_POOL) private readonly pool: pg.Pool,
     private readonly query: QueryService,
     private readonly slos: SlosService,
   ) {}

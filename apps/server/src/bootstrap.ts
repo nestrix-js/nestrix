@@ -80,6 +80,9 @@ export function configureHttpServer(
   const server: Server = app.getHttpServer();
   server.requestTimeout = http.requestTimeoutMs;
   server.headersTimeout = http.headersTimeoutMs;
+  // How often Node looks for late headers and requests; its default (30 s) lets them stay that
+  // much longer. Read when the server starts listening.
+  Object.assign(server, { connectionsCheckingInterval: 2_000 });
   server.maxConnections = http.maxConnections;
 }
 

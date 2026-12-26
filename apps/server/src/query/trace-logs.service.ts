@@ -8,7 +8,7 @@ import { Inject, Injectable } from "@nestjs/common";
 import type { TraceLogRecord, TraceLogsResponse } from "@nestrix-js/protocol";
 import type pg from "pg";
 import { MAX_LOGS_PER_TRACE } from "../storage/logs.js";
-import { STORAGE_POOL } from "../storage/storage.module.js";
+import { STORAGE_READ_POOL } from "../storage/storage.module.js";
 
 interface LogRow {
   span_id: string | null;
@@ -22,7 +22,7 @@ interface LogRow {
 
 @Injectable()
 export class TraceLogsService {
-  constructor(@Inject(STORAGE_POOL) private readonly pool: pg.Pool) {}
+  constructor(@Inject(STORAGE_READ_POOL) private readonly pool: pg.Pool) {}
 
   async getTraceLogs(traceId: string): Promise<TraceLogsResponse> {
     const { rows } = await this.pool.query<LogRow>(

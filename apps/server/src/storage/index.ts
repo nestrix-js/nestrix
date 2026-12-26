@@ -18,6 +18,8 @@ export {
   STORAGE_DB,
   STORAGE_PARTITIONS,
   STORAGE_POOL,
+  STORAGE_PROBE_POOL,
+  STORAGE_READ_POOL,
   type StorageDb,
   StorageModule,
   type StorageOptions,

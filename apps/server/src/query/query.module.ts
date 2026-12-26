@@ -8,6 +8,8 @@ import {
   type ValueProvider,
 } from "@nestjs/common";
 import type { Pool } from "pg";
+import type { ServerConfig } from "../config.js";
+import { SERVER_CONFIG } from "../config.module.js";
 import {
   ERROR_SYNC_OPTIONS,
   ErrorGroupSync,
@@ -16,7 +18,7 @@ import {
 import { ErrorGroupSyncLifecycle } from "../errors/sync.lifecycle.js";
 import { ErrorTriageController } from "../errors/triage.controller.js";
 import { SlosService } from "../slos/slos.service.js";
-import { STORAGE_POOL } from "../storage/storage.module.js";
+import { STORAGE_POOL, STORAGE_READ_POOL } from "../storage/storage.module.js";
 import { ExplainService } from "./explain.service.js";
 import { DenyQueryGuard, QUERY_GUARD, QueryGuardGate } from "./guard.js";
 import { LogSearchService } from "./log-search.service.js";
@@ -58,20 +60,26 @@ export class QueryModule {
         QueryService,
         OverviewService,
         ExplainService,
-        // Stateless (needs only STORAGE_POOL): the overview reads SLO burn rates through it.
-        SlosService,
+        // Stateless: the overview reads SLO burn rates through it, on the reads' pool.
+        {
+          provide: SlosService,
+          inject: [STORAGE_READ_POOL],
+          useFactory: (pool: Pool) => new SlosService(pool),
+        },
         TraceLogsService,
         LogSearchService,
         // Stored triage state of error groups (issue #26, D-103).
         { provide: ERROR_SYNC_OPTIONS, useValue: options.errorSync ?? {} },
         {
           provide: ErrorGroupSync,
-          inject: [STORAGE_POOL, QueryService, ERROR_SYNC_OPTIONS],
+          inject: [STORAGE_POOL, SERVER_CONFIG, ERROR_SYNC_OPTIONS],
           useFactory: (
             pool: Pool,
-            query: QueryService,
+            config: ServerConfig,
             o: ErrorSyncOptions,
           ) => {
+            // The sync is background work: it reads on the writers' pool, with no time limit.
+            const query = new QueryService(pool, config, resolved);
             const logger = new Logger("NestrixErrorGroups");
             return new ErrorGroupSync(pool, query, {
               ...o,

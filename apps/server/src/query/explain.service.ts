@@ -8,7 +8,7 @@
 import { Inject, Injectable } from "@nestjs/common";
 import type { RouteExplainResponse } from "@nestrix-js/protocol";
 import type pg from "pg";
-import { STORAGE_POOL } from "../storage/storage.module.js";
+import { STORAGE_READ_POOL } from "../storage/storage.module.js";
 import {
   computeExplain,
   type ExplainSideInput,
@@ -86,7 +86,7 @@ const str = (v: unknown): string | undefined =>
 
 @Injectable()
 export class ExplainService {
-  constructor(@Inject(STORAGE_POOL) private readonly pool: pg.Pool) {}
+  constructor(@Inject(STORAGE_READ_POOL) private readonly pool: pg.Pool) {}
 
   private async rows<T>(
     text: string,

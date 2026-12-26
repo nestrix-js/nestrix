@@ -81,11 +81,11 @@ The server needs PostgreSQL with `CREATE`, `INSERT`, partition and advisory-lock
 
 | Setting | Value in the stack and chart | Why |
 |---|---|---|
-| `max_connections` | 100 | Each server replica keeps a pool of up to 10 connections (from the code), so 2 replicas use up to 20. Leave room for `psql`, `pg_dump` and more replicas: `10 x replicas + 10` at least. |
+| `max_connections` | 100 | Each server replica opens up to 15 connections: 10 for ingest and writes, 4 for the dashboard's pages, 1 for `/readyz`. Leave room for `psql`, `pg_dump` and more replicas: `15 x replicas + 10` at least. |
 | `shared_buffers` | 512MB | **Estimate**, a quarter of a 2 GiB limit. The hot data is the newest partitions. |
 | `autovacuum_vacuum_scale_factor`, `autovacuum_analyze_scale_factor` | 0.05 | **Estimate.** The per-minute rollup tables (`route_minutes`, `class_minutes`, and the other rollups) are updated in place by every batch (`ON CONFLICT` upserts), so they are the tables that collect dead rows; the span tables are append-only and dropped by day. A smaller scale factor makes autovacuum visit the rollups sooner. The defaults (0.2 and 0.1) also work for a small install. |
 
-Everything else can stay at the defaults.
+Everything else can stay at the defaults. The server turns JIT off and sets the statement timeout of the dashboard's reads (`NESTRIX_QUERY_TIMEOUT_MS`, 30 s) on its own connections.
 
 ## Backup and restore
 

@@ -24,7 +24,10 @@ import type { Pool } from "pg";
 import { pathnameOf, writeRaw } from "../auth/http.js";
 import { migrationFileNames } from "../storage/migrate.js";
 import type { PartitionManager } from "../storage/partitions.js";
-import { STORAGE_PARTITIONS, STORAGE_POOL } from "../storage/storage.module.js";
+import {
+  STORAGE_PARTITIONS,
+  STORAGE_PROBE_POOL,
+} from "../storage/storage.module.js";
 
 /** The health paths: exact, one optional trailing slash, any case (as Express routes them). */
 export const HEALTH_PATH_PATTERN = /^\/(?:livez|readyz)\/?$/i;
@@ -66,7 +69,7 @@ export class HealthService implements OnModuleDestroy {
   private expectedMigrations: string[] | undefined;
 
   constructor(
-    @Optional() @Inject(STORAGE_POOL) private readonly pool?: Pool,
+    @Optional() @Inject(STORAGE_PROBE_POOL) private readonly pool?: Pool,
     @Optional()
     @Inject(STORAGE_PARTITIONS)
     private readonly partitions?: PartitionManager,

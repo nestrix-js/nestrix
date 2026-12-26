@@ -46,9 +46,27 @@ function messageOf(exception: HttpException): string {
   return exception.message;
 }
 
+/** `query_canceled`: the reads' `statement_timeout` (or an operator) stopped the statement. */
+const QUERY_CANCELED = "57014";
+/** pg-pool's message when no connection became free in time; it carries no code. */
+const NO_CONNECTION = "timeout exceeded when trying to connect";
+
+function timedOut(exception: unknown): boolean {
+  // Drizzle wraps the driver's error in one whose `cause` is it.
+  for (const error of [exception, (exception as Error | undefined)?.cause]) {
+    const { code, message } = (error ?? {}) as {
+      code?: unknown;
+      message?: unknown;
+    };
+    if (code === QUERY_CANCELED || message === NO_CONNECTION) return true;
+  }
+  return false;
+}
+
 /**
  * Renders every failure of the query API as an `ApiError`. An `HttpException` keeps its status and
- * message; anything else is a 500 whose message says nothing about the cause (it is logged).
+ * message; a read that ran out of time is a 503 `query_timeout`; anything else is a 500 whose
+ * message says nothing about the cause (it is logged).
  */
 @Catch()
 export class QueryExceptionFilter implements ExceptionFilter {
@@ -62,9 +80,16 @@ export class QueryExceptionFilter implements ExceptionFilter {
     }>();
     let status = 500;
     let message = "The query failed.";
+    let code: ApiErrorCode | undefined;
     if (exception instanceof HttpException) {
       status = exception.getStatus();
       message = messageOf(exception);
+    } else if (timedOut(exception)) {
+      status = 503;
+      code = "query_timeout";
+      message =
+        "The database did not answer in time. Use a shorter time range or a filter, then retry.";
+      this.logger.warn(`query timed out: ${(exception as Error).message}`);
     } else {
       this.logger.error(
         `query failed: ${(exception as Error)?.message ?? String(exception)}`,
@@ -79,7 +104,7 @@ export class QueryExceptionFilter implements ExceptionFilter {
     if (typeof retryAfter === "number") {
       res.setHeader("Retry-After", String(retryAfter));
     }
-    const body: ApiError = { error: { code: codeOf(status), message } };
+    const body: ApiError = { error: { code: code ?? codeOf(status), message } };
     res.status(status).json(body);
   }
 }
