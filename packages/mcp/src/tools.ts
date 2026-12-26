@@ -296,7 +296,7 @@ export function createMcpServer(
     {
       title: "Get one trace",
       description:
-        "Renders one trace for reading: the request, then repeated statements (the same SQL three or more times, a likely N+1), errors with their message and first stack frames, slow spans, and an indented span tree with durations and self times. Large traces are capped at about 400 spans; errors and the slowest spans are always drawn. Needs a 32-character trace id from find_traces or list_errors. Request and response bodies and bind values are never stored, so they are not shown.",
+        "Renders one trace for reading: the request, then repeated statements (the same SQL three or more times in a row, a likely N+1), errors with their message and first stack frames, slow spans, and an indented span tree with durations and self times. Large traces are capped at about 400 spans; errors and the slowest spans are always drawn. Needs a 32-character trace id from find_traces or list_errors. Request and response bodies and bind values are never stored, so they are not shown.",
       inputSchema: {
         traceId: z
           .string()

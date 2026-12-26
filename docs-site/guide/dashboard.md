@@ -37,7 +37,7 @@ Logs, Metrics and the Manage group need the [standalone server](./standalone-ser
 
 **Map.** The app in the centre and what it called: databases (by system, host and database name), Redis as a cache, HTTP hosts and message queues, each with calls, errors, p50 and p95. At most 200 targets are shown; the rest are folded into one `other` node.
 
-**Queries.** The slowest and the most frequent database statements across the stored traces: the sanitised statement text (never bind values), calls, total, average and maximum time, errors, and in how many traces a statement ran three or more times (a likely N+1), with links to example traces. Cache commands (Redis and the like) are listed too.
+**Queries.** The slowest and the most frequent database statements across the stored traces: the sanitised statement text (never bind values), calls, total, average and maximum time, errors, and in how many traces a statement ran three or more times in a row (a likely N+1; calls a second or more apart, such as a timer's, are not a loop), with links to example traces. Cache commands (Redis and the like) are listed too.
 
 **Dependencies.** One row per host, database or Redis the app called, with calls, p95, errors and a trend line, and links to example traces.
 

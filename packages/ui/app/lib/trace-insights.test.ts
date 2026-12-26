@@ -72,6 +72,26 @@ describe("repeatedQueries", () => {
     ]);
     expect(groups.map((g) => g.text)).toEqual(["B", "A"]);
   });
+  it("counts the longest run of calls, not a timer's", () => {
+    const at = (id: string, startTimeUnixMs: number, ms = 5) => ({
+      ...db(id, ms, "A"),
+      startTimeUnixMs,
+    });
+    expect(
+      repeatedQueries([at("1", 0), at("2", 10_000), at("3", 20_000)]),
+    ).toEqual([]);
+    // A slow call: the pause is from its end, also when a shorter one ran beside it.
+    expect(
+      repeatedQueries([
+        at("late", 30_000),
+        at("3", 5500),
+        at("2", 100),
+        at("1", 0, 5000),
+      ]),
+    ).toEqual([
+      { text: "A", count: 3, totalMs: 5010, spanIds: ["1", "2", "3"] },
+    ]);
+  });
   it("returns nothing when no statement repeats", () => {
     expect(repeatedQueries([db("1", 1, "A"), db("2", 1, "A")])).toEqual([]);
   });

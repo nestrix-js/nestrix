@@ -242,16 +242,18 @@ export function buildFixList(input: FixListInput): FixItem[] {
     const topic = at.route ?? q.statement;
     if (repeating.has(topic)) continue;
     repeating.add(topic);
+    // A scheduled job, a queue's or a script's has no method.
+    const request = at.method !== undefined;
     out.push({
       id: `repeat:${topic}`,
       kind: "faster",
-      title: `${at.route === undefined ? "Something" : routeName(at.method, at.route)} runs one query ${at.times} times in one request`,
+      title: `${at.route === undefined ? (at.name ?? "Something") : routeName(at.method, at.route)} runs one query ${at.times} times in one ${request ? "request" : "run"}`,
       reason: /^\s*select\b/i.test(q.statement)
         ? "One query could fetch them all."
         : "One statement could do them all.",
       code: q.statement,
       action: {
-        label: "Open a request",
+        label: request ? "Open a request" : "Open a run",
         href: withScope(`/traces/${at.traceId}`, input.scope),
       },
     });

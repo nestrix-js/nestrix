@@ -7,8 +7,13 @@
 import type { QuerySort } from "@nestrix-js/protocol";
 import { adder, type Scope, scopeSql } from "./scope.js";
 
-/** A statement that ran this many times in one trace is an N+1 candidate. */
+/** A statement that ran this many times in a row in one trace is an N+1 candidate. */
 export const REPEAT_THRESHOLD = 3;
+/**
+ * Calls with a longer pause between them are not one loop: a timer that fires every few seconds, or
+ * a poll, stays in one trace (D-130).
+ */
+export const RUN_PAUSE_MS = 1000;
 /** Example trace ids per statement. */
 export const MAX_EXAMPLES = 3;
 /** Client spans one query reads: the newest this many of the range (a longer range is `truncated`). */
@@ -69,23 +74,46 @@ per_trace AS (
          min(start_time) AS first_at
     FROM q GROUP BY stmt, sys, trace_id
 ),
+-- When the calls before each one ended, where there are enough calls to be a loop.
+calls AS (
+  SELECT stmt, sys, trace_id, start_time,
+         max(start_time + duration_ns / 1000.0 * interval '1 microsecond') OVER (
+           PARTITION BY stmt, sys, trace_id ORDER BY start_time
+           ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS prev_end
+    FROM q JOIN per_trace USING (stmt, sys, trace_id)
+   WHERE c >= ${REPEAT_THRESHOLD}
+),
+runs AS (
+  SELECT stmt, sys, trace_id,
+         count(*) FILTER (WHERE start_time >= prev_end + interval '${RUN_PAUSE_MS} milliseconds')
+           OVER (PARTITION BY stmt, sys, trace_id ORDER BY start_time
+                 ROWS UNBOUNDED PRECEDING) AS run
+    FROM calls
+),
+-- The most calls in a row, per trace.
+loops AS (
+  SELECT stmt, sys, trace_id, max(n)::int AS times
+    FROM (SELECT stmt, sys, trace_id, count(*) AS n
+            FROM runs GROUP BY stmt, sys, trace_id, run) r
+   GROUP BY stmt, sys, trace_id
+  HAVING max(n) >= ${REPEAT_THRESHOLD}
+),
 tr AS (
-  SELECT stmt, sys, count(*)::int AS traces,
-         count(*) FILTER (WHERE c >= ${REPEAT_THRESHOLD})::int AS repeated,
+  SELECT stmt, sys, count(*)::int AS traces, count(times)::int AS repeated,
          (array_agg(trace_id ORDER BY mx DESC, trace_id))[1:${MAX_EXAMPLES}] AS examples
-    FROM per_trace GROUP BY stmt, sys
+    FROM per_trace LEFT JOIN loops USING (stmt, sys, trace_id) GROUP BY stmt, sys
 ),
 -- The trace that repeated each statement the most; of equals, the one that ran it last.
 rep AS (
-  SELECT DISTINCT ON (stmt, sys) stmt, sys, trace_id, c::int AS times
-    FROM per_trace WHERE c >= ${REPEAT_THRESHOLD}
-   ORDER BY stmt, sys, c DESC, first_at DESC, trace_id
+  SELECT DISTINCT ON (stmt, sys) stmt, sys, trace_id, times
+    FROM loops JOIN per_trace USING (stmt, sys, trace_id)
+   ORDER BY stmt, sys, times DESC, first_at DESC, trace_id
 )
 SELECT agg.stmt, agg.sys, agg.n, agg.total_ns, agg.max_ns, agg.p95_ns, agg.errors,
        tr.traces, tr.repeated, tr.examples,
        (SELECT count(*) FROM q_all) > ${MAX_QUERY_SPANS} AS truncated,
        rep.trace_id AS rep_trace, rep.times AS rep_times,
-       t.http_method AS rep_method, t.http_route AS rep_route
+       t.name AS rep_name, t.http_method AS rep_method, t.http_route AS rep_route
   FROM agg JOIN tr ON tr.stmt = agg.stmt AND tr.sys = agg.sys
   LEFT JOIN rep ON rep.stmt = agg.stmt AND rep.sys = agg.sys
   LEFT JOIN traces t ON t.trace_id = rep.trace_id

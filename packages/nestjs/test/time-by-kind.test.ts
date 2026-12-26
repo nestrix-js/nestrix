@@ -190,9 +190,31 @@ describe("queries repeatedIn", () => {
     run(5, 3, AT + 4000);
     expect(repeatedIn()).toEqual({
       traceId: traceId(3),
+      name: expect.any(String),
       times: 4,
       method: "GET",
       route: "/items/:id",
     });
+  });
+
+  it("does not count a timer's calls, a second or more apart", () => {
+    const root = spanId();
+    const at = (ms: number, took = 1) =>
+      child(1, root, took, DB, { startMs: AT + ms });
+    ingest(
+      serverRoot(1, { id: root, startMs: AT, durationMs: 100 }),
+      at(0),
+      at(10_000),
+      at(20_000),
+      at(30_000),
+    );
+    expect(repeatedIn()).toBeUndefined();
+    expect(buildQueryStats(store, 15, NOW).queries[0]).toMatchObject({
+      count: 4,
+      repeatedTraces: 0,
+    });
+    // A loop of three in the same trace, the first one slow.
+    ingest(at(40_000, 3000), at(43_500), at(43_600));
+    expect(repeatedIn()?.times).toBe(3);
   });
 });

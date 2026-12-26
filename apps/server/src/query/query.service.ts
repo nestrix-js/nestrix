@@ -1894,6 +1894,7 @@ export class QueryService {
       truncated: boolean;
       rep_trace: string | null;
       rep_times: number | null;
+      rep_name: string | null;
       rep_method: string | null;
       rep_route: string | null;
     }>(text, values);
@@ -1921,6 +1922,7 @@ export class QueryService {
           : {
               repeatedIn: {
                 traceId: r.rep_trace,
+                ...(r.rep_name === null ? {} : { name: r.rep_name }),
                 times: Number(r.rep_times),
                 ...(r.rep_method === null ? {} : { method: r.rep_method }),
                 ...(r.rep_route === null ? {} : { route: r.rep_route }),

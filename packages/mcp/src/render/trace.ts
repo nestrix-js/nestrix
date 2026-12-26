@@ -10,6 +10,8 @@ export const SLOW_MS = 100;
 export const SLOW_SHARE = 0.2;
 /** The same statement this many times in one trace is called out. */
 export const REPEAT_MIN = 3;
+/** Calls with a longer pause between them are not one loop. */
+const RUN_PAUSE_MS = 1000;
 /** Spans drawn in the tree, by default. */
 export const DEFAULT_MAX_SPANS = 400;
 /** Hard cap on one rendered trace, in characters. */
@@ -121,40 +123,53 @@ export interface RepeatedStatement {
   parents: string[];
 }
 
-/** Statements that appear at least `min` times, most calls first. */
+/**
+ * The most calls in a row, each starting less than `RUN_PAUSE_MS` after those before it ended. A
+ * timer that fires every few seconds, or a poll, stays in one trace but is no loop (D-130).
+ */
+function longestRun(calls: readonly SpanRecord[]): SpanRecord[] {
+  let longest: SpanRecord[] = [];
+  let run: SpanRecord[] = [];
+  let end = Number.NEGATIVE_INFINITY;
+  for (const call of [...calls].sort(
+    (a, b) => a.startTimeUnixMs - b.startTimeUnixMs,
+  )) {
+    if (call.startTimeUnixMs - end >= RUN_PAUSE_MS) run = [];
+    run.push(call);
+    end = Math.max(end, call.startTimeUnixMs + call.durationMs);
+    if (run.length > longest.length) longest = run;
+  }
+  return longest;
+}
+
+/** Statements that run at least `min` times in a row, most calls first. */
 export function repeatedStatements(
   spans: readonly SpanRecord[],
   byId: ReadonlyMap<string, SpanRecord>,
   min = REPEAT_MIN,
 ): RepeatedStatement[] {
-  const groups = new Map<
-    string,
-    { count: number; totalMs: number; parents: Set<string> }
-  >();
+  const groups = new Map<string, SpanRecord[]>();
   for (const span of spans) {
     const statement = statementOf(span);
     if (statement === undefined) continue;
-    let g = groups.get(statement);
-    if (!g) {
-      g = { count: 0, totalMs: 0, parents: new Set() };
-      groups.set(statement, g);
-    }
-    g.count++;
-    g.totalMs += span.durationMs;
-    const parent =
-      span.parentSpanId === undefined
-        ? undefined
-        : byId.get(span.parentSpanId)?.name;
-    if (parent !== undefined) g.parents.add(clean(parent, 60));
+    const g = groups.get(statement);
+    if (g === undefined) groups.set(statement, [span]);
+    else g.push(span);
   }
-  return [...groups.entries()]
-    .filter(([, g]) => g.count >= min)
-    .map(([statement, g]) => ({
-      statement,
-      count: g.count,
-      totalMs: g.totalMs,
-      parents: [...g.parents].sort(),
-    }))
+  return [...groups]
+    .map(([statement, all]) => {
+      const calls = longestRun(all);
+      const parents = calls.flatMap(
+        (c) => byId.get(c.parentSpanId ?? "") ?? [],
+      );
+      return {
+        statement,
+        count: calls.length,
+        totalMs: calls.reduce((sum, c) => sum + c.durationMs, 0),
+        parents: [...new Set(parents.map((p) => clean(p.name, 60)))].sort(),
+      };
+    })
+    .filter((g) => g.count >= min)
     .sort(
       (a, b) =>
         b.count - a.count ||

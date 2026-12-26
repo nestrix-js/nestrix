@@ -387,6 +387,7 @@ export interface QueryStatement {
   repeatedTraces: number;
   repeatedIn?: {
     traceId: string;
+    name?: string;
     method?: string;
     route?: string;
     times: number;
