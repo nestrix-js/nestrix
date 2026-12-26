@@ -23,6 +23,7 @@ import {
   ATTR_SERVER_ADDRESS,
   ATTR_SERVER_PORT,
 } from "@opentelemetry/semantic-conventions";
+import { flatString } from "../flat-string.js";
 import { LazySpan } from "../methods/lazy-span.js";
 import {
   recordClientError,
@@ -94,7 +95,7 @@ export function startDbSpan(
   parent: Context,
   startTime?: TimeInput,
 ): Span {
-  const name = dbSpanName(call);
+  const name = flatString(dbSpanName(call));
   const attributes = dbAttributes(call);
   if (startTime === undefined && !isSuppressed(parent)) {
     const held = LazySpan.undecided(

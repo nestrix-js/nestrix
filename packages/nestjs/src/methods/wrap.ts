@@ -24,6 +24,7 @@ import {
   recordExceptionEvent,
   withLocalRoot,
 } from "../errors/exception.js";
+import { flatString } from "../flat-string.js";
 import { SUPPRESS_TRACING_KEY } from "../outbound/rules.js";
 import { isTailRecording } from "../tail-sampling.js";
 import {
@@ -261,7 +262,7 @@ export function makeWrapper(
   original: Fn,
   entry: EntryKind | undefined,
 ): Fn {
-  const spanName = `${plan.className}.${method}`;
+  const spanName = flatString(`${plan.className}.${method}`);
   const attributes: Attributes = {
     "code.function.name": spanName,
     "nestrix.class": plan.className,

@@ -19,6 +19,8 @@
  * Never throws: callers run it inside a guarded body anyway.
  */
 
+import { flatString } from "../flat-string.js";
+
 export type SqlDialect = "postgresql" | "mysql";
 
 export const MAX_STATEMENT_LENGTH = 2048;
@@ -192,7 +194,7 @@ export function describeSql(text: unknown, dialect: SqlDialect): SqlFacts {
   const sanitized = sanitizeSql(text, dialect);
   const operation = sqlOperation(sanitized);
   const facts: SqlFacts = {
-    text: sanitized,
+    text: sanitized === undefined ? undefined : flatString(sanitized),
     operation,
     target: sqlTarget(sanitized, operation),
   };
