@@ -1,0 +1,17 @@
+# CPU per request, a real app
+
+Measured by hand on 2026-12-27, beside the benchmark in [request-cost.md](request-cost.md) (D-132).
+
+The app is a NestJS business API with sign-in, tenants, permissions, PostgreSQL and Redis, in Docker on a Linux server, one API process, Node 26.15. Nestrix records every request, with `methods.minDurationMs: 0.05`, a `redact` hook and logs and metrics exported to a local sink. Each figure is the process's CPU time divided by its requests, in ms: 12 s of warm-up, then 6 s. The versions ran in turn, three rounds; medians, with the three runs in brackets.
+
+| route | off | 0.15.1 | D-132 | added before | added after | change |
+| --- | --- | --- | --- | --- | --- | --- |
+| features | 1.08 (1.08 1.08 1.07) | 1.81 (1.98 1.73 1.81) | 1.57 (1.80 1.57 1.51) | 0.73 | 0.49 | -33% |
+| signed-in user | 2.64 (2.70 2.64 2.56) | 4.16 (4.21 4.16 3.93) | 3.74 (3.85 3.65 3.74) | 1.52 | 1.10 | -28% |
+| settings | 2.05 (2.03 2.05 2.07) | 2.87 (2.89 2.87 2.72) | 2.51 (2.60 2.51 2.37) | 0.81 | 0.46 | -44% |
+| a list of 20 orders | 2.49 (2.64 2.47 2.49) | 3.90 (4.29 3.83 3.90) | 3.38 (3.74 3.37 3.38) | 1.41 | 0.89 | -36% |
+| a list of 20 invoices | 6.99 (6.99 7.07 6.77) | 8.58 (8.65 8.58 8.38) | 8.24 (8.24 8.19 8.24) | 1.60 | 1.26 | -21% |
+
+- **Warm-up matters.** After only 3 s the same comparison showed no clear gain on any route. A process that restarts often is nearer to that.
+- **Leaving classes out did not help.** The signed-in user route makes about 500 wrapped method calls and records 27. With 13 small classes in `methods.exclude`, the five routes cost 1.54, 3.84, 2.56, 3.54 and 8.00 ms: no clear difference.
+- Differences under about 0.1 ms are within the noise of these runs.

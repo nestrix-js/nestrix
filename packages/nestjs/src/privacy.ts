@@ -485,12 +485,24 @@ export function scrubSpanAttributes(
   }
 }
 
+/** Whether {@link scrubSpanAttributes} can change an attribute of this name. */
+export function isScrubbedName(name: string): boolean {
+  return (
+    name === "url.query" ||
+    name === "url.full" ||
+    name.startsWith(REQUEST_HEADER_PREFIX) ||
+    name.startsWith(RESPONSE_HEADER_PREFIX)
+  );
+}
+
 /** The rule of {@link scrubSpanAttributes} on one attribute map. Throws only if the map cannot be walked. */
 function scrubAttributeMap(
   attributes: Record<string, unknown>,
   keys: ReadonlySet<string>,
 ): void {
   for (const name of Object.keys(attributes)) {
+    // The exporter skips a span by this check alone, so a new rule must pass it.
+    if (!isScrubbedName(name)) continue;
     try {
       const value = attributes[name];
       if (name === "url.query") {

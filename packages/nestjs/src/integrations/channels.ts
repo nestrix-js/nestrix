@@ -41,7 +41,7 @@ import {
   toPort,
   toText,
 } from "./db-span.js";
-import { sanitizeSql, sqlOperation, sqlTarget } from "./sql.js";
+import { describeSql } from "./sql.js";
 
 export const MYSQL2_CHANNELS = {
   query: "mysql2:query",
@@ -220,13 +220,9 @@ function mysql2Subscriptions(
 
   const callOf = (m: Message): DbCall => {
     // `query()` interpolates values into the text client-side; the sanitiser removes them.
-    const text = sanitizeSql(m.query, "mysql");
-    const operation = sqlOperation(text);
     return {
       system: "mysql",
-      text,
-      operation,
-      target: sqlTarget(text, operation),
+      ...describeSql(m.query, "mysql"),
       namespace: toText(m.database),
       address: toText(m.serverAddress),
       port: toPort(m.serverPort),

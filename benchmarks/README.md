@@ -6,6 +6,7 @@ Private workspace package. Performance and reliability numbers for `@nestrix-js/
 pnpm --filter benchmarks run all        # everything, full length (about 45 minutes with the 10-minute outage runs)
 pnpm --filter benchmarks run smoke      # everything, short (a few minutes); results get a -smoke suffix
 pnpm --filter benchmarks run bench:throughput   # or bench:baseline | bench:sink | bench:unreachable | bench:blackhole | bench:upstream
+pnpm --filter benchmarks run bench:request-cost # CPU per request of an app with many spans: off, on, sampled (about a minute)
 pnpm --filter benchmarks run bench:startup
 pnpm --filter benchmarks run bench:outage -- --duration=600
 pnpm --filter benchmarks run bench:install-size
@@ -21,6 +22,7 @@ Results go to `results/<name>.json` (machine readable, with the raw runs and sam
 - `src/sink.mjs`: the OTLP endpoint stand-in, a separate process. `sink` answers 200; `blackhole` accepts the request and never answers.
 - Configurations: `baseline` (no Nestrix), `headless` (`ui: false`, no export) and `dashboard` (`ui: 'auto'` with `NODE_ENV=development`, no export), which differ only in the dashboard (P2-12; `results/dashboard.md`), `headless-eager` (headless plus an eager import of the OTLP exporter, the cost before P2-14), `noexport` (`forRoot()` with no endpoint and the default `ui: 'auto'`, so it has the dashboard on whenever `NODE_ENV` is unset or `development`), `sink`, `unreachable` (closed port), `blackhole`, `upstream` (OpenTelemetry's `auto-instrumentations-node`, loaded with `node --import .../register`).
 - `upstream` is installed on first use into `node_modules/.cache/upstream` (network needed), not into the workspace: adding it to the workspace lockfile changed how `@nestjs/microservices` peers resolve in other packages.
+- `src/request-cost-app.mjs` (`bench:request-cost`, D-132): one route that makes 30 instrumented method calls and 8 queries through the real `pg` and `pg-pool`, whose client answers from memory. `--profile=<dir>` writes a CPU profile per configuration. Compare two versions by running it in two worktrees, one after the other. `results/request-cost-real-app.md` has the same comparison on a real app, by hand.
 - Load: autocannon, in the parent process. Latency is recorded per response at 10 µs resolution (autocannon's own histogram rounds to milliseconds).
 - CPU is the app's `process.cpuUsage()` over each route's run; RSS is read from `ps` outside the process.
 

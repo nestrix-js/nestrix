@@ -58,6 +58,19 @@ describe("held-span bound", () => {
   });
 });
 
+it("remembers the newest maxTraces decisions, also after clear()", () => {
+  const registry = new TailRegistry<number>({ maxTraces: 3 });
+  for (let round = 0; round < 2; round++) {
+    for (let i = 0; i < 10; i++) {
+      registry.rootStarted(id(i));
+      registry.rootEnded(id(i), true);
+      for (let j = 0; j <= i; j++)
+        expect(registry.isRecording(id(j))).toBe(j > i - 3);
+    }
+    registry.clear();
+  }
+});
+
 describe("held log lines", () => {
   it("holds lines of an undecided trace and hands them back only when it is kept", () => {
     const registry = new TailRegistry<number>();

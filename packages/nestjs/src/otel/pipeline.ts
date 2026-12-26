@@ -248,6 +248,7 @@ export function createPipeline(
   const observed = observeExports(exporter, { signal: "traces", tracker });
   const chain = createProcessorChain(observed, {
     scrub: config.scrub,
+    scrubs: config.scrubs,
     redact: config.redact,
     queue: config.export.queue,
     exportTimeoutMillis: batchExportTimeout(otlp.timeoutMillis),
@@ -266,6 +267,7 @@ export function createPipeline(
 
 export interface ProcessorChainOptions {
   scrub: TelemetryConfig["scrub"];
+  scrubs?: TelemetryConfig["scrubs"];
   redact: TelemetryConfig["redact"];
   queue: TelemetryConfig["export"]["queue"];
   /** The batch processor's own export timeout. */
@@ -289,6 +291,7 @@ export function createProcessorChain(
   let ending: ReadableSpan | undefined;
   const redacting = createRedactingExporter(exporter, {
     scrub: options.scrub,
+    scrubs: options.scrubs,
     redact: options.redact,
     counters,
     losses,
