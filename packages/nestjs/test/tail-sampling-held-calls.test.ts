@@ -507,7 +507,7 @@ it("a kept trace exports what one the ratio keeps does: spans, parents, kinds, a
     receiver.spans.length = 0;
     resetMethodsForTests();
   }
-  expect(JSON.stringify(shapes[0])).toContain("SELECT carts");
+  expect(JSON.stringify(shapes[0])).toContain('"SELECT carts","kind":3');
   expect(shapes[1]).toEqual(shapes[0]);
 });
 
