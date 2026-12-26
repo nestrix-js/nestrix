@@ -276,3 +276,8 @@ export function cumulativeSeries(
     return [...totals];
   });
 }
+
+/** A release's name for a label: a whole commit as its first 12 characters, any other name as it is. */
+export function releaseName(release: string): string {
+  return /^[0-9a-f]{40}$/i.test(release) ? release.slice(0, 12) : release;
+}

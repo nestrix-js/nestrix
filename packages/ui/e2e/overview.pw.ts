@@ -173,6 +173,40 @@ test("healthy: says so, lists nothing, keeps the charts", async ({ page }) => {
   await page.screenshot({ path: `${SHOTS}/overview-healthy.png` });
 });
 
+test("a deploy's label stays inside its chart, wherever the deploy was", async ({
+  page,
+}) => {
+  const commit = "2fc8c44a25672cc25f52958ee6d774ac8308a977";
+  for (const [width, version, shown] of [
+    [1440, commit, "2fc8c44a2567 deployed"],
+    [390, `10.24.13-preview.${commit}`, "10.24.13-preview."],
+  ] as const) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const at of [0.02, 0.5, 0.69, 0.98]) {
+      mock.overview = (w) => {
+        const answer = degraded(w);
+        const { fromUnixMs, toUnixMs } = answer.current;
+        const firstSeenUnixMs = fromUnixMs + at * (toUnixMs - fromUnixMs);
+        return { ...answer, releases: [{ version, firstSeenUnixMs }] };
+      };
+      await page.goto("about:blank");
+      await page.goto(url());
+      const label = page.getByTestId("release-label");
+      await expect(label).toContainText(shown);
+      const inner = await label.boundingBox();
+      const outer = await page.getByTestId("latency-chart").boundingBox();
+      if (!inner || !outer) throw new Error("not drawn");
+      expect(inner.x).toBeGreaterThanOrEqual(outer.x - 1);
+      expect(inner.x + inner.width).toBeLessThanOrEqual(
+        outer.x + outer.width + 1,
+      );
+    }
+    await page
+      .getByTestId("card-latency")
+      .screenshot({ path: `${SHOTS}/release-label-${width}.png` });
+  }
+});
+
 test("a check that fails is said, and never reads as healthy", async ({
   page,
 }) => {

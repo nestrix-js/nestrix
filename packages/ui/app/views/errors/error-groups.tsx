@@ -26,7 +26,7 @@ import {
   DonutLegend,
   Swatch,
 } from "@/components/kit/donut";
-import { donutSlices } from "@/components/kit/format";
+import { donutSlices, releaseName } from "@/components/kit/format";
 import { Heatmap } from "@/components/kit/heatmap";
 import { PageHeader } from "@/components/kit/page-header";
 import { PageNote } from "@/components/kit/page-note";
@@ -517,7 +517,7 @@ function Insights({ service }: { service: string | undefined }) {
             labelWidthClass="w-32"
             items={releases.bars.map((b) => ({
               key: b.release,
-              label: b.release,
+              label: releaseName(b.release),
               segments: [{ value: b.value, color: "--destructive" }],
               valueLabel: b.valueLabel,
               title: b.title,

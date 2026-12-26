@@ -6,7 +6,11 @@ import type {
   ErrorGroupTriageState,
   ErrorReleaseStat,
 } from "@nestrix-js/protocol";
-import { formatFraction, twoDigits } from "@/components/kit/format";
+import {
+  formatFraction,
+  releaseName,
+  twoDigits,
+} from "@/components/kit/format";
 
 /** A group's state; the backend computes it (`ErrorGroup.state`), see `ErrorGroupState`. */
 export type GroupState = ErrorGroupState;
@@ -62,13 +66,13 @@ export function triageText(
 ): string {
   const label = TRIAGE_LABEL[triage.state];
   if (triage.state === "resolved" && triage.resolvedInRelease !== undefined)
-    return `${label} in ${triage.resolvedInRelease}`;
+    return `${label} in ${releaseName(triage.resolvedInRelease)}`;
   if (
     triage.state === "regressed" &&
     triage.resolvedInRelease !== undefined &&
     lastSeenRelease !== undefined
   )
-    return `Regressed: resolved in ${triage.resolvedInRelease}, back in ${lastSeenRelease}`;
+    return `Regressed: resolved in ${releaseName(triage.resolvedInRelease)}, back in ${releaseName(lastSeenRelease)}`;
   return label;
 }
 
@@ -113,8 +117,11 @@ export function releaseText(
   group: Pick<ErrorGroup, "firstSeenRelease" | "lastSeenRelease">,
 ): string | undefined {
   const { firstSeenRelease: first, lastSeenRelease: last } = group;
-  if (last === undefined) return first;
-  return first !== undefined && first !== last ? `${first} → ${last}` : last;
+  const newest = last ?? first;
+  if (newest === undefined) return undefined;
+  return first !== undefined && first !== newest
+    ? `${releaseName(first)} → ${releaseName(newest)}`
+    : releaseName(newest);
 }
 
 /** Row labels of the weekday x hour grid (Monday first, as the API's rows) and its columns. */
