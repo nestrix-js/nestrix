@@ -1,7 +1,7 @@
 # Standalone server example: several services, several replicas
 
 `docker-compose.yml` runs PostgreSQL, the published Nestrix server image
-(`ghcr.io/nestrix-js/nestrix-server:0.14.0@sha256:e111be56c6eb373bf0d9501835c71398aa8eb5423349903fbc7aeddf8cff5731`) and two NestJS services from `examples/jaeger`:
+(`ghcr.io/nestrix-js/nestrix-server:0.15.0@sha256:96956a8ac3aa7a7a120559c079b85c75af6adc0425ef3e0fb7e746c4ede059b8`) and two NestJS services from `examples/jaeger`:
 `service-a` calls `service-b`, and `service-b` runs as two replicas. Each service has only
 `OTEL_EXPORTER_OTLP_ENDPOINT=http://nestrix-server:4318`; the code has no Nestrix setting beyond
 `NestrixModule.forRoot({ serviceName })`.
@@ -78,7 +78,7 @@ the endpoint and an ingest key:
 ```yaml
 services:
   nestrix-server:
-    image: ghcr.io/nestrix-js/nestrix-server:0.14.0@sha256:e111be56c6eb373bf0d9501835c71398aa8eb5423349903fbc7aeddf8cff5731
+    image: ghcr.io/nestrix-js/nestrix-server:0.15.0@sha256:96956a8ac3aa7a7a120559c079b85c75af6adc0425ef3e0fb7e746c4ede059b8
     environment:
       DATABASE_URL: ${NESTRIX_DATABASE_URL:?}
       NESTRIX_INGEST_KEYS: ${NESTRIX_INGEST_KEY:?} # at least 32 characters

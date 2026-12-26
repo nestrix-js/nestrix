@@ -14,7 +14,7 @@ flowchart LR
 ```
 
 ::: warning Status
-The server is not on npm. It ships as a Docker image on GHCR (`linux/amd64` and `linux/arm64`, with provenance and an SBOM), tagged `<version>` (for example `0.14.0`) and `latest`.
+The server is not on npm. It ships as a Docker image on GHCR (`linux/amd64` and `linux/arm64`, with provenance and an SBOM), tagged `<version>` (for example `0.15.0`) and `latest`.
 :::
 
 ## Run it
@@ -22,13 +22,13 @@ The server is not on npm. It ships as a Docker image on GHCR (`linux/amd64` and 
 Without cloning the repository:
 
 ```bash
-docker pull ghcr.io/nestrix-js/nestrix-server:0.14.0@sha256:e111be56c6eb373bf0d9501835c71398aa8eb5423349903fbc7aeddf8cff5731
+docker pull ghcr.io/nestrix-js/nestrix-server:0.15.0@sha256:96956a8ac3aa7a7a120559c079b85c75af6adc0425ef3e0fb7e746c4ede059b8
 
 docker run -p 4318:4318 \
   -e DATABASE_URL=postgres://user:password@host:5432/nestrix \
   -e NESTRIX_INGEST_KEYS=<at least 32 characters> \
   -e NESTRIX_ADMIN_PASSWORD=<at least 12 characters> \
-  ghcr.io/nestrix-js/nestrix-server:0.14.0
+  ghcr.io/nestrix-js/nestrix-server:0.15.0
 ```
 
 The reference above is pinned to a version and digest; [Running in production](/guide/production) says how to read the digest of a release and gives sizing, storage growth, backup, upgrades and TLS. A [Docker Swarm stack](https://github.com/nestrix-js/nestrix/tree/main/deploy/swarm) and a [Helm chart](https://github.com/nestrix-js/nestrix/tree/main/deploy/helm/nestrix-server) are in the repository.
