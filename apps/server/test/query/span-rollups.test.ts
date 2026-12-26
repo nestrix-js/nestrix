@@ -2,6 +2,12 @@
  * The rollups of D-136 hold exactly what a read of all stored spans gives, whatever the order the
  * spans came in, how often the work was cut off, and how many instances did it.
  */
+import type {
+  AppMapResponse,
+  ClassStatsResponse,
+  DependenciesResponse,
+  OverviewResponse,
+} from "@nestrix-js/protocol";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { IngestBatch, IngestSpan } from "../../src/ingest/model.js";
@@ -22,6 +28,7 @@ import {
   span,
   type TestDb,
 } from "../storage/helpers.js";
+import { startQueryServer } from "./helpers.js";
 import { differences, rawAnswers, rolledUpAnswers } from "./raw-spans.js";
 
 const MIN = 60_000;
@@ -277,6 +284,54 @@ describe.skipIf(noDatabase)(`span rollups ${skipReason}`, () => {
       "SELECT count(*)::int AS n FROM rollup_queue",
     );
     expect(rows[0]).toEqual({ n: 0 });
+  });
+
+  it("says so on the pages while a window is not filled", async () => {
+    const server = await startQueryServer(db.url);
+    try {
+      const pages = async () => {
+        const [map, dependencies, classes, overview] = await Promise.all([
+          server.json<AppMapResponse>("/api/v1/map?windowMinutes=60"),
+          server.json<DependenciesResponse>(
+            "/api/v1/dependencies?windowMinutes=60",
+          ),
+          server.json<ClassStatsResponse>("/api/v1/classes?windowMinutes=60"),
+          server.json<OverviewResponse>("/api/v1/overview?windowMinutes=60"),
+        ]);
+        return { map, dependencies, classes, overview };
+      };
+      const full = await pages();
+      expect(full.map.edges.length).toBeGreaterThan(0);
+      expect(full.map.truncated).toBeUndefined();
+      expect(full.classes.ownTimeTruncated).toBeUndefined();
+
+      await server.app.get(SpanRollups).stop();
+      await db.pool.query(
+        "TRUNCATE rollup_state, rollup_queue, kind_minutes, class_own_minutes, call_minutes, trace_minutes",
+      );
+      const none = await pages();
+      expect(none.map).toMatchObject({ truncated: true, edges: [] });
+      expect(none.dependencies).toMatchObject({
+        truncated: true,
+        dependencies: [],
+      });
+      expect(none.classes.ownTimeTruncated).toBe(true);
+      expect(none.classes.classes.map((c) => c.calls)).toEqual(
+        full.classes.classes.map((c) => c.calls),
+      );
+      expect(none.overview.status).not.toEqual(full.overview.status);
+      expect(none.overview.previousCovered).toBe(false);
+
+      await fill(rollups());
+      const again = await pages();
+      const calls = (map: AppMapResponse) =>
+        map.edges.map((e) => `${e.from} ${e.to} ${e.calls} ${e.errors}`).sort();
+      expect(calls(again.map)).toEqual(calls(full.map));
+      expect(again.map.truncated).toBeUndefined();
+      expect(again.overview.status).toEqual(full.overview.status);
+    } finally {
+      await server.close();
+    }
   });
 
   it("keeps at most 200 targets a minute, and counts the others together", async () => {
