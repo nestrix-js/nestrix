@@ -112,11 +112,16 @@ export function HistogramChart({
               ctx.save();
               ctx.font = `600 ${12 * dpr}px system-ui, sans-serif`;
               ctx.textAlign = "center";
-              const marks = latest.current.markers.map((m) => ({
-                ...m,
-                // valToPos is relative to the plot area; the canvas starts left of it.
-                x: Math.round(left + u.valToPos(m.x, "x", true)),
-              }));
+              // Percentiles in one bucket share its line, so they share a label: "p95, p99".
+              const marks = [...new Set(latest.current.markers.map((m) => m.x))]
+                .map((bucket) =>
+                  latest.current.markers.filter((m) => m.x === bucket),
+                )
+                .map((same) => ({
+                  color: same[0]?.color ?? "",
+                  label: same.map((m) => m.label).join(", "),
+                  x: Math.round(u.valToPos(same[0]?.x ?? 0, "x", true)),
+                }));
               const rows = assignLabelRows(
                 marks.map((m) => ({
                   x: m.x / dpr,
