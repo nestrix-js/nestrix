@@ -7,7 +7,7 @@ Nestrix records what each request does as a trace, and shows the traces in your 
 A **trace** is one request (or job, or message) from start to end. It is made of **spans**: one for the request, and one for each piece of work inside it, with a start, a duration and what it did.
 
 ```mermaid
-flowchart LR
+flowchart TD
   R[POST /orders] --> C[OrdersController.create]
   C --> S[OrdersService.create]
   S --> P[PaymentsClient.charge]
@@ -27,12 +27,11 @@ Nestrix writes spans through the OpenTelemetry API, the open standard for traces
 ```mermaid
 flowchart LR
   subgraph app[Your NestJS app]
-    N[Nestrix records spans] --> K[Secrets removed]
-    K --> M[(Memory of this process)]
-    M --> UI[Dashboard at /_nestrix]
+    N[Spans, secrets removed] --> M[(Memory)]
+    M --> UI[Dashboard]
   end
-  K -->|OTLP over HTTP| S[Nestrix server]
-  K -->|OTLP over HTTP| O[Jaeger, Grafana, Datadog]
+  N -->|OTLP| S[Nestrix server]
+  N -->|OTLP| O[Jaeger, Grafana, Datadog]
   S --> PG[(PostgreSQL)]
 ```
 

@@ -145,9 +145,9 @@ An app sends straight to the server by default, and that is enough for most. Whi
 
 ```mermaid
 flowchart LR
-  A[Your app] -->|OTLP, answers at once| C[Collector next to it]
+  A[Your app] -->|OTLP| C[Collector next to it]
   C --> Q[(Queue on disk)]
-  Q -->|retries until taken| S[Nestrix server]
+  Q -->|retries| S[Nestrix server]
   S --> P[(PostgreSQL)]
 ```
 

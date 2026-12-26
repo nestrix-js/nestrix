@@ -13,12 +13,11 @@ The dashboard is closed unless something positive opens it, and its API never em
 - The request carries the startup token cookie.
 
 ```mermaid
-flowchart TD
-  R[A request for the dashboard] --> E{NODE_ENV is development or unset?}
-  E -->|no| X[404, nothing in it]
-  E -->|yes| L{From this machine, not through a proxy?}
+flowchart LR
+  E{Development?} -->|yes| L{This machine?}
+  E -->|no| X[404]
   L -->|no| X
-  L -->|yes| T{Has the startup cookie?}
+  L -->|yes| T{Cookie?}
   T -->|no| P[403: open the link from the log]
   T -->|yes| D[Dashboard]
 ```

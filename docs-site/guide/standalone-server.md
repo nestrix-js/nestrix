@@ -160,12 +160,11 @@ When more than one service name has been seen, the dashboard shows a service sel
 Alert rules (error rate, p95 or an SLO's burn rate over a window, for one service or route) are managed on the dashboard's **Alerts** page (list, create, edit, delete, send a test notification, delivery history) or through `/api/v1/alerts`, and notify a webhook when they fire and when they resolve. Webhooks are signed (`x-nestrix-signature`, HMAC-SHA256 of the timestamp and body) and refused when the host resolves to a private address, unless it is in `NESTRIX_WEBHOOK_ALLOWED_HOSTS`. The server's README has the rule fields and a verification example.
 
 ```mermaid
-stateDiagram-v2
-  [*] --> OK
-  OK --> Pending: over the threshold
-  Pending --> OK: under it again
-  Pending --> Firing: still over after the pending time
-  Firing --> OK: under it, and the webhook says resolved
+flowchart LR
+  A[OK] -->|over| B[Pending]
+  B -->|still over| C[Firing: webhook sent]
+  B -->|under| D[OK, nothing sent]
+  C -->|under| E[OK: resolved is sent]
 ```
 
 A window with fewer requests than the rule's minimum is **no data**. It changes nothing: a firing rule keeps firing.
@@ -195,7 +194,7 @@ sequenceDiagram
   participant S as Nestrix server
   participant I as One instance of your app
   I->>S: check in, every 15 seconds
-  A->>S: capture 30 seconds of this instance
+  A->>S: capture 30 s
   I->>S: check in
   S-->>I: a capture to make
   I->>I: record the CPU profile
