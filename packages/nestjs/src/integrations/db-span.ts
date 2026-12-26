@@ -9,7 +9,6 @@
 import {
   type Attributes,
   type Context,
-  isSpanContextValid,
   type Span,
   SpanKind,
   type TimeInput,
@@ -29,7 +28,7 @@ import {
   SUPPRESS_TRACING_KEY,
   TRACER_NAME,
 } from "../outbound/rules.js";
-import { endNestrixSpan, startNestrixSpan } from "../trace-limit.js";
+import { endNestrixSpan, hasIds, startNestrixSpan } from "../trace-limit.js";
 
 export type DbSystem = "postgresql" | "mysql" | "redis";
 
@@ -53,8 +52,7 @@ export function isSuppressed(ctx: Context): boolean {
 
 /** `true` when `ctx` has an active span with a valid span context. */
 export function hasActiveSpan(ctx: Context): boolean {
-  const span = trace.getSpan(ctx);
-  return span !== undefined && isSpanContextValid(span.spanContext());
+  return hasIds(trace.getSpanContext(ctx));
 }
 
 /** `db.operation.name` plus the target when known, else the operation, else the system. */

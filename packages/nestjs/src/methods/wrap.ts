@@ -10,15 +10,14 @@ import {
   type Attributes,
   type Context,
   context,
-  INVALID_SPANID,
-  INVALID_TRACEID,
-  isSpanContextValid,
   type Span,
+  type SpanContext,
   SpanKind,
   SpanStatusCode,
   TraceFlags,
   trace,
 } from "@opentelemetry/api";
+import { setActiveSpan } from "../context/active-span.js";
 import { diagnostics } from "../diagnostics.js";
 import {
   markLocalRoot,
@@ -29,6 +28,7 @@ import { SUPPRESS_TRACING_KEY } from "../outbound/rules.js";
 import { isTailRecording, isTailUndecided } from "../tail-sampling.js";
 import {
   endNestrixSpan,
+  hasIds,
   noteSkippedSpan,
   reserveSpan,
   startNestrixSpan,
@@ -125,11 +125,6 @@ export function listMethods(proto: object): Array<[string, Fn]> {
     }
   }
   return out;
-}
-
-function hasValidSpan(active: Context): boolean {
-  const sc = trace.getSpanContext(active);
-  return sc !== undefined && isSpanContextValid(sc);
 }
 
 const SKIP_OWN_KEYS: ReadonlySet<PropertyKey> = new Set([
@@ -240,26 +235,21 @@ function report(
 }
 
 /**
- * Whether to skip the span: the active context carries a valid span context without the SAMPLED
+ * Whether to skip the span: `sc`, the active one, is a valid span context without the SAMPLED
  * flag (an unsampled trace). `isRecording()` is not the test: in SDK 3 it is false once a sampled
  * parent ends, which would drop spans for work that outlives the request (architecture §4.3).
- * Validity is checked against the all-zero ids only (what `INVALID_SPAN_CONTEXT` carries). A trace
- * still recorded for the tail decision (D-100) has flags `00` but is not skipped.
+ * A trace still recorded for the tail decision (D-100) has flags `00` but is not skipped.
  */
-function underUnsampledParent(active: Context): boolean {
-  const sc = trace.getSpanContext(active);
+function underUnsampledParent(sc: SpanContext | undefined): boolean {
   return (
-    sc !== undefined &&
+    hasIds(sc) &&
     (sc.traceFlags & TraceFlags.SAMPLED) === 0 &&
-    sc.spanId !== INVALID_SPANID &&
-    sc.traceId !== INVALID_TRACEID &&
     !isTailRecording(sc.traceId)
   );
 }
 
-/** The trace id of `active` when its spans are held for an open tail decision (D-100, D-120). */
-function undecidedTraceOf(active: Context): string | undefined {
-  const sc = trace.getSpanContext(active);
+/** The trace id of `sc` when its spans are held for an open tail decision (D-100, D-120). */
+function undecidedTraceOf(sc: SpanContext | undefined): string | undefined {
   return sc !== undefined &&
     (sc.traceFlags & TraceFlags.SAMPLED) === 0 &&
     isTailUndecided(sc.traceId)
@@ -356,13 +346,13 @@ export function makeWrapper(
         entry === undefined && active.getValue(SUPPRESS_TRACING_KEY) !== true;
       const caller = canWait ? trace.getSpan(active) : undefined;
       const inPending = caller instanceof LazySpan && caller.pending;
+      const sc = inPending ? undefined : trace.getSpanContext(active);
       let undecided: string | undefined;
       if (inPending) undecided = caller.undecidedTrace;
-      else if (canWait) undecided = undecidedTraceOf(active);
+      else if (canWait) undecided = undecidedTraceOf(sc);
       if (scheduled) {
         // A scheduled tick always starts its own trace, linked to whatever was active (D-62): a
         // timer callback can inherit the context of whatever registered it.
-        const sc = trace.getSpanContext(active);
         span = startNestrixSpan(
           trace.getTracer(TRACER_NAME),
           spanName,
@@ -370,11 +360,11 @@ export function makeWrapper(
             kind: SpanKind.INTERNAL,
             attributes,
             root: true,
-            links: sc && isSpanContextValid(sc) ? [{ context: sc }] : undefined,
+            links: hasIds(sc) ? [{ context: sc }] : undefined,
           },
           active,
         );
-      } else if (!inPending && underUnsampledParent(active)) {
+      } else if (!inPending && underUnsampledParent(sc)) {
         // No span; if the parent was dropped by maxSpansPerTrace, count this one too (D-78).
         noteSkippedSpan(active, SpanKind.INTERNAL, attributes);
       } else if (
@@ -382,8 +372,8 @@ export function makeWrapper(
           undecided !== undefined ||
           (plan.minDurationMs > 0 &&
             canWait &&
-            hasValidSpan(active) &&
-            trace.getSpanContext(active)?.isRemote !== true)) &&
+            hasIds(sc) &&
+            sc.isRemote !== true)) &&
         // At the limit the call goes to the sampler, which counts it as dropped.
         (undecided === undefined ||
           plan.minDurationMs > 0 ||
@@ -399,7 +389,10 @@ export function makeWrapper(
           undecided,
           inPending ? caller : undefined,
         );
-      } else if (entry === "job" || hasValidSpan(active)) {
+      } else if (
+        entry === "job" ||
+        hasIds(inPending ? trace.getSpanContext(active) : sc)
+      ) {
         // Ordinary methods: a child of the active span; with no valid active span they get none
         // (D-67). BullMQ `process` starts a root when there is none (D-62).
         span = startNestrixSpan(
@@ -411,7 +404,7 @@ export function makeWrapper(
       }
       // A job's or scheduled tick's root is where `recordError` writes (D-93).
       if (span) {
-        const withSpan = trace.setSpan(active, span);
+        const withSpan = setActiveSpan(active, span);
         if (scheduled) ctx = markLocalRoot(withSpan, span);
         else if (span instanceof LazySpan) ctx = withSpan;
         else ctx = withLocalRoot(active, span, withSpan);

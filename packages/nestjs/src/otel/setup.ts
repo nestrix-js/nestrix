@@ -7,7 +7,7 @@
  * and accepts its answer. `false` means something else owns the provider; Nestrix then
  * builds nothing more and its instrumentation reports through the host's SDK.
  */
-import { context, propagation, trace } from "@opentelemetry/api";
+import { context, propagation, type Tracer, trace } from "@opentelemetry/api";
 import { AsyncLocalStorageContextManager } from "@opentelemetry/context-async-hooks";
 import { W3CTraceContextPropagator } from "@opentelemetry/core";
 import {
@@ -91,6 +91,26 @@ let owned: Owned | undefined;
  * replaces the proxy), and costs one more try and one more line.
  */
 let lostTo: unknown;
+
+/**
+ * The SDK builds a string key at every `getTracer()`, which instrumentation calls for every span.
+ * Answers the usual form, a name alone, from a map.
+ */
+function rememberTracers(provider: TracerProvider): void {
+  const byName = new Map<string, Tracer>();
+  const getTracer = provider.getTracer.bind(provider);
+  provider.getTracer = (name, version, options) => {
+    if (version !== undefined || options !== undefined) {
+      return getTracer(name, version, options);
+    }
+    let tracer = byName.get(name);
+    if (tracer === undefined) {
+      tracer = getTracer(name);
+      byName.set(name, tracer);
+    }
+    return tracer;
+  };
+}
 
 function newCounters(): PipelineCounters {
   return {
@@ -300,6 +320,7 @@ function setup(
       : headSampler,
     spanProcessors: processors,
   });
+  rememberTracers(provider);
 
   // When a host provider exists this writes one "Attempted duplicate registration of
   // API: trace" error, with a stack, to the host's diag logger (if it set one). There

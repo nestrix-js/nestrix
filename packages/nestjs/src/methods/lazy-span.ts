@@ -19,6 +19,7 @@ import {
   SpanKind,
   trace,
 } from "@opentelemetry/api";
+import { setActiveSpan } from "../context/active-span.js";
 import { diagnostics } from "../diagnostics.js";
 import {
   type HeldCall,
@@ -151,7 +152,7 @@ export class LazySpan implements Span, HeldCall {
           this.#parent ??
             (this.#caller === undefined
               ? ROOT_CONTEXT
-              : trace.setSpan(ROOT_CONTEXT, this.#caller)),
+              : setActiveSpan(ROOT_CONTEXT, this.#caller)),
         );
       this.#span = this.#reserved ? startReserved(start) : start();
     } catch (error) {
