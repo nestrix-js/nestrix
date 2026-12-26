@@ -82,7 +82,7 @@ It sees exactly what the dashboard shows, which is already scrubbed and redacted
 
 Text a tool returns is telemetry from your application: a span name or an error message can contain anything. The server tells the model to treat it as data, but give the assistant only the access you would give a colleague reading the dashboard.
 
-A server API token can read the query API and nothing else: it is refused by the UI, token management, alert and SLO writes, and ingest.
+A server API token can read the query API and nothing else: it is refused by the UI, token management, the alert and SLO routes (reads too), and ingest.
 
 ## `start_profile` pauses the app
 
@@ -91,7 +91,7 @@ A server API token can read the query API and nothing else: it is refused by the
 - **Starting a capture pauses the whole app briefly**: about 10 ms per MB of compiled code, tens of milliseconds in a small app, a few hundred in a large one. Requests arriving meanwhile wait. Do not run it against production without the owner's agreement.
 - One capture runs at a time (a second start is answered with "already running"), and a new one cannot start within 10 seconds of the last.
 - Generate the traffic you want profiled while it runs; an idle app returns an empty profile.
-- It works only on an embedded dashboard whose profiler is available (see `overview`). The Nestrix server has no profiler, and the tool says so.
+- It works only on an embedded dashboard whose profiler is available (see `overview`). It cannot start one on the Nestrix server: use the Profiler page of the server's dashboard there.
 - It sends what the endpoint requires from a trusted caller: a JSON body, an `Origin` equal to `NESTRIX_URL`'s origin and `Sec-Fetch-Site: same-origin`, along with the token.
 - A long duration can exceed the tool timeout of your client.
 

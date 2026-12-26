@@ -1,10 +1,12 @@
 # FAQ
 
+Short answers about using Nestrix next to other tools, common install and testing problems, and what it records.
+
 ## Can I use it with Sentry?
 
 Yes, side by side. But with Sentry's defaults `@sentry/node` registers no OpenTelemetry provider, so each tool starts its own trace: a request has two traces, and an outgoing call carries both Nestrix's `traceparent` and Sentry's `sentry-trace` and `baggage` headers on different trace ids. Sentry does not continue an incoming `traceparent`.
 
-For one trace, use `Sentry.init({ dsn, defaultIntegrations: false, integrations: [Sentry.openTelemetryIntegration()] })` after Nestrix has registered its provider. The cost is that Sentry loses its default integrations (uncaught exception and unhandled rejection capture, `linkedErrors`, `dedupe`, `contextLines`, `localVariables`, breadcrumbs and others), so add back the ones you need. This was tested in a spike with Express, an ESM host and `@sentry/node` 11.11, not in the package itself. `enableOpenTelemetrySetup: true` is not supported.
+For one trace, use `Sentry.init({ dsn, defaultIntegrations: false, integrations: [Sentry.openTelemetryIntegration()] })` after Nestrix has registered its provider. The cost is that Sentry loses its default integrations (uncaught exception and unhandled rejection capture, `linkedErrors`, `dedupe`, `contextLines`, `localVariables`, breadcrumbs and others), so add back the ones you need. This was tried once with Express, an ESM host and `@sentry/node` 11.11. The package's tests do not cover it. `enableOpenTelemetrySetup: true` is not supported.
 
 Sentry's transport does not mark its requests as untraced, so an error event sent from inside a failing request would become a child span carrying `traceparent`. Add your Sentry ingest host to `ignore.outgoing`:
 
@@ -25,7 +27,7 @@ Upgrade the host's OpenTelemetry packages to SDK 3 and API 1.10. Do not use `--l
 
 ## Why are there no method spans in my tests?
 
-`@nestjs/testing` is not supported for method spans: Nest gives `Test.createTestingModule` no `instrument` option and offers no public way to decorate instances there. HTTP spans still work. Run an e2e test with `NestFactory.create` if you need method spans. [Testing your app](/guide/testing) shows how to assert on spans.
+Method spans need Nest 12.7 or later under `@nestjs/testing`, and you must pass `instrument` to `Test.createTestingModule`. Earlier versions have no such option. HTTP spans work in every version. [Testing your app](/guide/testing) shows how to assert on spans.
 
 ## Does it use a `Proxy` or need preload flags?
 

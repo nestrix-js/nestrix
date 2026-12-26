@@ -1,6 +1,6 @@
 # Levels 1 to 3
 
-Nestrix adds detail in levels. Each one needs a little more setup than the last.
+Nestrix adds detail in three levels: HTTP requests, your own methods, then database, cache and jobs. This page shows what each level records and how to turn it on.
 
 | Level | What you get | Setup |
 |---|---|---|
@@ -10,7 +10,7 @@ Nestrix adds detail in levels. Each one needs a little more setup than the last.
 
 ## Level 1: HTTP
 
-One server span per request, named `METHOD /route/template` (or just `METHOD` when no route matched, as for a 404). It carries the OpenTelemetry HTTP attributes, `code.function.name` (`Controller.handler`), the status, and the first exception a handler or pipe threw as an exception event. An incoming `traceparent` is continued. A guard's or middleware's exception is not seen there; report it from your exception filter with [`recordError`](/guide/errors#reporting-handled-errors-recorderror). An error thrown once counts once, however many spans record it on its way up, and a thrown 4xx is recorded but not counted as an error ([Errors](/guide/errors)).
+One server span per request, named `METHOD /route/template` (or just `METHOD` when no route matched, as for a 404). It carries the OpenTelemetry HTTP attributes, `code.function.name` (`Controller.handler`), the status, and the first exception a handler or pipe threw as an exception event. An incoming `traceparent` is continued. A guard's or middleware's exception is not seen there; report it from your exception filter with [`recordError`](./errors#reporting-handled-errors-recorderror). An error thrown once counts once, however many spans record it on its way up, and a thrown 4xx is recorded but not counted as an error ([Errors](./errors)).
 
 `node:http` and `fetch` (undici) calls made inside a request get a client span and a `traceparent` header. A request made with no active parent span (a health poller, an error reporter's transport outside a request) gets neither.
 
@@ -64,13 +64,13 @@ NestrixModule.forRoot({
 });
 ```
 
-**Only inside a trace.** A method called with no active span (startup work, a WebSocket handler) gets no span, but is still counted in the dashboard's classes view. Scheduled methods (`@Cron`, `@Interval`, `@Timeout`) start a new root trace on every run with `nestrix.entry = "scheduled"`.
+**Only inside a trace.** A method called with no active span (startup work, a WebSocket handler) gets no span, but is still counted in the dashboard's Classes page. Scheduled methods (`@Cron`, `@Interval`, `@Timeout`) start a new root trace on every run with `nestrix.entry = "scheduled"`.
 
 **Things to know.**
 
 - There is no `Proxy`. `this` stays the real instance, so `#private` members work, and method-level `@UseGuards` keeps applying.
 - The promise a traced method returns must be handled by its caller. A method that handles its own promise (`p.catch(log); return p`) while its caller ignores the return value turns a rejection into an unhandled one.
-- `@nestjs/testing` is not supported: Nest gives the testing module no `instrument` option. HTTP spans still work there. See the [FAQ](/faq) and [Testing your app](/guide/testing).
+- `@nestjs/testing` is not supported: Nest gives the testing module no `instrument` option. HTTP spans still work there. See the [FAQ](../faq) and [Testing your app](./testing).
 
 ## Level 3: database and cache
 
@@ -92,7 +92,7 @@ NestrixModule.forRoot({
 });
 ```
 
-**Why `mysql2` and `ioredis` are opt-in.** Both libraries change behaviour once anything subscribes to their tracing channels. With `mysql2`, an event-emitter query that fails with no `'error'` listener normally raises `uncaughtException`; once Nestrix subscribes, it is silently swallowed. With `ioredis`, a failing command nobody awaits normally raises `unhandledRejection`; once Nestrix subscribes, it does not. That turns a crash into silence, so you opt in knowingly (decision D-49).
+**Why `mysql2` and `ioredis` are opt-in.** Both libraries change behaviour once anything subscribes to their tracing channels. With `mysql2`, an event-emitter query that fails with no `'error'` listener normally raises `uncaughtException`; once Nestrix subscribes, it is silently swallowed. With `ioredis`, a failing command nobody awaits normally raises `unhandledRejection`; once Nestrix subscribes, it does not. That turns a crash into silence, so you opt in knowingly.
 
 **What a span records.** The statement with literals replaced by `?` (strings, numbers, hex and boolean literals; `IN (...)` lists collapsed; comments dropped; cut to 2,048 characters). If Nestrix cannot parse a statement safely it records a fixed placeholder, never the raw text. **Bind parameters are never recorded**, and there is no option to. For Redis the span records the command and its first argument (`GET user:1`), never values. A database span covers the query only, so a saturated connection pool shows as a gap before the span.
 
@@ -100,7 +100,7 @@ NestrixModule.forRoot({
 
 **`pg` and nested copies.** An ORM may bring its own copy of `pg`. Nestrix wraps copies loaded when it starts and again at `onApplicationBootstrap`. A copy first loaded during a request is not traced.
 
-**Queries and commands outside a trace.** A query or command with no active span is dropped by default: for `pg` and `mysql2`, start-up migrations, a scheduler's or workflow engine's poll and anything else outside a request, job or traced method; for `ioredis`, the connection handshake and commands queued before the connection was ready. Each would otherwise be a one-span trace of its own. `rootSpans: true` keeps them as root spans: `pg: { rootSpans: true }`, `mysql2: { rootSpans: true }`, `ioredis: { rootSpans: true }`. Before 0.9.0, `pg` and `mysql2` kept them (decision D-115).
+**Queries and commands outside a trace.** A query or command with no active span is dropped by default: for `pg` and `mysql2`, start-up migrations, a scheduler's or workflow engine's poll and anything else outside a request, job or traced method; for `ioredis`, the connection handshake and commands queued before the connection was ready. Each would otherwise be a one-span trace of its own. `rootSpans: true` keeps them as root spans: `pg: { rootSpans: true }`, `mysql2: { rootSpans: true }`, `ioredis: { rootSpans: true }`.
 
 ## Mail and other outgoing channels
 
@@ -160,7 +160,7 @@ BullModule.forRoot({
 
 It looks its tracer up when BullMQ first uses it, so it works wherever you create it. A failed job marks its `process` span as an error, with the failure reason as the exception; the job's return value is never recorded; BullMQ's parentless housekeeping spans (the stalled-jobs check every 30 s per worker) are dropped unless `rootSpans: true`. `enableMetrics: true` adds BullMQ's job metrics.
 
-**Not `new BullMQOtel()` in an ESM app.** `bullmq-otel` 2.0 is CommonJS only, so it uses the CommonJS copy of `@opentelemetry/api` while Nestrix uses the ESM copy; created inline in `BullModule.forRoot()`, it takes its tracer before Nestrix registers its provider, and BullMQ's spans are silently missing. If you keep it, build it on first use (getters for `tracer` and `contextManager`; the README's "Background jobs" section has the code).
+**Not `new BullMQOtel()` in an ESM app.** `bullmq-otel` 2.0 is CommonJS only, so it uses the CommonJS copy of `@opentelemetry/api` while Nestrix uses the ESM copy; created inline in `BullModule.forRoot()`, it takes its tracer before Nestrix registers its provider, and BullMQ's spans are silently missing. If you keep it, build it on first use (return an object with `tracer` and `contextManager` getters that create it).
 
 A job added during a request stays in that request's trace. The consumer span is a child of the producer span, with no span link, however much later the worker ran it:
 
@@ -174,4 +174,4 @@ GET /orders                      server
           complete emails        ("fail emails" when the job failed)
 ```
 
-A job added outside a request starts a trace of its own. Without `telemetry`, a `@Processor`'s method span is a root span. Nestrix does not wrap BullMQ: BullMQ makes the spans and Nestrix shows them. In the dashboard the `jobs` type filter shows traces that a job started.
+A job added outside a request starts a trace of its own. Without `telemetry`, a `@Processor`'s method span is a root span. Nestrix does not wrap BullMQ: BullMQ makes the spans and Nestrix shows them. In the dashboard the **Jobs** type filter shows traces that a job started.

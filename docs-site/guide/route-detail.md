@@ -1,17 +1,17 @@
 # Route detail: what changed
 
-When the [Overview](/guide/dashboard-tour#overview) says a route got slower or fails more, open the route to see why. The route detail page compares one route with itself on two sides and says, in order of impact, which statement, dependency, method or error explains the change.
+When the [Overview](./dashboard-tour#overview) says a route got slower or fails more, open the route to see why. The route detail page compares one route with itself on two sides and says, in order of impact, which statement, dependency, method or error explains the change.
 
-It is reached from the Overview (a route in Needs attention or Getting better, or a row of its routes table), from the Routes page (the Details link on a row) and from the trace view ("Route details"). The address is `#/route?method=&route=`; leave `method` out to cover every method of the route.
+It is reached from the Overview (a **See what changed** button, a route that got better, or a row of **Routes, slowest first**), from the Routes page (the Details link on a row) and from the trace view ("Route details"). The address is `#/route?method=&route=`; leave `method` out to cover every method of the route.
 
 ## Choosing what to compare
 
 - **Previous window** (the default): the last 15 or 60 minutes against the 15 or 60 minutes before them.
-- **Release against release**: the route's traces whose `service.version` is one release against those of another, anywhere in the store. The picker lists the route's own releases, newest first; it starts with the two newest. Releases come from the `service.version` resource attribute (the `serviceVersion` option, see the [reference](/reference/configuration)).
+- **Release against release**: the route's traces whose `service.version` is one release against those of another, anywhere in the store. The picker lists the route's own releases, newest first; it starts with the two newest. Releases come from the `service.version` resource attribute (the `serviceVersion` option, see the [reference](../reference/configuration)).
 
 ## What the page shows
 
-**KPI tiles.** Requests per minute, p95, p99 and error rate with their change, and queries per request. In window mode they come from the route statistics, which count every request before sampling. In release mode the tiles come from the sampled traces of each side.
+**KPI tiles.** In window mode: requests per minute, p95, p99 and error rate with their change, and queries per request. The first four come from the route statistics, which count every request before sampling. In release mode the tiles show sampled traces, mean time, p95, error rate and queries per request, all from the sampled traces of each side.
 
 **What changed.** One sentence, then up to eight findings ranked by how much of the change they explain. Each finding has a direction (worse or better, with an icon and words, never colour alone), a plain title such as `A new statement runs 6.4 times per request (SELECT … FROM order_items WHERE order_id = $1), adding 214 ms.`, a bar for its share of the change and a link:
 
@@ -28,7 +28,7 @@ It is reached from the Overview (a route in Needs attention or Getting better, o
 
 Findings need at least 5 traces on each side. With fewer, the page says `Not enough traces to compare (N before, M after).` and still shows the tables. A database call is both a statement and a dependency (`postgresql orders-db`), so one change can raise two findings.
 
-A finding opens the page it is about, already filtered, with a "Filtered by" chip you can clear: Queries (the statement text; an N+1 finding also sets the N+1 filter), Dependencies (the host), Classes (the class) or Errors (the route and the exception type).
+A finding opens the page it is about, already filtered: Queries (the statement text; an N+1 finding also sets the N+1 filter), Dependencies (the host), Classes (the class) or Errors (the route and the exception type). You can clear each filter there.
 
 **Latency histogram.** The Routes page's histogram for the current window. In release mode it still shows the window, and the card says so.
 
@@ -42,4 +42,4 @@ Every card carries a label, as everywhere in the dashboard. The KPI tiles (in wi
 
 ## Limits
 
-The embedded dashboard reads its own memory; the standalone server reads PostgreSQL and loads at most 200,000 spans per side, newest traces first, so a route made of a few huge traces can have a side that is empty (a single trace of more than 200,000 spans is not loaded). "Queries per request" adds up the 20 statements the answer carries, so it is a lower bound for a route with more. See also [large traces](/guide/large-traces).
+The embedded dashboard reads its own memory; the standalone server reads PostgreSQL and loads at most 200,000 spans per side, newest traces first, so a route made of a few huge traces can have a side that is empty (a single trace of more than 200,000 spans is not loaded). "Queries per request" adds up the 20 statements the answer carries, so it is a lower bound for a route with more. See also [large traces](./large-traces).

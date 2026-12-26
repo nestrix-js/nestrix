@@ -38,5 +38,4 @@ node examples/jaeger/scripts/check-trace.mjs --no-compose   # Jaeger already run
 On timeout it prints which services Jaeger knows, what the best trace contains and what is missing, then exits 1.
 Environment overrides: `JAEGER_QUERY_URL`, `OTLP_URL`, `CHECK_TIMEOUT_MS`.
 
-The check needs the server spans (P1-06) and outbound `fetch` client spans (P1-09). `ci-job.yml` is the job
-definition to merge into `.github/workflows/ci.yml`.
+The `jaeger` job in `.github/workflows/ci.yml` runs the same check.
