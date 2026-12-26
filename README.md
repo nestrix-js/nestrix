@@ -82,7 +82,7 @@ Nothing leaves your app until you set an endpoint. Run the [standalone server](a
 
 ## Packages
 
-| | |
+| Package | What it is |
 |---|---|
 | [`@nestrix-js/nestjs`](packages/nestjs/README.md) | The module you add to your app. Start here |
 | [`@nestrix-js/ui`](packages/ui/README.md) | The dashboard. Just install it |
