@@ -707,6 +707,9 @@ importers:
       '@nestjs/microservices':
         specifier: ^12.4.2
         version: 12.4.2(@nats-io/transport-node@3.4.0)(@nestjs/common@12.4.2(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@7.2.0))(@nestjs/core@12.4.2)(amqp-connection-manager@5.0.1(amqplib@2.2.0))(amqplib@2.2.0)(ioredis@6.0.0(supports-color@7.2.0))(kafkajs@2.2.4)(mqtt@5.16.1(supports-color@7.2.0))(reflect-metadata@0.2.2)(rxjs@7.8.2)
+      '@nestjs/outbox':
+        specifier: ^1.0.1
+        version: 1.0.1(@nestjs/common@12.4.2(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@7.2.0))(@nestjs/core@12.4.2)(drizzle-orm@0.45.4(@opentelemetry/api@1.10.0)(@types/pg@8.23.1)(@types/sql.js@1.4.11)(mysql2@3.25.0(@types/node@26.6.6))(pg@8.23.1)(sql.js@1.15.2))(mysql2@3.25.0(@types/node@26.6.6))(pg@8.23.1)(reflect-metadata@0.2.2)(rxjs@7.8.2)
       '@nestjs/platform-express':
         specifier: ^12.4.2
         version: 12.4.2(@nestjs/common@12.4.2(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@7.2.0))(@nestjs/core@12.4.2)(rxjs@7.8.2)(supports-color@7.2.0)
@@ -2746,6 +2749,16 @@ packages:
       mqtt:
         optional: true
 
+  '@nestjs/outbox@1.0.1':
+    resolution: {integrity: sha512-fWCBcNYupGUj34u/J6j7srm4m6GWu+Qg3T9Bf7/gV5n0PfwD7YbqbKc6yuwmWzOrdch410KzbdefG5MrO6GJCg==}
+    engines: {node: '>=20.19.0'}
+    hasBin: true
+    peerDependencies:
+      '@nestjs/common': ^11.0.0 || ^12.0.0
+      '@nestjs/core': ^11.0.0 || ^12.0.0
+      reflect-metadata: ^0.1.13 || ^0.2.0
+      rxjs: ^7.1.0
+
   '@nestjs/platform-express@12.0.0':
     resolution: {integrity: sha512-34H2cHJyVs2EkCbR9RrPPXEbANOEMQSxNapD1QyRBFyGyr3YvMB2nwbp0R6EM2WexxGoyrfb9CqJfDz3AknNQA==}
     peerDependencies:
@@ -2877,6 +2890,24 @@ packages:
       express:
         optional: true
       fastify:
+        optional: true
+
+  '@nestjs/store-kit@0.1.4':
+    resolution: {integrity: sha512-1/htxkxuMLTuc4Jf3JxVpoURkokwyz2UY5nSBJVi2zJaF8PP2X/9U/sO/UyGEh8Bb71DjoKGpcpfACLVExWPtA==}
+    engines: {node: '>=20.19.0'}
+    peerDependencies:
+      drizzle-orm: '>=0.29.0 || >=1.0.0-0'
+      kysely: '>=0.27.0'
+      mysql2: ^3.0.0
+      pg: ^8.0.0
+    peerDependenciesMeta:
+      drizzle-orm:
+        optional: true
+      kysely:
+        optional: true
+      mysql2:
+        optional: true
+      pg:
         optional: true
 
   '@nestjs/testing@12.0.0':
@@ -8542,6 +8573,19 @@ snapshots:
       kafkajs: 2.2.4
       mqtt: 5.16.1(supports-color@7.2.0)
 
+  '@nestjs/outbox@1.0.1(@nestjs/common@12.4.2(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@7.2.0))(@nestjs/core@12.4.2)(drizzle-orm@0.45.4(@opentelemetry/api@1.10.0)(@types/pg@8.23.1)(@types/sql.js@1.4.11)(mysql2@3.25.0(@types/node@26.6.6))(pg@8.23.1)(sql.js@1.15.2))(mysql2@3.25.0(@types/node@26.6.6))(pg@8.23.1)(reflect-metadata@0.2.2)(rxjs@7.8.2)':
+    dependencies:
+      '@nestjs/common': 12.4.2(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@7.2.0)
+      '@nestjs/core': 12.4.2(@nestjs/common@12.4.2(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@7.2.0))(@nestjs/microservices@12.4.2)(@nestjs/platform-express@12.4.2)(reflect-metadata@0.2.2)(rxjs@7.8.2)
+      '@nestjs/store-kit': 0.1.4(drizzle-orm@0.45.4(@opentelemetry/api@1.10.0)(@types/pg@8.23.1)(@types/sql.js@1.4.11)(mysql2@3.25.0(@types/node@26.6.6))(pg@8.23.1)(sql.js@1.15.2))(mysql2@3.25.0(@types/node@26.6.6))(pg@8.23.1)
+      reflect-metadata: 0.2.2
+      rxjs: 7.8.2
+    transitivePeerDependencies:
+      - drizzle-orm
+      - kysely
+      - mysql2
+      - pg
+
   '@nestjs/platform-express@12.0.0(@nestjs/common@12.0.0(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@7.2.0))(@nestjs/core@12.0.0)(supports-color@7.2.0)':
     dependencies:
       '@nestjs/common': 12.0.0(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@7.2.0)
@@ -8740,6 +8784,12 @@ snapshots:
       '@nestjs/platform-node': 12.4.2(@nestjs/common@12.4.2(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@7.2.0))(@nestjs/core@12.4.2)(rxjs@7.8.2)(supports-color@7.2.0)
       express: 5.3.0(supports-color@7.2.0)
       fastify: 5.12.8
+
+  '@nestjs/store-kit@0.1.4(drizzle-orm@0.45.4(@opentelemetry/api@1.10.0)(@types/pg@8.23.1)(@types/sql.js@1.4.11)(mysql2@3.25.0(@types/node@26.6.6))(pg@8.23.1)(sql.js@1.15.2))(mysql2@3.25.0(@types/node@26.6.6))(pg@8.23.1)':
+    optionalDependencies:
+      drizzle-orm: 0.45.4(@opentelemetry/api@1.10.0)(@types/pg@8.23.1)(@types/sql.js@1.4.11)(mysql2@3.25.0(@types/node@26.6.6))(pg@8.23.1)(sql.js@1.15.2)
+      mysql2: 3.25.0(@types/node@26.6.6)
+      pg: 8.23.1
 
   '@nestjs/testing@12.0.0(@nestjs/common@12.0.0(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@7.2.0))(@nestjs/core@12.0.0)(@nestjs/microservices@12.0.4)(@nestjs/platform-express@12.0.0)':
     dependencies:

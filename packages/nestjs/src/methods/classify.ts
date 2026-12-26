@@ -3,9 +3,9 @@
 // span shape"), and which of its methods are entry points (D-62).
 //
 // Nest's watermark keys come from `@nestjs/common`'s public `constants` entry. The keys of
-// `@nestjs/schedule` and `@nestjs/bullmq` are written out: those packages are optional and must not
-// be imported at runtime (`test/methods/classify.test.ts` checks the strings against the installed
-// packages).
+// `@nestjs/schedule`, `@nestjs/bullmq` and `@nestjs/outbox` are written out: those packages are
+// optional and must not be imported at runtime (`test/methods/classify.test.ts` checks the strings
+// against the installed packages).
 import "reflect-metadata";
 import {
   CATCH_WATERMARK,
@@ -29,7 +29,10 @@ export const SCHEDULE_METADATA_KEYS: readonly string[] = [
   "SCHEDULE_TIMEOUT_OPTIONS",
 ];
 
-export type EntryKind = "scheduled" | "job";
+/** `@nestjs/outbox`'s `OUTBOX_HANDLER_METADATA`, set on an `@OnOutboxMessage()` method's function. */
+export const OUTBOX_HANDLER_METADATA = "nestjs:outbox:handlers";
+
+export type EntryKind = "scheduled" | "job" | "message";
 
 const ENHANCER_KINDS: ReadonlySet<MethodClassKind> = new Set([
   "guard",
@@ -127,7 +130,7 @@ export function isScheduledMethod(fn: unknown): boolean {
   return false;
 }
 
-/** The entry kind of a method (D-62), or undefined for an ordinary method. */
+/** The entry kind of a method (D-62, D-133), or undefined for an ordinary method. */
 export function entryKind(
   kind: MethodClassKind,
   name: string,
@@ -135,5 +138,6 @@ export function entryKind(
 ): EntryKind | undefined {
   if (isScheduledMethod(fn)) return "scheduled";
   if (kind === "processor" && name === "process") return "job";
+  if (ownMeta(OUTBOX_HANDLER_METADATA, fn) !== undefined) return "message";
   return undefined;
 }

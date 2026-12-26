@@ -327,7 +327,7 @@ const ATTR_ROUTE = "http.route";
 const ATTR_STATUS = "http.response.status_code";
 const ATTR_USER_ID = "user.id";
 const ATTR_SERVICE_VERSION = "service.version";
-/** Set by Nestrix's entry-method spans (P3-02, D-62): `job` or `scheduled`. */
+/** Set by Nestrix's entry-method spans (P3-02, D-62, D-133): `job`, `scheduled` or `message`. */
 const ATTR_NESTRIX_ENTRY = "nestrix.entry";
 
 /**
