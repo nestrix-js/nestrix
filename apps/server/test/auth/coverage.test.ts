@@ -2,6 +2,7 @@
 // unknown paths, the guard behind the middleware, cross-site refusal, CORS, and the 503 mode
 // without NESTRIX_ADMIN_PASSWORD. Ingest is never affected.
 import "reflect-metadata";
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { Controller, Get, Header, Logger, Module, Post } from "@nestjs/common";
@@ -194,6 +195,38 @@ describe("with an admin password", () => {
       "sec-fetch-site": "cross-site",
     });
     expect(ingest.status).toBe(200);
+  });
+
+  it("answers a link on another site with a page that opens the address again, and with nothing else", async () => {
+    const link = {
+      "sec-fetch-site": "cross-site",
+      "sec-fetch-mode": "navigate",
+      "sec-fetch-dest": "document",
+      cookie: signedCookie(),
+    };
+    for (const path of ["/", "/login"]) {
+      const opened = await rawRequest(baseUrl, "GET", path, link);
+      expect(opened.status).toBe(200);
+      const script = /<script>(.*)<\/script>/.exec(opened.body)?.[1] ?? "";
+      expect(script).toContain("location.replace(to)");
+      expect(opened.headers["content-security-policy"]).toContain(
+        `script-src 'sha256-${createHash("sha256").update(script).digest("base64")}'`,
+      );
+    }
+    for (const [method, path, more] of [
+      ["GET", "/api/v1/probe", {}],
+      ["POST", "/login", {}],
+      ["GET", "/logout", {}],
+      ["GET", "/login/oidc", {}],
+      ["GET", "/", { "sec-fetch-dest": "iframe" }],
+      ["GET", "/", { "sec-fetch-mode": "no-cors" }],
+    ] as const) {
+      const refused = await rawRequest(baseUrl, method, path, {
+        ...link,
+        ...more,
+      });
+      expect([method, path, refused.status]).toEqual([method, path, 403]);
+    }
   });
 
   it("never emits Access-Control-* headers, preflight included", async () => {

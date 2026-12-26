@@ -77,6 +77,7 @@ import {
   isLoopbackPlainHttp,
   JSON_TYPE,
   LOGIN_CSP,
+  opensPage,
   originMatchesHost,
   pathnameOf,
   setSecurityHeaders,
@@ -111,6 +112,8 @@ import {
   OIDC_START_PATH,
   PASSWORD_NOT_SET_MESSAGE,
   passwordNotSetPage,
+  REOPEN_CSP,
+  reopenPage,
   signedInPage,
 } from "./pages.js";
 import {
@@ -561,6 +564,21 @@ export class AdminAuth implements OnModuleInit {
     // `Sec-Fetch-Site`; only `GET`/`HEAD` reach it this way.
     const callback = OIDC_CALLBACK_ROUTE.test(path) && SAFE_METHODS.has(method);
     if (!callback && isCrossSite(req)) {
+      if (
+        method === "GET" &&
+        !api &&
+        opensPage(req) &&
+        !LOGOUT_ROUTE.test(path) &&
+        !OIDC_START_ROUTE.test(path)
+      ) {
+        writeRaw(res, {
+          status: 200,
+          csp: REOPEN_CSP,
+          contentType: HTML_TYPE,
+          body: reopenPage(),
+        });
+        return false;
+      }
       this.refuse(
         res,
         api,
