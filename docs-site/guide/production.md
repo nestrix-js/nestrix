@@ -38,6 +38,8 @@ Memory for requests in flight is capped at 320 MiB for the whole server, but the
 
 To run in less memory, lower the budget with `NESTRIX_INGEST_MEMORY_BUDGET_MB` (32 to 1024 MiB) and give the container at least **200 MiB + 1.6 × the budget** (**measured** at 32, 64 and 128 MiB in a Linux container; at 128 MiB a 352 MiB limit was killed for memory and 416 MiB held, see the server README, "Choosing a budget"). Below 320 MiB the per-request limits shrink with the budget (a 128 MiB budget allows 8 MiB bodies and 40 000 spans per request; **from the code**), so lower the exporters' batch size to match, and expect more 503s under bursts (exporters retry). Requests and limits for a 128 MiB budget, **estimate**: 256 MiB requested, 448 MiB limit.
 
+**Traffic from the app.** Exports to another machine are compressed with gzip. **Measured** on 2026-12-27 on one real app at full rate: 26 MB instead of 480 MB for 44,000 requests (18 times less), for 0.16 ms more CPU a request (4.75 to 4.91 ms). `OTEL_EXPORTER_OTLP_COMPRESSION=none` turns it off.
+
 What the numbers leave out: dashboard queries (a heavy page on a large database costs PostgreSQL more than ingest does), traces with many more attributes, and network between the pieces.
 
 ### Storage
@@ -81,11 +83,11 @@ The server needs PostgreSQL with `CREATE`, `INSERT`, partition and advisory-lock
 
 | Setting | Value in the stack and chart | Why |
 |---|---|---|
-| `max_connections` | 100 | Each server replica keeps a pool of up to 10 connections (from the code), so 2 replicas use up to 20. Leave room for `psql`, `pg_dump` and more replicas: `10 x replicas + 10` at least. |
+| `max_connections` | 100 | Each server replica opens up to 15 connections: 10 for ingest and writes, 4 for the dashboard's pages, 1 for `/readyz`. Leave room for `psql`, `pg_dump` and more replicas: `15 x replicas + 10` at least. |
 | `shared_buffers` | 512MB | **Estimate**, a quarter of a 2 GiB limit. The hot data is the newest partitions. |
 | `autovacuum_vacuum_scale_factor`, `autovacuum_analyze_scale_factor` | 0.05 | **Estimate.** The per-minute rollup tables (`route_minutes`, `class_minutes`, and the other rollups) are updated in place by every batch (`ON CONFLICT` upserts), so they are the tables that collect dead rows; the span tables are append-only and dropped by day. A smaller scale factor makes autovacuum visit the rollups sooner. The defaults (0.2 and 0.1) also work for a small install. |
 
-Everything else can stay at the defaults.
+Everything else can stay at the defaults. The server turns JIT off and sets the statement timeout of the dashboard's reads (`NESTRIX_QUERY_TIMEOUT_MS`, 30 s) on its own connections.
 
 ## Backup and restore
 

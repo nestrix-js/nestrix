@@ -34,7 +34,7 @@ import {
   catalogEntry,
   METRIC_CATALOG,
 } from "../metrics/catalog.js";
-import { STORAGE_POOL } from "../storage/storage.module.js";
+import { STORAGE_READ_POOL } from "../storage/storage.module.js";
 import { PostgresIngestSink } from "../storage/writer.js";
 import { adder, type Scope, scopeSql } from "./scope.js";
 
@@ -142,7 +142,7 @@ interface Window {
 @Injectable()
 export class MetricsService {
   constructor(
-    @Inject(STORAGE_POOL) private readonly pool: pg.Pool,
+    @Inject(STORAGE_READ_POOL) private readonly pool: pg.Pool,
     @Inject(SERVER_CONFIG) private readonly config: ServerConfig,
     @Optional()
     @Inject(PostgresIngestSink)

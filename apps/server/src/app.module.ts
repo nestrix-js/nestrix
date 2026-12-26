@@ -68,6 +68,7 @@ export class AppModule {
               StorageModule.forRoot({
                 databaseUrl: config.databaseUrl,
                 retentionDays: config.retentionDays,
+                queryTimeoutMs: config.queryTimeoutMs,
                 logRetentionDays: config.logStore.retentionDays,
                 writer: {
                   maxSpansPerTrace: config.maxSpansPerTrace,

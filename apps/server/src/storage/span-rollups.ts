@@ -433,7 +433,6 @@ export class SpanRollups {
     // nested loop over them would be quadratic. The one it needs (LATERAL) is still used.
     await client.query("SET LOCAL enable_nestloop = off");
     await client.query("SET LOCAL enable_mergejoin = off");
-    await client.query("SET LOCAL jit = off");
     await client.query("SET LOCAL work_mem = '16MB'");
     const oldest = new Date(this.partitions.acceptedDays().first * DAY_MS);
     let part: Trace[] = [];

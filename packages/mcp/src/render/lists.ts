@@ -269,7 +269,7 @@ export function renderOverview(input: OverviewInput): string {
     `Sampling: ${meta.sampling.owner === "nestrix" ? `${trimRate(meta.sampling.rate)} of requests are stored as traces` : "owned by the host app (rate unknown)"}. ${statisticsCounting(meta.mode)}`,
   );
   lines.push(
-    `Store: ${meta.store.traces}/${meta.store.maxTraces} traces, ${meta.store.spans} spans, ${meta.store.evictedTraces} evicted, ${meta.store.droppedSpans} spans dropped.`,
+    `Store: ${meta.store.estimated ? "about " : ""}${meta.store.traces}/${meta.store.maxTraces} traces, ${meta.store.estimated ? "about " : ""}${meta.store.spans} spans, ${meta.store.evictedTraces} evicted, ${meta.store.droppedSpans} spans dropped.`,
   );
   lines.push(
     `CPU profiler: ${meta.profiler.available ? (meta.profiler.running ? "available, a capture is running" : "available (start_profile)") : "not available here (embedded dashboards only)"}.`,

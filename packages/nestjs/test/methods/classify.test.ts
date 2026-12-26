@@ -21,6 +21,7 @@ import {
   entryKind,
   isMarkedClass,
   isScheduledMethod,
+  OUTBOX_HANDLER_METADATA,
   SCHEDULE_METADATA_KEYS,
 } from "../../src/methods/classify.js";
 
@@ -50,6 +51,13 @@ describe("metadata keys match the installed packages", () => {
   it("@nestjs/bullmq", () => {
     expect(BULLMQ_PROCESSOR_METADATA).toBe(
       constants("@nestjs/bullmq", "bull.constants.js").PROCESSOR_METADATA,
+    );
+  });
+
+  it("@nestjs/outbox", () => {
+    expect(OUTBOX_HANDLER_METADATA).toBe(
+      constants("@nestjs/outbox", "outbox.constants.js")
+        .OUTBOX_HANDLER_METADATA,
     );
   });
 });

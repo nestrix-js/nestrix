@@ -26,6 +26,7 @@ services:
       NESTRIX_SESSION_SECRET_FILE: /run/secrets/nestrix_session_secret
       NESTRIX_PUBLIC_URL: https://${NESTRIX_DOMAIN:?set NESTRIX_DOMAIN, for example nestrix.example.com}
       NESTRIX_RETENTION_DAYS: ${NESTRIX_RETENTION_DAYS:-7}
+      NESTRIX_QUERY_TIMEOUT_MS: ${NESTRIX_QUERY_TIMEOUT_MS:-30000}
       # The overlay network below: only Caddy (and the services you attach) can reach the server on
       # it, so the proxy's address range is the one place X-Forwarded-For is believed.
       NESTRIX_TRUSTED_PROXIES: 10.201.0.0/24

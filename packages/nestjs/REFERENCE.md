@@ -411,6 +411,7 @@ import { NestrixModule } from "@nestrix-js/nestjs";
           endpoint: "http://otel-collector:4318",
           headers: { authorization: "Bearer my-token" },
           timeoutMillis: 10_000,
+          compression: "gzip",
         },
         queue: {
           maxQueueSize: 2048,
@@ -501,6 +502,7 @@ An invalid `methods` or `integrations` value throws, like the other options.
 | `export.otlp.endpoint` | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` (used as given), then `OTEL_EXPORTER_OTLP_ENDPOINT` | Base URL such as `http://localhost:4318`; `/v1/traces` is appended. With no endpoint anywhere, nothing is exported. |
 | `export.otlp.headers` | `OTEL_EXPORTER_OTLP_HEADERS` and `OTEL_EXPORTER_OTLP_TRACES_HEADERS` | Headers sent with every export request, for example an API key. The option wins over both variables, key by key; the traces variable wins over the generic one. |
 | `export.otlp.timeoutMillis` | `10000` | Timeout per export request. Positive integer. |
+| `export.otlp.compression` | `OTEL_EXPORTER_OTLP_COMPRESSION` and its `_TRACES_`, `_LOGS_` and `_METRICS_` forms, then `gzip`; `none` when the endpoint is this machine (`localhost`, `127.x.x.x`, `[::1]`) | `"gzip"` or `"none"`, for the request bodies of all three signals. Every OTLP receiver must accept gzip. |
 
 ### `export.queue`
 
@@ -630,11 +632,12 @@ Ignored while the dashboard is off. See [Memory and the `store` option](#memory-
 | `OTEL_EXPORTER_OTLP_TRACES_HEADERS_FILE` | The same, for `OTEL_EXPORTER_OTLP_TRACES_HEADERS`. |
 | `OTEL_EXPORTER_OTLP_LOGS_HEADERS_FILE` | The same, for `OTEL_EXPORTER_OTLP_LOGS_HEADERS`. |
 | `OTEL_EXPORTER_OTLP_METRICS_HEADERS_FILE` | The same, for `OTEL_EXPORTER_OTLP_METRICS_HEADERS`. |
+| `OTEL_EXPORTER_OTLP_COMPRESSION` | `gzip` or `none`, for every signal. Unset: gzip, except to this machine. `none` turns it off. |
+| `OTEL_EXPORTER_OTLP_TRACES_COMPRESSION`, `OTEL_EXPORTER_OTLP_LOGS_COMPRESSION`, `OTEL_EXPORTER_OTLP_METRICS_COMPRESSION` | The same, for one signal; wins over the generic one. |
 | `OTEL_METRIC_EXPORT_INTERVAL` | Milliseconds between metric exports. Default `60000`; a value that is not a positive integer is ignored. |
 
 An option always wins over the variable of the same meaning. Nestrix itself reads no other `OTEL_*` variables. In particular `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG`, `OTEL_SDK_DISABLED` and `OTEL_EXPORTER_OTLP_PROTOCOL` are not read: use `sampleRate` (or `NESTRIX_SAMPLE_RATE`) and `enabled` (or `NESTRIX_ENABLED`), and note that export is OTLP/HTTP with protobuf only. The OTLP exporter Nestrix uses reads some on its own, though:
 
-- `OTEL_EXPORTER_OTLP_COMPRESSION` and `OTEL_EXPORTER_OTLP_TRACES_COMPRESSION` take effect (read by `@opentelemetry/otlp-exporter-base` 0.301.1; found in its source, not run through Nestrix).
 - `OTEL_EXPORTER_OTLP_TIMEOUT` has no effect: Nestrix always passes `timeoutMillis` (default 10000).
 - `OTEL_EXPORTER_OTLP_CERTIFICATE`, `…_CLIENT_CERTIFICATE` and `…_CLIENT_KEY` (and their `_TRACES_` forms) have no effect through Nestrix: the exporter uses them only to build its default HTTP agent, and Nestrix supplies its own agent factory, which wins in the exporter's configuration merge. Use a collector or proxy in front for mutual TLS.
 
@@ -753,10 +756,11 @@ export class AppModule {}
 
 `exclude` wins over `include`, which wins over `enhancers`, which wins over the own-class default. `methods: false` turns method spans off. Nestrix's own providers are never traced.
 
-**Only inside a trace.** A method called with no active span, such as startup work in `onModuleInit` or a WebSocket gateway handler, gets no span: a root span there would only fill the trace list. It is still counted in the [classes view](#classes-view-and-app-map). Two kinds of method are the exception, because they start work of their own:
+**Only inside a trace.** A method called with no active span, such as startup work in `onModuleInit` or a WebSocket gateway handler, gets no span: a root span there would only fill the trace list. It is still counted in the [classes view](#classes-view-and-app-map). Three kinds of method are the exception, because they start work of their own:
 
 - **Scheduled methods** (`@Cron`, `@Interval` and `@Timeout` from `@nestjs/schedule`) start a new root trace on every run, with `nestrix.entry = "scheduled"`, linked to whatever span was active when the timer fired. They never hang under one old trace.
 - **A BullMQ `@Processor`'s `process`** is a child of the job's consumer span when BullMQ's telemetry is on, and a new root with `nestrix.entry = "job"` otherwise. See [BullMQ](#background-jobs-bullmq).
+- **An `@OnOutboxMessage()` handler of `@nestjs/outbox`** starts a new root trace for every delivery, with `nestrix.entry = "message"`. See [Outbox messages](#outbox-messages-nestjsoutbox).
 
 Things to know:
 
@@ -895,6 +899,24 @@ GET /orders                      server
 ```
 
 The consumer span is a **child** of the producer span in the same trace, with no span link, so a request and the jobs it queued show as one trace, however much later the worker ran them. A job added outside a request (no active span) starts a trace of its own. Making a long or repeated job its own trace, linked to the request that queued it, is planned (D-78), not built. Without `telemetry`, the processor's method span (if `NestrixInstrument` is on) is a root span: nothing connects it to the request that queued the job. In the dashboard's request list, the `jobs` type filter shows traces that a job started.
+
+## Outbox messages (`@nestjs/outbox`)
+
+With `NestrixInstrument` ([level 2](#method-spans-level-2)), an `@OnOutboxMessage()` handler needs no setup: each delivery the relay makes is a trace of its own, with the methods, queries, logs and errors of the handler under it.
+
+```text
+outbox order.placed (order-mails)   consumer, nestrix.entry = "message", attempt 1
+  MailService.send
+    POST smtp.example.com           client
+```
+
+The root is named by topic and consumer. Its attributes: `messaging.system` (`nestjs_outbox`), `messaging.destination.name` (the topic), `messaging.consumer.group.name` (the consumer), `messaging.message.id`, `messaging.operation.type` (`process`), `nestrix.messaging.attempt` (1 on the first delivery), and those of a method span. **The payload and the headers of the message are never recorded.**
+
+- A handler that throws makes a failed trace; each retry is another trace, with the next attempt. As for a job, its error is never an expected one.
+- In the dashboard and the standalone server these traces are under the **Jobs** type filter. The head sampling rate and `tail` apply as to any other root.
+- The trace is not linked to the request that published the message: `@nestjs/outbox` carries no trace context.
+- A message the inbox skips as already processed runs no handler, so it has no trace. The relay's own queries (its polls, the inbox record) are not in the trace.
+- A handler the application calls itself is an ordinary method span. For one that returns an Observable the span ends when the method returns, as for every method.
 
 ## Sampling: keep errors and slow requests
 

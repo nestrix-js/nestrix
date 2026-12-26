@@ -308,7 +308,7 @@ describe("slow clients", () => {
     try {
       const http = server.app.getHttpServer();
       expect(http.requestTimeout).toBe(60_000);
-      expect(http.headersTimeout).toBe(20_000);
+      expect(http.headersTimeout).toBe(10_000);
       expect(http.maxConnections).toBe(77);
     } finally {
       await server.close();

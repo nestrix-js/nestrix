@@ -9,7 +9,7 @@ import type { OverviewResponse } from "@nestrix-js/protocol";
 import type pg from "pg";
 import { SlosService } from "../slos/slos.service.js";
 import { SpanRollups } from "../storage/span-rollups.js";
-import { STORAGE_POOL } from "../storage/storage.module.js";
+import { STORAGE_READ_POOL } from "../storage/storage.module.js";
 import {
   computeOverview,
   type MinuteRow,
@@ -40,7 +40,7 @@ class Params {
 @Injectable()
 export class OverviewService {
   constructor(
-    @Inject(STORAGE_POOL) private readonly pool: pg.Pool,
+    @Inject(STORAGE_READ_POOL) private readonly pool: pg.Pool,
     private readonly query: QueryService,
     private readonly slos: SlosService,
     @Inject(SpanRollups) private readonly rollups: SpanRollups,
