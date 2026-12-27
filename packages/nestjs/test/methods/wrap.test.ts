@@ -36,6 +36,7 @@ const on = (include: unknown[], extra: Partial<ResolvedMethods> = {}) =>
   configureMethods(
     {
       enabled: true,
+      entriesOnly: false,
       include: include as never,
       exclude: [],
       enhancers: [],
@@ -224,7 +225,7 @@ describe("calls", () => {
     expect(inParent(() => s.get1())).toBe("real");
   });
 
-  it("a disabled plan calls straight through and reports nothing; switching it on traces the same instance", () => {
+  it("an instance without spans has no wrapper; a configuration that wants them wraps it (D-140)", () => {
     on([]);
     @Injectable()
     class Late {
@@ -232,10 +233,13 @@ describe("calls", () => {
         return 7;
       }
     }
-    // Decorated before any config: wrappers installed, plan off.
+    // Decorated before any config, then under one that leaves the class out.
     resetMethodsForTests();
     const l = decorate(new Late());
-    expect(isWrapper(l.m)).toBe(true);
+    expect(Object.getOwnPropertyNames(l)).toEqual([]);
+    const other = on([]);
+    const l2 = decorate(new Late());
+    expect(Object.getOwnPropertyNames(l2)).toEqual([]);
     const { calls, dispose } = recordingSink();
     try {
       expect(l.m()).toBe(7);
@@ -243,9 +247,15 @@ describe("calls", () => {
       expect(calls).toEqual([]);
       on([Late]);
       expect(planOf(Late)?.on).toBe(true);
+      expect(inParent(() => l.m() + l2.m())).toBe(14);
+      expect(spanNames()).toEqual(["Late.m", "Late.m"]);
+      expect(calls.map((c) => c.method)).toEqual(["m", "m"]);
+      // Its configuration gone, a wrapper stays and calls straight through.
+      other();
+      resetMethodsForTests();
+      expect(isWrapper(l.m)).toBe(true);
       expect(inParent(() => l.m())).toBe(7);
-      expect(spanNames()).toEqual(["Late.m"]);
-      expect(calls.map((c) => c.method)).toEqual(["m"]);
+      expect(calls).toHaveLength(2);
     } finally {
       dispose();
     }

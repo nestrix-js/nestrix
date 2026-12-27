@@ -10,6 +10,7 @@ describe("resolveMethods", () => {
   it("defaults: enabled, nothing included or excluded, no enhancers", () => {
     expect(resolveOptions({}, {}).methods).toEqual({
       enabled: true,
+      entriesOnly: false,
       include: [],
       exclude: [],
       enhancers: [],
@@ -36,12 +37,16 @@ describe("resolveMethods", () => {
     ]);
     expect(resolveMethods({ enhancers: false }).enhancers).toEqual([]);
     expect(resolveMethods(false).enabled).toBe(false);
+    expect(resolveMethods("entry")).toEqual({
+      ...resolveMethods(undefined),
+      entriesOnly: true,
+    });
   });
 
   it.each([
-    [null, "methods must be false or an object"],
-    ["yes", "methods must be false or an object"],
-    [true, "methods must be false or an object"],
+    [null, "methods must be false, 'entry' or an object"],
+    ["yes", "methods must be false, 'entry' or an object"],
+    [true, "methods must be false, 'entry' or an object"],
     [{ include: Foo }, "methods.include must be an array"],
     [{ exclude: [42] }, "methods.exclude entries must be a class"],
     [{ enhancers: ["middleware"] }, "methods.enhancers entries must be one of"],

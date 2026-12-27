@@ -33,7 +33,7 @@ await app.listen(3000);
 
 Nest accepts one `instrument` object. To combine with another tool, use `composeInstrument(NestrixInstrument, otherTool)`.
 
-With `NESTRIX_ENABLED=false`, or when every `NestrixModule` in the process is `forRoot({ enabled: false })`, `NestrixInstrument` leaves every instance as Nest created it. An `enabled: false` from `forRootAsync` is known only after Nest has decorated most instances, which then keep switched-off wrappers (about 30 ns per call). To switch method spans from configuration, decide before `NestFactory.create` and use `nestrixInstrumentIf`, which returns `NestrixInstrument` when its argument is true and `undefined` otherwise:
+With `NESTRIX_ENABLED=false`, or when every `NestrixModule` in the process is `forRoot({ enabled: false })`, `NestrixInstrument` leaves every instance as Nest created it. The same goes for an `enabled: false` from `forRootAsync`, and for any class or method that gets no spans. When the configuration is known before `NestFactory.create`, leave the instrument out altogether with `nestrixInstrumentIf`, which returns `NestrixInstrument` when its argument is true and `undefined` otherwise:
 
 ```ts
 import { NestFactory } from "@nestjs/core";

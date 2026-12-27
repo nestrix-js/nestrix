@@ -53,6 +53,8 @@ export interface PlanSwitch {
   readonly kind: MethodClassKind;
   /** Read on every call. `false`: the wrapper calls straight through and reports nothing. */
   on: boolean;
+  /** `methods: 'entry'`: only calls that start work of their own get a span (D-139). */
+  entriesOnly: boolean;
   /** `methods.minDurationMs`; `0`: every call gets a span. */
   minDurationMs: number;
 }
@@ -320,10 +322,22 @@ function untraced(
   return result;
 }
 
+/** Whether the call starts work of its own: a tick, a job, or a message the outbox delivers. */
+function isEntry({ entry }: Wrapped, args: unknown[]): boolean {
+  if (entry !== "message") return entry !== undefined;
+  try {
+    return outboxDelivery(args[1]) !== undefined;
+  } catch {
+    return true; // `invoke` reads it again, and counts the failure
+  }
+}
+
 function invoke(wrapped: Wrapped, self: unknown, args: unknown[]): unknown {
   const { plan, method, spanName, attributes } = wrapped;
   const fn = target(wrapped);
-  if (!plan.on) return Reflect.apply(fn, self, args);
+  if (!plan.on || (plan.entriesOnly && !isEntry(wrapped, args))) {
+    return Reflect.apply(fn, self, args);
+  }
 
   let sink: MethodCallSink | undefined;
   let t0 = 0;

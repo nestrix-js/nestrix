@@ -119,10 +119,11 @@ describe("fault injection (rule 1)", () => {
 });
 
 describe("before any NestrixModule is defined: the environment alone decides", () => {
-  it("NestrixInstrument without a module, NESTRIX_ENABLED unset: (switched-off) wrappers, as before", async () => {
+  it("NestrixInstrument without a module, NESTRIX_ENABLED unset: instances untouched too (D-140)", async () => {
     delete process.env.NESTRIX_ENABLED;
-    const names = await ownNames("express", appWith([]), NestrixInstrument);
-    expect(names.service).toEqual(expect.arrayContaining(["greet", "other"]));
+    const plain = await ownNames("express", appWith([]));
+    const off = await ownNames("express", appWith([]), NestrixInstrument);
+    expect(off).toEqual(plain);
   });
 
   it("NestrixInstrument without a module, NESTRIX_ENABLED=false: instances untouched", async () => {

@@ -134,6 +134,7 @@ function setup(
   configureMethods(
     {
       enabled: true,
+      entriesOnly: false,
       include: [Price, Cart],
       exclude: [],
       enhancers: [],

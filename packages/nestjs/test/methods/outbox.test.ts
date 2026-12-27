@@ -1,7 +1,7 @@
 // D-133: an `@OnOutboxMessage()` handler of the real @nestjs/outbox (its in-memory store and relay)
 // starts a trace of its own per delivery, and never records the payload.
 import "reflect-metadata";
-import { Inject, Injectable, Module } from "@nestjs/common";
+import { Inject, Injectable, Module, type Type } from "@nestjs/common";
 import { OnOutboxMessage, Outbox, OutboxModule } from "@nestjs/outbox";
 import { SpanKind, SpanStatusCode, trace } from "@opentelemetry/api";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -54,10 +54,19 @@ class OrderMails {
 })
 class OutboxApp {}
 
+@Module({
+  imports: [
+    OutboxModule.forRoot({ relay: { pollInterval: 20 } }),
+    NestrixModule.forRoot({ ...BASE_OPTIONS, methods: "entry" }),
+  ],
+  providers: [MailService, OrderMails],
+})
+class EntryApp {}
+
 type App = Awaited<ReturnType<typeof contextInstrumented>>;
 let app: App;
-const boot = async (): Promise<App> => {
-  app = await contextInstrumented(OutboxApp, NestrixInstrument);
+const boot = async (module: Type = OutboxApp): Promise<App> => {
+  app = await contextInstrumented(module, NestrixInstrument);
   return app;
 };
 const deliveries = () =>
@@ -70,6 +79,20 @@ beforeEach(() => {
 afterEach(() => app?.close());
 
 describe("@nestjs/outbox handlers", () => {
+  it("methods: 'entry': a delivery is traced, a call by the application is not (D-139)", async () => {
+    await boot(EntryApp);
+    const tracer = trace.getTracer("test");
+    await tracer.startActiveSpan("request", async (span) => {
+      await app.get(OrderMails).onPlaced({});
+      span.end();
+    });
+    await app.get(Outbox).add({}, { topic: "order.placed", payload: {} });
+    await waitFor(() => deliveries().length === 1);
+    expect(methodSpans().map((s) => s.name)).toEqual([
+      "outbox order.placed (order-mails)",
+    ]);
+  });
+
   it("each delivery is a trace of its own, with the calls it makes under it", async () => {
     // Started and published inside spans: neither is the delivery's parent or link.
     const tracer = trace.getTracer("test");

@@ -477,7 +477,7 @@ Method spans need `instrument: NestrixInstrument` in `main.ts`; see [Method span
 
 | Option | Default | |
 |---|---|---|
-| `methods` | an object, or `false` | Which methods get spans. `false` turns method spans off. |
+| `methods` | an object, `'entry'` or `false` | Which methods get spans. `'entry'`: only those that [start work of their own](#only-the-start-of-work). `false`: none, so scheduled runs and outbox messages leave no trace either. |
 | `methods.include` | none | Classes traced in addition to your own: a class, an exact name or a `RegExp`. |
 | `methods.exclude` | none | Classes never traced, in the same forms. Wins over `include`. |
 | `methods.enhancers` | `false` | `true` for guard, pipe, interceptor and filter spans, or an array such as `['guard']` for some. |
@@ -699,7 +699,7 @@ export async function bootstrap(): Promise<void> {
 }
 ```
 
-**When Nestrix is switched off.** With `NESTRIX_ENABLED=false`, or when every `NestrixModule` in the process is a `forRoot({ enabled: false })`, `NestrixInstrument` leaves every instance exactly as Nest created it: no wrappers, no own properties. Nest decorates most instances before an async factory has run, so an `enabled: false` returned from `forRootAsync` cannot do the same: the instances keep switched-off wrappers (each call costs about 30 ns more). To switch from configuration, decide before `NestFactory.create` and pass the instrument only when tracing is on, with `nestrixInstrumentIf`:
+**When Nestrix is switched off.** With `NESTRIX_ENABLED=false`, or when every `NestrixModule` in the process is a `forRoot({ enabled: false })`, `NestrixInstrument` leaves every instance exactly as Nest created it: no wrappers, no own properties. The same goes for an `enabled: false` returned from `forRootAsync`, and for a class or method that gets no spans: a wrapper is only put on a method that has them. When the configuration is known before `NestFactory.create`, `nestrixInstrumentIf` leaves the instrument out altogether:
 
 <!-- sample: instrument-if -->
 
@@ -755,6 +755,10 @@ export class AppModule {}
 ```
 
 `exclude` wins over `include`, which wins over `enhancers`, which wins over the own-class default. `methods: false` turns method spans off. Nestrix's own providers are never traced.
+
+#### Only the start of work
+
+`methods: 'entry'` makes no spans for ordinary methods, only for the three kinds below that start work of their own. Requests, queries, outgoing calls, jobs and errors are traced as before, and a request still names its handler. It is the setting for production when the app's CPU matters more than which method took the time; switch it to an object while you look for something slow. The [classes view](#classes-view-and-app-map) then has only those three kinds.
 
 **Only inside a trace.** A method called with no active span, such as startup work in `onModuleInit` or a WebSocket gateway handler, gets no span: a root span there would only fill the trace list. It is still counted in the [classes view](#classes-view-and-app-map). Three kinds of method are the exception, because they start work of their own:
 
@@ -1697,16 +1701,16 @@ Measured by the repository's `benchmarks/` workspace on an Apple Silicon Mac (da
 
 CPU added to one request of a Nest app, all threads, in microseconds, when every request is recorded and sent gzipped to a collector. Same machine as above, Express, 8 callers at once, median of 3 runs (`bench:request-cost`):
 
-| Request | Without | Nestrix adds | OpenTelemetry's auto-instrumentation adds |
-| --- | --- | --- | --- |
-| 1 method call, nothing else | 23 | 27 | 37 |
-| 9 method calls, nothing else | 24 | 45 | 37 (no spans for methods) |
-| 30 method calls and 8 `pg` queries | 36 | 154 | not measured |
-| The same, at `sampleRate: 0.1` | 36 | 71 | not measured |
+| Request | Without | Nestrix adds | With `methods: 'entry'` | OpenTelemetry's auto-instrumentation adds |
+| --- | --- | --- | --- | --- |
+| 1 method call, nothing else | 23 | 27 | 22 | 37 |
+| 9 method calls, nothing else | 23 | 45 | 22 | 37 (no spans for methods) |
+| 30 method calls and 8 `pg` queries | 36 | 154 | 72 | not measured |
+| The same, at `sampleRate: 0.1` | 36 | 71 | not measured | not measured |
 
 At 100 requests per second, 45 µs is 0.45% of one CPU core. About 9 µs of it is Nest's: it runs a request through its interceptor chain once an app has any interceptor, and Nestrix has one, so an app that already uses interceptors pays less.
 
-What costs is the number of spans. To pay less, in this order: lower [`sampleRate`](#sampling-keep-errors-and-slow-requests) (failed and slow requests are still kept), or make no spans for methods (`methods: false`).
+What costs is the number of spans. To pay less, make spans only where work starts ([`methods: 'entry'`](#only-the-start-of-work)): in a business API that took 29 to 44% off what Nestrix adds. Then lower [`sampleRate`](#sampling-keep-errors-and-slow-requests), which spares the server more than the app (failed and slow requests are still kept).
 
 ## Licence
 

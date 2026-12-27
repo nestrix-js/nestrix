@@ -141,6 +141,7 @@ function wrapped(): Svc {
   configureMethods(
     {
       enabled: true,
+      entriesOnly: false,
       include: [Svc],
       exclude: [],
       enhancers: [],
@@ -216,6 +217,7 @@ describe("faults on Nestrix's side leave the host's calls unchanged", () => {
     configureMethods(
       {
         enabled: true,
+        entriesOnly: false,
         include: [],
         exclude: [],
         enhancers: [],
@@ -250,6 +252,7 @@ describe("faults on Nestrix's side leave the host's calls unchanged", () => {
     configureMethods(
       {
         enabled: true,
+        entriesOnly: false,
         include: [Pure],
         exclude: [],
         enhancers: [],
@@ -272,6 +275,7 @@ describe("faults on Nestrix's side leave the host's calls unchanged", () => {
     configureMethods(
       {
         enabled: true,
+        entriesOnly: false,
         include: [Swapped],
         exclude: [],
         enhancers: [],
@@ -338,6 +342,7 @@ describe("faults on Nestrix's side leave the host's calls unchanged", () => {
     configureMethods(
       {
         enabled: true,
+        entriesOnly: false,
         include: [re],
         exclude: [],
         enhancers: [],

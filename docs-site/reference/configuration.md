@@ -49,7 +49,7 @@ Method spans need `instrument: NestrixInstrument` in `main.ts`; without it these
 
 | Option | Default | Description |
 |---|---|---|
-| `methods` | an object, or `false` | `false` turns method spans off. |
+| `methods` | an object, `'entry'` or `false` | `'entry'` makes spans only for methods that start work of their own (a scheduled run, a queue job, an outbox message), for less CPU. `false` turns all method spans off, and with them the traces of scheduled runs and outbox messages. |
 | `methods.include` | none | Classes traced in addition to your own controllers, services, repositories and processors: a class, an exact name or a `RegExp`. |
 | `methods.exclude` | none | Classes never traced, in the same forms. Wins over `include`. |
 | `methods.enhancers` | `false` | `true` for guard, pipe, interceptor and filter spans, or an array such as `['guard']` for some. |

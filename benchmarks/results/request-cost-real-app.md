@@ -27,3 +27,34 @@ Measured by hand on 2026-12-28 on an Apple Silicon Mac, Node 26.13: a NestJS bus
 | settings | 628 | 237 | 194 | -18% | 38% before, 31% now |
 | a list of users | 1030 | 437 | 249 | -43% | 42% before, 24% now |
 | a list of audit events | 813 | 299 | 249 | -17% | 37% before, 31% now |
+
+## D-139
+
+The same app and Mac, with this build, in a run of its own: medians of two rounds, 3 s of warm-up and 3 s of load per route, in µs. The first column is the setting of the table above (all the app's methods).
+
+| route | off | all methods add | `methods: 'entry'` adds | and `sampleRate: 0.1` |
+| --- | --- | --- | --- | --- |
+| features | 400 | 218 (55%) | 122 (30%) | 108 (27%) |
+| signed-in user | 936 | 419 (45%) | 273 (29%) | 220 (24%) |
+| settings | 651 | 158 (24%) | 112 (17%) | 132 (20%) |
+| a list of users | 1021 | 246 (24%) | 172 (17%) | 156 (15%) |
+| a list of audit events | 867 | 184 (21%) | 124 (14%) | 106 (12%) |
+
+- **Compare within a table only.** With a second less of warm-up, the first column is up to 120 µs from the one above.
+- **Sampling saves the server's disk, hardly the app's CPU:** a request is recorded until it ends, in case it fails.
+
+## D-140
+
+The same app and Mac, the build before D-140 beside the one with it, in turn: medians of three rounds, 3 s of warm-up and 3 s of load per route, in µs added to the first column.
+
+| route | off | all methods, before | all methods, D-140 | `'entry'`, before | `'entry'`, D-140 |
+| --- | --- | --- | --- | --- | --- |
+| features | 399 | 250 | 206 (52%) | 133 | 103 (26%) |
+| signed-in user | 1005 | 266 | 301 (30%) | 134 | 102 (10%) |
+| settings | 630 | 187 | 159 (25%) | 147 | 172 (27%) |
+| a list of users | 1026 | 264 | 231 (23%) | 223 | 180 (17%) |
+| a list of audit events | 900 | 293 | 213 (24%) | 168 | 156 (17%) |
+| all five | 3960 | 1260 | 1110 (28%) | 805 | 713 (18%) |
+
+- **Read the last row.** In each pair one route went the other way: differences under some 50 µs are within the noise of these runs.
+- A CPU profile of the signed-in user route had 54 µs per request in wrappers that recorded nothing. The profiler makes small functions look dearer than they are.
