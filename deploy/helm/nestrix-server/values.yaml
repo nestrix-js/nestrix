@@ -7,8 +7,8 @@
 # and change both. Leave `digest` empty to run the tag alone (not recommended).
 image:
   repository: ghcr.io/nestrix-js/nestrix-server
-  tag: "0.16.1"
-  digest: sha256:23ecc2bd289db696c1e8dacf572915f9a7a7a54456cfdb1d6f66a2e852ee4916
+  tag: "0.17.0"
+  digest: sha256:9a1685287c84855c1ca0b720c425a1811df6f0082a68990bdcac0565391153de
   pullPolicy: IfNotPresent
 imagePullSecrets: []
 
