@@ -62,14 +62,16 @@ function legacyFromEvents(s: string): string {
  * usually a bound parameter) is the start of the window the caller reads `s` from, when it has
  * one: children are looked for from there, which lets Postgres prune partitions and run the
  * legacy rule as one hash anti-join. The `NOT EXISTS` must stay a top-level conjunct of the
- * caller's `WHERE` for that, so this is a conjunction, not a `CASE`.
+ * caller's `WHERE` for that, so this is a conjunction, not a `CASE`. The first line is the predicate
+ * of the partial index `spans_occurrences_idx` (migration 0028), which the planner can't derive from
+ * the `coalesce`.
  */
 export function occurrenceSql(s: string, from?: string): string {
   const bound =
     from === undefined
       ? `c.start_time >= ${s}.start_time`
       : `c.start_time >= ${from} AND c.start_time >= ${s}.start_time`;
-  return `${s}.is_error
+  return `${s}.is_error AND ${s}.is_occurrence IS NOT FALSE
     AND coalesce(${s}.is_occurrence, ${occurrenceFromEvents(s)})
     AND NOT EXISTS (
       SELECT 1 FROM spans c

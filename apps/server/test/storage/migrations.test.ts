@@ -62,6 +62,7 @@ describe.skipIf(noDatabase)(`migrations ${skipReason}`, () => {
       "0024_spans_ingest_seq_index.sql",
       "0025_metric_minutes_unit.sql",
       "0027_span_rollups.sql",
+      "0028_spans_occurrence_index.sql",
     ];
     const applied = [...a.applied, ...b.applied];
     expect(applied).toEqual(all);
@@ -182,6 +183,7 @@ describe.skipIf(noDatabase)(
       await rm(join(dir, "0024_spans_ingest_seq_index.sql"));
       await rm(join(dir, "0025_metric_minutes_unit.sql"));
       await rm(join(dir, "0027_span_rollups.sql"));
+      await rm(join(dir, "0028_spans_occurrence_index.sql"));
       expect((await runMigrations(db.pool, dir)).applied.at(-1)).toBe(
         "0021_logs_search.sql",
       );
@@ -228,6 +230,7 @@ describe.skipIf(noDatabase)(
         "0024_spans_ingest_seq_index.sql",
         "0025_metric_minutes_unit.sql",
         "0027_span_rollups.sql",
+        "0028_spans_occurrence_index.sql",
       ]);
       const after = await db.pool.query(
         "SELECT indexname FROM pg_indexes WHERE tablename = $1 ORDER BY 1",
@@ -275,6 +278,7 @@ describe.skipIf(noDatabase)(
       await rm(join(dir, "0024_spans_ingest_seq_index.sql"));
       await rm(join(dir, "0025_metric_minutes_unit.sql"));
       await rm(join(dir, "0027_span_rollups.sql"));
+      await rm(join(dir, "0028_spans_occurrence_index.sql"));
       expect((await runMigrations(db.pool, dir)).applied.at(-1)).toBe(
         "0022_logs_search_indexes.sql",
       );
@@ -319,6 +323,7 @@ describe.skipIf(noDatabase)(
         "0024_spans_ingest_seq_index.sql",
         "0025_metric_minutes_unit.sql",
         "0027_span_rollups.sql",
+        "0028_spans_occurrence_index.sql",
       ]);
       expect(await indexes()).toEqual(before);
       const parent = await db.pool.query<{ indisvalid: boolean }>(
@@ -351,6 +356,7 @@ describe.skipIf(noDatabase)(
         await rm(join(dir, "0024_spans_ingest_seq_index.sql"));
         await rm(join(dir, "0025_metric_minutes_unit.sql"));
         await rm(join(dir, "0027_span_rollups.sql"));
+        await rm(join(dir, "0028_spans_occurrence_index.sql"));
         await runMigrations(db2.pool, dir);
         const day = utcDay(Date.now());
         await addPartition(db2.pool, "spans", day);
