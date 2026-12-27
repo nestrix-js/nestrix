@@ -23,6 +23,7 @@ import {
 import {
   ATTR_SPANS_DROPPED,
   dropKindOf,
+  TRACE_IDLE_MILLIS,
   TraceSpanCounter,
 } from "../src/trace-limit.js";
 import { recordingDiagnostics } from "./otel-helpers.js";
@@ -368,6 +369,39 @@ describe("TraceSpanCounter", () => {
     counter.tryRecord("n1", undefined, {});
     counter.tryRecord("n2", undefined, {});
     expect(counter.size).toBe(3);
+  });
+
+  it("keeps traces whose ids end alike apart, and forgets each when its root ends", () => {
+    let now = 0;
+    const counter = new TraceSpanCounter(2, { now: () => now });
+    const ids = ["a", "b", "c"].map((c) => `${c.repeat(29)}0f3`);
+    const root = { setAttribute: vi.fn() };
+    for (const id of ids) {
+      expect(counter.tryRecord(id, undefined, {})).toBe(true);
+      counter.rootStarted(id);
+    }
+    expect(counter.size).toBe(3);
+    const [a, b, c] = ids as [string, string, string];
+    expect(counter.tryRecord(b, undefined, {})).toBe(true);
+    expect(counter.tryRecord(b, undefined, {})).toBe(false);
+    expect(counter.tryRecord(a, undefined, {})).toBe(true);
+    counter.rootEnding(a, root as never);
+    expect(root.setAttribute).not.toHaveBeenCalled();
+    expect(counter.size).toBe(2);
+    // `a` left its slot; the two others are still found where they are.
+    expect(counter.tryRecord(b, undefined, {})).toBe(false);
+    expect(counter.tryRecord(c, undefined, {})).toBe(true);
+    counter.rootEnding(b, root as never);
+    expect(root.setAttribute).toHaveBeenCalledWith(ATTR_SPANS_DROPPED, 2);
+    counter.rootEnding(c, root as never);
+    expect(counter.size).toBe(0);
+    // One in its slot whose root never ends goes when it is idle.
+    counter.tryRecord(a, undefined, {});
+    now = 2 * TRACE_IDLE_MILLIS;
+    counter.tryRecord(`${"d".repeat(29)}111`, undefined, {});
+    expect(counter.size).toBe(1);
+    counter.clear();
+    expect(counter.size).toBe(0);
   });
 
   it("does not track a trace for a span it was not asked to record", () => {

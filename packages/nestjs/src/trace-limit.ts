@@ -13,7 +13,7 @@
  *   ends it through {@link endNestrixSpan}. The "root" is the first Nestrix span of the trace in
  *   this process; the counts are written on it just before it ends.
  *
- * Every exported function catches everything (rule 1). Per-trace state lives in one bounded map.
+ * Every exported function catches everything (rule 1). Per-trace state is bounded.
  */
 import {
   type Attributes,
@@ -41,10 +41,16 @@ export const MAX_TRACKED_TRACES = 10_000;
 /** A trace untouched for this long is forgotten. */
 export const TRACE_IDLE_MILLIS = 60 * 60 * 1000;
 
+/** Slots for live traces, a power of two (see `TraceSpanCounter.slots`). */
+const SLOTS = 1024;
+/** How often the slots are searched for idle traces. */
+const SLOT_SWEEP_MILLIS = 60_000;
+
 export const ATTR_SPANS_DROPPED = "nestrix.trace.spans_dropped";
 export const ATTR_SPANS_DROPPED_PREFIX = "nestrix.trace.spans_dropped.";
 
 interface Entry {
+  readonly traceId: string;
   /** Spans recorded so far (the limit applies to this). */
   recorded: number;
   /** Dropped since the counts were last written on a root. */
@@ -107,12 +113,31 @@ export function dropKindOf(
   }
 }
 
+/** The slot of a trace id: its last three hex digits, in the part W3C asks to be random. */
+function slotOf(traceId: string): number {
+  const digit = (at: number) => {
+    const code = traceId.charCodeAt(at);
+    return (code & 15) + (code > 57 ? 9 : 0);
+  };
+  return ((digit(29) << 8) | (digit(30) << 4) | digit(31)) & (SLOTS - 1);
+}
+
 /**
  * Per-trace span counts. Not thread-safe and not meant to be: Node runs every caller on one
  * thread, and each method finishes synchronously.
  */
 export class TraceSpanCounter {
   readonly limit: number;
+  /**
+   * A live trace sits in the slot of its id; `traces` has only those whose slot was taken. A `Map`
+   * alone is not enough: with an insert and a delete per request V8 builds it a new table every few
+   * requests, each old table points to the next, and once one is in the old generation every entry
+   * after it is kept until the next major collection, with the span and the request it leads to
+   * (D-138). Empty for a counter of few traces, so its bound stays exact.
+   */
+  private readonly slots: (Entry | undefined)[];
+  private inSlots = 0;
+  private slotsSwept = 0;
   private readonly traces = new Map<string, Entry>();
   private readonly maxTraces: number;
   private readonly idleMillis: number;
@@ -125,21 +150,38 @@ export class TraceSpanCounter {
     this.maxTraces = options.maxTraces ?? MAX_TRACKED_TRACES;
     this.idleMillis = options.idleMillis ?? TRACE_IDLE_MILLIS;
     this.now = options.now ?? Date.now;
+    this.slots = new Array(this.maxTraces > SLOTS ? SLOTS : 0).fill(undefined);
   }
 
   /** Traces tracked now. */
   get size(): number {
-    return this.traces.size;
+    return this.inSlots + this.traces.size;
   }
 
   /** Forgets everything (provider shutdown). */
   clear(): void {
+    this.slots.fill(undefined);
+    this.inSlots = 0;
     this.traces.clear();
   }
 
+  private find(traceId: string): Entry | undefined {
+    const entry = this.slots[slotOf(traceId)];
+    if (entry !== undefined && entry.traceId === traceId) return entry;
+    return this.traces.size === 0 ? undefined : this.traces.get(traceId);
+  }
+
+  private forget(traceId: string): void {
+    const slot = slotOf(traceId);
+    if (this.slots[slot]?.traceId === traceId) {
+      this.slots[slot] = undefined;
+      this.inSlots--;
+    } else this.traces.delete(traceId);
+  }
+
   private create(traceId: string, now: number): Entry {
-    this.sweep(now);
     const entry: Entry = {
+      traceId,
       recorded: 0,
       dropped: 0,
       byKind: undefined,
@@ -149,12 +191,30 @@ export class TraceSpanCounter {
       lastSeen: now,
       touches: 0,
     };
-    this.traces.set(traceId, entry);
+    this.sweepSlots(now);
+    if (this.traces.size > 0) this.sweep(now);
+    const slot = slotOf(traceId);
+    if (slot < this.slots.length && this.slots[slot] === undefined) {
+      this.slots[slot] = entry;
+      this.inSlots++;
+    } else this.traces.set(traceId, entry);
     return entry;
   }
 
+  private sweepSlots(now: number): void {
+    if (now - this.slotsSwept < Math.min(SLOT_SWEEP_MILLIS, this.idleMillis)) {
+      return;
+    }
+    this.slotsSwept = now;
+    for (const entry of this.slots) {
+      if (entry !== undefined && now - entry.lastSeen > this.idleMillis) {
+        this.forget(entry.traceId);
+      }
+    }
+  }
+
   /**
-   * Before inserting: look at up to 8 entries at the head of the map. An idle one is forgotten; any
+   * Before inserting, when the map has any: look at up to 8 entries at the head of the map. An idle one is forgotten; any
    * other moves to the tail, so idle ones behind it are reached on later insertions. When the map
    * is full, the first scanned entry that is not live (no local root still running, no host root
    * still open: a leftover whose root never ends) is forgotten instead; a live one is forgotten
@@ -204,7 +264,7 @@ export class TraceSpanCounter {
       prepaid = false;
       return true;
     }
-    const found = this.traces.get(traceId);
+    const found = this.find(traceId);
     let entry: Entry;
     if (found === undefined) entry = this.create(traceId, this.now());
     else {
@@ -221,7 +281,7 @@ export class TraceSpanCounter {
 
   /** Takes a place for a call whose span may start later; `false`, counting nothing, at the limit. */
   reserve(traceId: string): boolean {
-    const entry = this.traces.get(traceId);
+    const entry = this.find(traceId);
     if (entry === undefined) return true;
     this.touch(entry);
     if (entry.recorded >= this.limit) return false;
@@ -231,7 +291,7 @@ export class TraceSpanCounter {
 
   /** A recorded local root of `traceId` started (the processor's `onStart`; after `tryRecord`). */
   rootStarted(traceId: string): void {
-    const entry = this.traces.get(traceId);
+    const entry = this.find(traceId);
     if (entry !== undefined) entry.liveRoots++;
   }
 
@@ -245,7 +305,7 @@ export class TraceSpanCounter {
     kind: SpanKind | undefined,
     attributes: Attributes | undefined,
   ): void {
-    const entry = this.traces.get(traceId);
+    const entry = this.find(traceId);
     if (entry === undefined || entry.recorded < this.limit) return;
     this.touch(entry);
     this.addDrop(entry, kind, attributes);
@@ -279,13 +339,13 @@ export class TraceSpanCounter {
    * trace when its last live root ended.
    */
   rootEnding(traceId: string, span: Pick<Span, "setAttribute">): void {
-    const entry = this.traces.get(traceId);
+    const entry = this.find(traceId);
     if (entry === undefined) return;
     if (entry.liveRoots > 0) entry.liveRoots--;
     try {
       writeCounts(entry, span);
     } finally {
-      if (entry.liveRoots === 0) this.traces.delete(traceId);
+      if (entry.liveRoots === 0) this.forget(traceId);
     }
   }
 
@@ -297,7 +357,7 @@ export class TraceSpanCounter {
     kind: SpanKind | undefined,
     attributes: Attributes | undefined,
   ): boolean {
-    const entry = this.traces.get(traceId);
+    const entry = this.find(traceId);
     if (entry === undefined) return true; // hostStarted creates it
     this.touch(entry);
     if (entry.recorded >= this.limit) {
@@ -314,7 +374,7 @@ export class TraceSpanCounter {
    * (the host's own), so the trace goes on after it ends and its siblings share one budget.
    */
   hostStarted(traceId: string, span: Span, keep = false): void {
-    const found = this.traces.get(traceId);
+    const found = this.find(traceId);
     if (found !== undefined) {
       if (found.root === undefined) {
         found.root = span;
@@ -334,10 +394,10 @@ export class TraceSpanCounter {
    * counts) for the next Nestrix span to carry later counts, until idle expiry or eviction.
    */
   hostEnding(traceId: string, span: Span): void {
-    const entry = this.traces.get(traceId);
+    const entry = this.find(traceId);
     if (entry === undefined || entry.root !== span) return;
     if (entry.keep) entry.root = undefined;
-    else this.traces.delete(traceId);
+    else this.forget(traceId);
     writeCounts(entry, span);
   }
 }

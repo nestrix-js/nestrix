@@ -71,8 +71,35 @@ export const REQUEST_STATE_KEY = createContextKey(
   "@nestrix-js/nestjs http server request state",
 );
 
-/** Raw `IncomingMessage` to its state. Weak, so a request never outlives its socket here. */
-const byRequest = new WeakMap<object, RequestState>();
+class Itself {
+  constructor(object: object) {
+    // biome-ignore lint/correctness/noConstructorReturn: what puts `Stamp`'s field on `object`.
+    return object;
+  }
+}
+
+/**
+ * Keeps the state in a private field on the raw `IncomingMessage`: as invisible to the app as a
+ * `WeakMap` (no reflection, printing or copying shows it) and it goes with the request. With a
+ * `WeakMap`, requests that were over stayed in memory until the next major collection (D-138).
+ */
+class Stamp extends Itself {
+  #state: RequestState;
+
+  private constructor(request: object, state: RequestState) {
+    super(request);
+    this.#state = state;
+  }
+
+  static set(request: object, state: RequestState): void {
+    if (#state in request) request.#state = state;
+    else new Stamp(request, state);
+  }
+
+  static get(request: object): RequestState | undefined {
+    return #state in request ? request.#state : undefined;
+  }
+}
 
 export function getStateFromContext(ctx: Context): RequestState | undefined {
   try {
@@ -87,7 +114,7 @@ export function setStateForRequest(
   rawRequest: object,
   state: RequestState,
 ): void {
-  byRequest.set(rawRequest, state);
+  Stamp.set(rawRequest, state);
 }
 
 /**
@@ -97,10 +124,10 @@ export function setStateForRequest(
 export function getStateForRequest(request: unknown): RequestState | undefined {
   try {
     if (request === null || typeof request !== "object") return undefined;
-    const direct = byRequest.get(request);
+    const direct = Stamp.get(request);
     if (direct) return direct;
     const raw = (request as { raw?: unknown }).raw;
-    if (raw !== null && typeof raw === "object") return byRequest.get(raw);
+    if (raw !== null && typeof raw === "object") return Stamp.get(raw);
   } catch {
     // A request object with a throwing `raw` getter: no state.
   }
