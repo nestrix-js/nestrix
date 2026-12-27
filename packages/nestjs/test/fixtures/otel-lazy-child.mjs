@@ -38,7 +38,7 @@ const handle = setupTelemetry(
 trace.getTracer("child").startSpan("early").end();
 await handle.shutdown();
 const exporterModules = loaded.filter((u) =>
-  /exporter-trace-otlp-http|sdk-metrics/.test(u),
+  /otlp-exporter-base|sdk-metrics/.test(u),
 );
 process.stdout.write(
   `${JSON.stringify({ exporterModules: exporterModules.length, counters: handle.counters })}\n`,

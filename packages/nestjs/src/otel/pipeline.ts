@@ -2,6 +2,7 @@
  * The owned export pipeline: OTLP/HTTP exporter, wrapped for redaction, behind a
  * `BatchSpanProcessor`, behind a guarded processor.
  */
+import { gzipSync } from "node:zlib";
 import {
   createNoopMeter,
   type Meter,
@@ -20,6 +21,7 @@ import {
   type ResponseStatusTracker,
 } from "./export-agent.js";
 import { observeExports } from "./observe-export.js";
+import { readResponse, writeSpans } from "./otlp-spans.js";
 import { createQueueLosses } from "./queue-losses.js";
 import {
   createRedactingExporter,
@@ -162,13 +164,14 @@ export interface Pipeline {
   abort(): void;
 }
 
-type OtlpExporterConfig = ConstructorParameters<
-  typeof import("@opentelemetry/exporter-trace-otlp-http").OTLPTraceExporter
+type OtlpExporterConfig = Parameters<
+  typeof import("@opentelemetry/otlp-exporter-base/node-http").convertLegacyHttpOptions
 >[0];
 
 /**
- * A `SpanExporter` that imports `@opentelemetry/exporter-trace-otlp-http` (and with it
- * sdk-metrics, about 110 files) on first need instead of at module load, so an app with
+ * OpenTelemetry's OTLP/HTTP exporter (settings, sending, retries) with Nestrix's own writer
+ * (otlp-spans.ts, D-138): protobuf, gzipped at level 1 as it is written. It imports
+ * `@opentelemetry/otlp-exporter-base` on first need instead of at module load, so an app with
  * export off never pays for it. The import starts when the pipeline is built, from sync
  * code, so nothing blocks and there is no top-level `await`. Batches handed over before
  * it resolves wait here, inside the batch processor's single in-flight export, while
@@ -179,15 +182,31 @@ type OtlpExporterConfig = ConstructorParameters<
  */
 function createLazyOtlpExporter(
   config: OtlpExporterConfig,
+  gzip: boolean,
   diagnostics: TelemetryDiagnostics,
 ): SpanExporter & { abort(): void } {
   let loaded: SpanExporter | undefined;
   let aborted = false;
   const loading: Promise<void> = import(
-    "@opentelemetry/exporter-trace-otlp-http"
+    "@opentelemetry/otlp-exporter-base/node-http"
   ).then(
-    ({ OTLPTraceExporter }) => {
-      loaded = new OTLPTraceExporter(config);
+    ({ convertLegacyHttpOptions, createOtlpHttpExportDelegate }) => {
+      loaded = createOtlpHttpExportDelegate(
+        convertLegacyHttpOptions(config, "TRACES", "v1/traces", {
+          "Content-Type": "application/x-protobuf",
+          ...(gzip && { "Content-Encoding": "gzip" }),
+        }),
+        {
+          serializeRequest: (spans: ReadableSpan[]) =>
+            writeSpans(spans, (bytes) =>
+              gzip ? gzipSync(bytes, { level: 1 }) : Buffer.from(bytes),
+            ),
+          deserializeResponse: readResponse,
+        },
+        "otlp_http_span_exporter",
+        { name: "span", countItems: (spans: ReadableSpan[]) => spans.length },
+        undefined,
+      );
     },
     (error: unknown) => {
       diagnostics.countFailure("otel.exporter.load", error);
@@ -237,11 +256,11 @@ export function createPipeline(
       url: otlp.url,
       headers: { ...otlp.headers },
       timeoutMillis: otlp.timeoutMillis,
-      // The exporter's own type is an enum of these two words, in a package we do not depend on.
-      compression:
-        otlp.compression as NonNullable<OtlpExporterConfig>["compression"],
+      // The writer compresses; the exporter's own type is an enum of these two words.
+      compression: "none" as NonNullable<OtlpExporterConfig["compression"]>,
       httpAgentOptions: (protocol: string) => agents.factory(protocol),
     },
+    otlp.compression === "gzip",
     diagnostics,
   );
   // D-82: every export's result feeds getExportStatus(), passed on unchanged.

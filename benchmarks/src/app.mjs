@@ -83,8 +83,8 @@ if (usesNestrix) {
     const { fileURLToPath, pathToFileURL } = await import("node:url");
     const cjs = createRequire(
       fileURLToPath(import.meta.resolve("@nestrix-js/nestjs")),
-    ).resolve("@opentelemetry/exporter-trace-otlp-http");
-    await import(pathToFileURL(cjs.replace(/index\.cjs$/, "index.mjs")).href);
+    ).resolve("@opentelemetry/otlp-exporter-base/node-http");
+    await import(pathToFileURL(cjs.replace(/\.cjs$/, ".mjs")).href);
   }
   if (
     !["noexport", "headless", "dashboard", "headless-eager"].includes(config)

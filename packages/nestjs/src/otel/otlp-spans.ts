@@ -1,0 +1,334 @@
+/**
+ * Writes a batch of spans as an OTLP `ExportTraceServiceRequest` in protobuf, the bytes
+ * `@opentelemetry/otlp-transformer` 0.301.1 makes from the same spans, minus the fields that hold
+ * their default (a reader sees no difference). First-party because the upstream writer walks every
+ * span twice and costs about four times as much (REFERENCE.md, "Cost of a request").
+ *
+ * One buffer is reused: a batch is written from start to end in one synchronous call.
+ */
+import type { Attributes, HrTime, Link, SpanContext } from "@opentelemetry/api";
+import type { ReadableSpan, TimedEvent } from "@opentelemetry/sdk-trace";
+
+const START_BYTES = 256 * 1024;
+/** A larger buffer than this is not kept for the next batch. */
+const KEEP_BYTES = 4 * 1024 * 1024;
+const TWO_32 = 2 ** 32;
+
+let out = Buffer.allocUnsafeSlow(0);
+let at = 0;
+
+/** Makes room for `bytes` more. */
+function room(bytes: number): void {
+  if (at + bytes <= out.length) return;
+  const larger = Buffer.allocUnsafeSlow(
+    Math.max(START_BYTES, out.length * 2, at + bytes),
+  );
+  out.copy(larger, 0, 0, at);
+  out = larger;
+}
+
+function varint(value: number): void {
+  let rest = value;
+  while (rest > 127) {
+    out[at++] = (rest % 128) + 128;
+    rest = Math.floor(rest / 128);
+  }
+  out[at++] = rest;
+}
+
+/** A field whose value is 0 is left out, as protobuf does. `tag` is one byte. */
+function count(tag: number, value: number): void {
+  if (!(value > 0)) return;
+  room(12);
+  out[at++] = tag;
+  varint(value);
+}
+
+function text(tag: number, value: string): void {
+  const { length } = value;
+  room(length * 3 + 12);
+  out[at++] = tag;
+  if (length < 128) {
+    // Short and ASCII, as nearly every name and value is: cheaper than a call into C++.
+    let to = at + 1;
+    let i = 0;
+    for (; i < length; i++) {
+      const code = value.charCodeAt(i);
+      if (code > 127) break;
+      out[to++] = code;
+    }
+    if (i === length) {
+      out[at] = length;
+      at = to;
+      return;
+    }
+  }
+  varint(Buffer.byteLength(value));
+  at += out.write(value, at);
+}
+
+/**
+ * Starts a nested message, whose length comes before it and is known after it: `reserved` bytes
+ * are kept for the length. Returns what `close` takes.
+ */
+function open(tag: number, reserved: number): number {
+  room(16);
+  out[at++] = tag;
+  const start = at;
+  at += reserved;
+  return start;
+}
+
+function close(start: number, reserved: number): void {
+  const size = at - start - reserved;
+  let needed = 1;
+  for (let rest = size; rest > 127; rest = Math.floor(rest / 128)) needed++;
+  if (needed !== reserved) {
+    room(8);
+    out.copyWithin(start + needed, start + reserved, at);
+  }
+  at = start;
+  varint(size);
+  at += size;
+}
+
+const nibble = (code: number): number =>
+  code < 58 ? code - 48 : (code | 32) - 87;
+
+/** A trace or span id: hex text to bytes. */
+function id(tag: number, hex: string): void {
+  const bytes = hex.length >> 1;
+  room(bytes + 8);
+  out[at++] = tag;
+  out[at++] = bytes;
+  for (let i = 0; i < hex.length; i += 2) {
+    out[at++] =
+      (nibble(hex.charCodeAt(i)) << 4) | nibble(hex.charCodeAt(i + 1));
+  }
+}
+
+function uint32(value: number): void {
+  out[at++] = value;
+  out[at++] = value >>> 8;
+  out[at++] = value >>> 16;
+  out[at++] = value >>> 24;
+}
+
+/** The last second written and its nanoseconds in two halves: a batch spans a few seconds. */
+let second = 0;
+let secondHigh = 0;
+let secondLow = 0;
+
+/** Nanoseconds since 1970 as fixed64, without a BigInt. */
+function time(tag: number, [seconds, nanos]: HrTime): void {
+  if (seconds !== second) {
+    // 1e9 * seconds passes 2^53, so in two parts of 16 bits and the rest.
+    const upper = Math.floor(seconds / 65_536) * 1e9;
+    const lower = (upper % 65_536) * 65_536 + (seconds % 65_536) * 1e9;
+    second = seconds;
+    secondHigh = Math.floor(upper / 65_536) + Math.floor(lower / TWO_32);
+    secondLow = lower % TWO_32;
+  }
+  const low = secondLow + nanos;
+  room(16);
+  out[at++] = tag;
+  uint32(low % TWO_32);
+  uint32(secondHigh + Math.floor(low / TWO_32));
+}
+
+/** An `AnyValue` in field 2 of a `KeyValue`, or in field 1 of an array. */
+function anyValue(tag: number, value: unknown): void {
+  const start = open(tag, 1);
+  if (typeof value === "string") {
+    text(0x0a, value);
+  } else if (typeof value === "boolean") {
+    out[at++] = 0x10;
+    out[at++] = value ? 1 : 0;
+  } else if (typeof value === "number") {
+    if (Number.isSafeInteger(value) && value >= 0) {
+      out[at++] = 0x18;
+      varint(value);
+    } else if (Number.isSafeInteger(value)) {
+      out[at++] = 0x18;
+      let rest = BigInt.asUintN(64, BigInt(value));
+      for (; rest > 127n; rest >>= 7n) out[at++] = Number(rest & 127n) | 128;
+      out[at++] = Number(rest);
+    } else {
+      out[at++] = 0x21;
+      at = out.writeDoubleLE(value, at);
+    }
+  } else if (value instanceof Uint8Array) {
+    room(value.length + 12);
+    out[at++] = 0x3a;
+    varint(value.length);
+    out.set(value, at);
+    at += value.length;
+  } else if (Array.isArray(value)) {
+    const list = open(0x2a, 1);
+    for (const item of value) anyValue(0x0a, item);
+    close(list, 1);
+  } else if (typeof value === "object" && value !== null) {
+    const list = open(0x32, 1);
+    attributes(0x0a, value as Record<string, unknown>);
+    close(list, 1);
+  }
+  close(start, 1);
+}
+
+function attributes(tag: number, values: Record<string, unknown>): void {
+  for (const key of Object.keys(values)) {
+    const start = open(tag, 1);
+    text(0x0a, key);
+    anyValue(0x12, values[key]);
+    close(start, 1);
+  }
+}
+
+/** The W3C flags, plus "remote is known" and whether `remote`. */
+const flags = (context: SpanContext, remote: boolean | undefined): number =>
+  (context.traceFlags & 255) | (remote ? 768 : 256);
+
+function writeEvent(event: TimedEvent): void {
+  const start = open(0x5a, 2);
+  time(0x09, event.time);
+  text(0x12, event.name);
+  if (event.attributes) attributes(0x1a, event.attributes);
+  count(0x20, event.droppedAttributesCount ?? 0);
+  close(start, 2);
+}
+
+function writeLink(link: Link): void {
+  const { context } = link;
+  const start = open(0x6a, 1);
+  id(0x0a, context.traceId);
+  id(0x12, context.spanId);
+  const state = context.traceState?.serialize();
+  if (state) text(0x1a, state);
+  if (link.attributes) attributes(0x22, link.attributes);
+  count(0x28, link.droppedAttributesCount ?? 0);
+  room(8);
+  out[at++] = 0x35;
+  uint32(flags(context, context.isRemote));
+  close(start, 1);
+}
+
+function writeSpan(span: ReadableSpan): void {
+  const start = open(0x12, 2);
+  const context = span.spanContext();
+  const parent = span.parentSpanContext;
+  id(0x0a, context.traceId);
+  id(0x12, context.spanId);
+  const state = context.traceState?.serialize();
+  if (state) text(0x1a, state);
+  if (parent?.spanId) id(0x22, parent.spanId);
+  text(0x2a, span.name);
+  count(0x30, (span.kind ?? -1) + 1);
+  time(0x39, span.startTime);
+  time(0x41, span.endTime);
+  attributes(0x4a, span.attributes);
+  count(0x50, span.droppedAttributesCount);
+  for (const event of span.events) writeEvent(event);
+  count(0x60, span.droppedEventsCount);
+  for (const link of span.links) writeLink(link);
+  count(0x70, span.droppedLinksCount);
+  const { code, message } = span.status;
+  if (code !== 0 || message) {
+    const status = open(0x7a, 1);
+    if (message) text(0x12, message);
+    count(0x18, code);
+    close(status, 1);
+  }
+  room(8);
+  // Field 16 has a tag of two bytes.
+  out[at++] = 0x85;
+  out[at++] = 0x01;
+  uint32(flags(context, parent?.isRemote));
+  close(start, 2);
+}
+
+type Resource = ReadableSpan["resource"];
+/** With what the SDK's type leaves out and its exporters write. */
+type Scope = ReadableSpan["instrumentationScope"] & {
+  attributes?: Attributes;
+  droppedAttributesCount?: number;
+};
+
+function writeScope(scope: Scope, spans: ReadableSpan[]): void {
+  const start = open(0x12, 3);
+  const about = open(0x0a, 1);
+  text(0x0a, scope.name);
+  if (scope.version) text(0x12, scope.version);
+  if (scope.attributes) attributes(0x1a, scope.attributes);
+  count(0x20, scope.droppedAttributesCount ?? 0);
+  close(about, 1);
+  for (const span of spans) writeSpan(span);
+  if (scope.schemaUrl) text(0x1a, scope.schemaUrl);
+  close(start, 3);
+}
+
+/** What `use` makes of the request's bytes; they are only valid during the call. */
+export function writeSpans<T>(
+  spans: readonly ReadableSpan[],
+  use: (bytes: Buffer) => T,
+): T {
+  const resources = new Map<Resource, Map<Scope, ReadableSpan[]>>();
+  for (const span of spans) {
+    let scopes = resources.get(span.resource);
+    if (!scopes) {
+      scopes = new Map();
+      resources.set(span.resource, scopes);
+    }
+    const list = scopes.get(span.instrumentationScope);
+    if (list) list.push(span);
+    else scopes.set(span.instrumentationScope, [span]);
+  }
+  at = 0;
+  try {
+    for (const [resource, scopes] of resources) {
+      const start = open(0x0a, 3);
+      const about = open(0x0a, 2);
+      attributes(0x0a, resource.attributes);
+      close(about, 2);
+      for (const [scope, list] of scopes) writeScope(scope, list);
+      if (resource.schemaUrl) text(0x1a, resource.schemaUrl);
+      close(start, 3);
+    }
+    return use(out.subarray(0, at));
+  } finally {
+    if (out.length > KEEP_BYTES) out = Buffer.allocUnsafeSlow(0);
+  }
+}
+
+/**
+ * An `ExportTraceServiceResponse`: what the backend refused of a batch it took, which the exporter
+ * writes to OpenTelemetry's diagnostics log. Anything else (`{}` from a JSON backend) is nothing.
+ */
+export function readResponse(data: Uint8Array): {
+  partialSuccess?: { rejectedSpans?: number; errorMessage?: string };
+} {
+  let read = 0;
+  const number = (): number => {
+    let value = 0;
+    for (let scale = 1; read < data.length; scale *= 128) {
+      const byte = data[read++] ?? 0;
+      value += (byte & 127) * scale;
+      if (byte < 128) break;
+    }
+    return value;
+  };
+  if (data[read++] !== 0x0a) return {};
+  const end = Math.min(number() + read, data.length);
+  const partialSuccess: { rejectedSpans?: number; errorMessage?: string } = {};
+  while (read < end) {
+    const tag = data[read++];
+    if (tag === 0x08) partialSuccess.rejectedSpans = number();
+    else if (tag === 0x12) {
+      const size = number();
+      partialSuccess.errorMessage = Buffer.from(
+        data.subarray(read, read + size),
+      ).toString();
+      read += size;
+    } else break;
+  }
+  return { partialSuccess };
+}

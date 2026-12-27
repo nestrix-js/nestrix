@@ -4,6 +4,25 @@
 // Started by lib.mjs with an IPC channel: it reports `{ type: "listening", port }` and answers
 // `{ type: "stats" }` with `{ type: "stats", posts, bytes, spans, open, connections, maxOpen }`.
 import { createServer } from "node:http";
+import { gunzipSync } from "node:zlib";
+
+/** The nested messages in one field of a protobuf message whose fields are all length-delimited. */
+function messages(bytes, field) {
+  const found = [];
+  let at = 0;
+  while (at < bytes.length) {
+    const tag = bytes[at++];
+    let size = 0;
+    for (let scale = 1; ; scale *= 128) {
+      const byte = bytes[at++];
+      size += (byte & 127) * scale;
+      if (byte < 128) break;
+    }
+    if (tag === field * 8 + 2) found.push(bytes.subarray(at, at + size));
+    at += size;
+  }
+  return found;
+}
 
 const mode = process.argv[2] ?? "sink";
 let posts = 0;
@@ -27,12 +46,18 @@ const server = createServer((req, res) => {
     bytes += body.length;
     if (mode === "blackhole") return; // never answer
     try {
-      const parsed = JSON.parse(body.toString("utf8"));
-      for (const rs of parsed.resourceSpans ?? []) {
-        for (const ss of rs.scopeSpans ?? []) spans += (ss.spans ?? []).length;
+      const sent =
+        req.headers["content-encoding"] === "gzip" ? gunzipSync(body) : body;
+      if (req.headers["content-type"] === "application/x-protobuf") {
+        // ExportTraceServiceRequest: resource_spans = 1, scope_spans = 2, spans = 2.
+        for (const rs of messages(sent, 1))
+          for (const ss of messages(rs, 2)) spans += messages(ss, 2).length;
+      } else {
+        for (const rs of JSON.parse(sent).resourceSpans ?? [])
+          for (const ss of rs.scopeSpans ?? []) spans += ss.spans?.length ?? 0;
       }
     } catch {
-      // not JSON (protobuf from another exporter): count the post and bytes only
+      // not a trace export: count the post and bytes only
     }
     res.writeHead(200, { "content-type": "application/json" });
     res.end("{}");
