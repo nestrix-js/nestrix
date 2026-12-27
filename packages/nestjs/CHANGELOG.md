@@ -1,5 +1,22 @@
 # @nestrix-js/nestjs
 
+## 0.17.0
+
+### Minor Changes
+
+- [#137](https://github.com/nestrix-js/nestrix/pull/137) [`a6f4a9d`](https://github.com/nestrix-js/nestrix/commit/a6f4a9d503cb905931f49912a17675704d8edbba) Thanks [@lamberto15](https://github.com/lamberto15)! - New: `methods: 'entry'` makes spans only for methods that start work of their own (a scheduled run, a queue job, an outbox message). Requests, queries, outgoing calls and errors are traced as before, for less CPU in your app.
+
+- [#137](https://github.com/nestrix-js/nestrix/pull/137) [`a6f4a9d`](https://github.com/nestrix-js/nestrix/commit/a6f4a9d503cb905931f49912a17675704d8edbba) Thanks [@lamberto15](https://github.com/lamberto15)! - Methods without spans are no longer wrapped: those of library classes, of classes in `methods.exclude`, and of an app whose `forRootAsync` factory returns `enabled: false`. A call to one costs nothing now.
+
+- [#135](https://github.com/nestrix-js/nestrix/pull/135) [`f2e7e7c`](https://github.com/nestrix-js/nestrix/commit/f2e7e7c91052af99ed6640785a78d6f8acbfb232) Thanks [@lamberto15](https://github.com/lamberto15)! - Less CPU and memory in your app for the same telemetry: 40 to 50% less CPU added per request in our benchmark (43 to 27 µs for a request with one method call, 320 to 154 µs for one with 30 calls and 8 queries). Spans are made and written by code of our own, traces are sent as protobuf instead of JSON, and finished requests are no longer kept in memory until the next major garbage collection.
+  
+  If you send traces to a collector other than the Nestrix server, it must accept OTLP/HTTP in protobuf (`application/x-protobuf`), as the OTLP specification requires. `@opentelemetry/exporter-trace-otlp-http` is no longer installed with Nestrix: an app that imports it itself needs it in its own `package.json`.
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @nestrix-js/ui@0.17.0
+
 ## 0.16.1
 
 ### Patch Changes
