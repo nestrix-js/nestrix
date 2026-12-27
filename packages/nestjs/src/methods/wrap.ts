@@ -26,8 +26,8 @@ import {
 } from "../errors/exception.js";
 import { flatString } from "../flat-string.js";
 import { SUPPRESS_TRACING_KEY } from "../outbound/rules.js";
-import { isTailRecording } from "../tail-sampling.js";
 import { shareAttributes } from "../shared-attributes.js";
+import { isTailRecording } from "../tail-sampling.js";
 import {
   endNestrixSpan,
   hasIds,

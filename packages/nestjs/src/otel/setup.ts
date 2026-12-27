@@ -18,6 +18,7 @@ import {
 import { AsyncLocalStorageContextManager } from "@opentelemetry/context-async-hooks";
 import { W3CTraceContextPropagator } from "@opentelemetry/core";
 import {
+  AlwaysOnSampler,
   type Sampler,
   type SpanProcessor,
   TraceIdRatioBasedSampler,
@@ -311,7 +312,9 @@ function setup(
     ),
   );
   const parentBased = createParentBasedSampler(
-    new TraceIdRatioBasedSampler(config.sampleRate),
+    config.sampleRate === 1
+      ? new AlwaysOnSampler()
+      : new TraceIdRatioBasedSampler(config.sampleRate),
   );
   // D-100: below rate 1, unsampled new roots are recorded and decided when their root ends
   // (tail-sampling.ts); the sampling processor writes the keep probability on every local root.

@@ -209,7 +209,10 @@ function attributes(tag: number, values: Record<string, unknown>): void {
 /** The attributes of a span; those that many spans share are written once and copied after. */
 function spanAttributes(values: Attributes): void {
   const shared = sharedAttributes.get(values);
-  if (shared === undefined) return attributes(0x4a, values);
+  if (shared === undefined) {
+    attributes(0x4a, values);
+    return;
+  }
   if (shared.bytes === undefined) {
     const start = at;
     attributes(0x4a, values);

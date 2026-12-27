@@ -87,11 +87,24 @@ const isPlain = (value: unknown): boolean =>
   typeof value === "number" ||
   typeof value === "boolean";
 
+/** A list of texts, as a header is: the SDK takes it as it is, in a copy. */
+const isTexts = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((item) => typeof item === "string");
+
+/** Whether the values `countPlain` last went through had a list, which must be copied. */
+let hasList = false;
+
 /** How many attributes `values` has when the SDK would take them all as they are, else -1. */
 function countPlain(values: Attributes): number {
   let count = 0;
+  hasList = false;
   for (const key in values) {
-    if (key === "" || !isPlain(values[key])) return -1;
+    const value = values[key];
+    if (key === "") return -1;
+    if (!isPlain(value)) {
+      if (!isTexts(value)) return -1;
+      hasList = true;
+    }
     count++;
   }
   return count <= COUNT_LIMIT ? count : -1;
@@ -159,9 +172,16 @@ class RecordedSpan implements ApiSpan, ReadableSpan {
       this.attributesCount = Object.keys(this.attributes).length;
       this.shared = false;
     } else {
-      this.shared = Object.isFrozen(attributes);
+      const lists = hasList;
+      this.shared = !lists && Object.isFrozen(attributes);
       this.attributes = this.shared ? attributes : { ...attributes };
       this.attributesCount = count;
+      if (lists) {
+        for (const key in this.attributes) {
+          const value = this.attributes[key];
+          if (isTexts(value)) this.attributes[key] = value.slice();
+        }
+      }
     }
     if (links !== undefined) this.addLinks(links);
   }
@@ -193,7 +213,10 @@ class RecordedSpan implements ApiSpan, ReadableSpan {
     let own: unknown = value;
     if (key === "" || !isPlain(value)) {
       // Copied, or refused with the SDK's own warning.
-      own = cleanAttributes({ [key]: value }, LIMITS).attributes?.[key];
+      own =
+        key !== "" && isTexts(value)
+          ? value.slice()
+          : cleanAttributes({ [key]: value }, LIMITS).attributes?.[key];
       if (own === undefined) return this;
     }
     if (!Object.hasOwn(this.attributes, key)) {

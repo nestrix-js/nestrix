@@ -269,6 +269,21 @@ describe("NestrixTracer against the SDK's tracer", () => {
     expect(strip(record("own", run))).toEqual(strip(record("sdk", run)));
   });
 
+  it("copies a list, so that the caller's later change does not reach the span", () => {
+    const { own, spans } = rig();
+    const header = ["a", "b"];
+    const attributes = Object.freeze({ "http.request.header.x": header });
+    const span = own.startSpan("a", { ...at, attributes }, ROOT_CONTEXT);
+    span.setAttribute("late", header);
+    header.push("c");
+    span.end(over);
+    expect(spans[0]?.attributes).toEqual({
+      "http.request.header.x": ["a", "b"],
+      late: ["a", "b"],
+      ending: true,
+    });
+  });
+
   it("asks the sampler once and starts nothing it refuses", () => {
     const run = (t: Tracer) => {
       const span = t.startSpan("a", { ...at, attributes: { a: 1 } }, under({}));
