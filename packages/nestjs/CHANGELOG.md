@@ -1,5 +1,13 @@
 # @nestrix-js/nestjs
 
+## 0.16.1
+
+### Patch Changes
+
+- [#132](https://github.com/nestrix-js/nestrix/pull/132) [`85094c5`](https://github.com/nestrix-js/nestrix/commit/85094c559c3e2a8af717d067b13561b31c2af738) Thanks [@lamberto15](https://github.com/lamberto15)! - Server: the Overview, the error list and the error groups read error occurrences from an index of their own. They read every failed span before, and with many of those the Overview could time out on a small server. The packages themselves do not change.
+- Updated dependencies []:
+  - @nestrix-js/ui@0.16.1
+
 ## 0.16.0
 
 ### Minor Changes
