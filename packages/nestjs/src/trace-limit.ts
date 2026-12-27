@@ -490,12 +490,14 @@ export function installedTraceSpanCounter():
  * SDK and the propagator make or check them once.
  */
 export function hasIds(sc: SpanContext | undefined): sc is SpanContext {
+  if (sc === undefined) return false;
+  const { traceId, spanId } = sc;
   return (
-    sc !== undefined &&
-    sc.traceId.length === 32 &&
-    sc.spanId.length === 16 &&
-    sc.traceId !== INVALID_TRACEID &&
-    sc.spanId !== INVALID_SPANID
+    traceId.length === 32 &&
+    spanId.length === 16 &&
+    // One digit first: comparing whole ids that were cut from a longer string is a call into V8.
+    (traceId.charCodeAt(0) !== 48 || traceId !== INVALID_TRACEID) &&
+    (spanId.charCodeAt(0) !== 48 || spanId !== INVALID_SPANID)
   );
 }
 

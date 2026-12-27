@@ -8,6 +8,7 @@
  */
 import type { Attributes, HrTime, Link, SpanContext } from "@opentelemetry/api";
 import type { ReadableSpan, TimedEvent } from "@opentelemetry/sdk-trace";
+import { sharedAttributes } from "../shared-attributes.js";
 
 const START_BYTES = 256 * 1024;
 /** A larger buffer than this is not kept for the next batch. */
@@ -92,8 +93,12 @@ function close(start: number, reserved: number): void {
   at += size;
 }
 
-const nibble = (code: number): number =>
-  code < 58 ? code - 48 : (code | 32) - 87;
+/** Character code to hex digit. */
+const DIGITS = new Uint8Array(128);
+for (let i = 0; i < 16; i++) {
+  DIGITS[i.toString(16).charCodeAt(0)] = i;
+  DIGITS[i.toString(16).toUpperCase().charCodeAt(0)] = i;
+}
 
 /** A trace or span id: hex text to bytes. */
 function id(tag: number, hex: string): void {
@@ -103,8 +108,25 @@ function id(tag: number, hex: string): void {
   out[at++] = bytes;
   for (let i = 0; i < hex.length; i += 2) {
     out[at++] =
-      (nibble(hex.charCodeAt(i)) << 4) | nibble(hex.charCodeAt(i + 1));
+      ((DIGITS[hex.charCodeAt(i)] as number) << 4) |
+      (DIGITS[hex.charCodeAt(i + 1)] as number);
   }
+}
+
+/** The trace id field written last: the spans of a trace come together. */
+let lastTrace = "";
+let lastTraceField = new Uint8Array(0);
+
+function traceId(hex: string): void {
+  if (hex === lastTrace) {
+    room(lastTraceField.length);
+    for (const byte of lastTraceField) out[at++] = byte;
+    return;
+  }
+  const start = at;
+  id(0x0a, hex);
+  lastTrace = hex;
+  lastTraceField = Uint8Array.prototype.slice.call(out, start, at);
 }
 
 function uint32(value: number): void {
@@ -184,6 +206,21 @@ function attributes(tag: number, values: Record<string, unknown>): void {
   }
 }
 
+/** The attributes of a span; those that many spans share are written once and copied after. */
+function spanAttributes(values: Attributes): void {
+  const shared = sharedAttributes.get(values);
+  if (shared === undefined) return attributes(0x4a, values);
+  if (shared.bytes === undefined) {
+    const start = at;
+    attributes(0x4a, values);
+    shared.bytes = Uint8Array.prototype.slice.call(out, start, at);
+    return;
+  }
+  room(shared.bytes.length);
+  out.set(shared.bytes, at);
+  at += shared.bytes.length;
+}
+
 /** The W3C flags, plus "remote is known" and whether `remote`. */
 const flags = (context: SpanContext, remote: boolean | undefined): number =>
   (context.traceFlags & 255) | (remote ? 768 : 256);
@@ -216,7 +253,7 @@ function writeSpan(span: ReadableSpan): void {
   const start = open(0x12, 2);
   const context = span.spanContext();
   const parent = span.parentSpanContext;
-  id(0x0a, context.traceId);
+  traceId(context.traceId);
   id(0x12, context.spanId);
   const state = context.traceState?.serialize();
   if (state) text(0x1a, state);
@@ -225,7 +262,7 @@ function writeSpan(span: ReadableSpan): void {
   count(0x30, (span.kind ?? -1) + 1);
   time(0x39, span.startTime);
   time(0x41, span.endTime);
-  attributes(0x4a, span.attributes);
+  spanAttributes(span.attributes);
   count(0x50, span.droppedAttributesCount);
   for (const event of span.events) writeEvent(event);
   count(0x60, span.droppedEventsCount);
