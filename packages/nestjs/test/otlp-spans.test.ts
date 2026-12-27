@@ -53,7 +53,7 @@ function withoutDefaults(value: unknown): unknown {
 
 const ours = (
   spans: ReadableSpan[],
-  onSkipped = (error: unknown) => {
+  onSkipped: (error: unknown) => void = (error) => {
     throw error;
   },
 ) =>
