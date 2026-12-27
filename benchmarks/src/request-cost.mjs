@@ -1,9 +1,9 @@
 // CPU of the app process per request (request-cost-app.mjs): `/work` is like a business
 // application's, 30 method calls and 8 `pg` queries; `/one` and `/nine` do nothing but call 1 and 9
 // methods. Nestrix is off, on (a collector on this machine, so not compressed), `remote` (on,
-// gzipped, as for any other collector), or `sampled` (on at a rate of 0.1); `upstream` is
-// OpenTelemetry's auto-instrumentation, without spans for methods (and for `pg`, which the app
-// replaces after it: not for `/work`).
+// gzipped, as for any other collector), `entry` (`remote` with `methods: 'entry'`), or `sampled` (on
+// at a rate of 0.1); `upstream` is OpenTelemetry's auto-instrumentation, without spans for methods
+// (and for `pg`, which the app replaces after it: not for `/work`).
 // Configurations alternate, one fresh process each, so a busy machine affects all of them alike.
 //   node src/request-cost.mjs [--path=/work] [--configs=off,on,sampled] [--runs=3] [--duration=5]
 //                             [--connections=8] [--name=request-cost] [--profile=<dir>]
@@ -30,6 +30,11 @@ const CONFIGS = {
   on: { BENCH_NESTRIX: "on" },
   remote: { BENCH_NESTRIX: "on", BENCH_COMPRESSION: "gzip" },
   sampled: { BENCH_NESTRIX: "on", BENCH_SAMPLE_RATE: "0.1" },
+  entry: {
+    BENCH_NESTRIX: "on",
+    BENCH_COMPRESSION: "gzip",
+    BENCH_METHODS: "entry",
+  },
   upstream: {
     BENCH_NESTRIX: "off",
     OTEL_EXPORTER_OTLP_PROTOCOL: "http/json",

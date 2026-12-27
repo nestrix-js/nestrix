@@ -203,6 +203,7 @@ if (process.env.BENCH_NESTRIX === "on") {
       ui: false,
       serviceName: "bench",
       sampleRate: Number(process.env.BENCH_SAMPLE_RATE ?? 1),
+      methods: process.env.BENCH_METHODS || undefined,
       export: {
         otlp: {
           endpoint: process.env.BENCH_ENDPOINT,

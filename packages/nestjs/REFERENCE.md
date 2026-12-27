@@ -1701,12 +1701,12 @@ Measured by the repository's `benchmarks/` workspace on an Apple Silicon Mac (da
 
 CPU added to one request of a Nest app, all threads, in microseconds, when every request is recorded and sent gzipped to a collector. Same machine as above, Express, 8 callers at once, median of 3 runs (`bench:request-cost`):
 
-| Request | Without | Nestrix adds | OpenTelemetry's auto-instrumentation adds |
-| --- | --- | --- | --- |
-| 1 method call, nothing else | 23 | 27 | 37 |
-| 9 method calls, nothing else | 24 | 45 | 37 (no spans for methods) |
-| 30 method calls and 8 `pg` queries | 36 | 154 | not measured |
-| The same, at `sampleRate: 0.1` | 36 | 71 | not measured |
+| Request | Without | Nestrix adds | With `methods: 'entry'` | OpenTelemetry's auto-instrumentation adds |
+| --- | --- | --- | --- | --- |
+| 1 method call, nothing else | 23 | 27 | 22 | 37 |
+| 9 method calls, nothing else | 23 | 45 | 22 | 37 (no spans for methods) |
+| 30 method calls and 8 `pg` queries | 36 | 154 | 72 | not measured |
+| The same, at `sampleRate: 0.1` | 36 | 71 | not measured | not measured |
 
 At 100 requests per second, 45 µs is 0.45% of one CPU core. About 9 µs of it is Nest's: it runs a request through its interceptor chain once an app has any interceptor, and Nestrix has one, so an app that already uses interceptors pays less.
 
