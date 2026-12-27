@@ -473,6 +473,19 @@ Migrations follow expand/contract: they only add or relax, so the previous relea
 
 Pull or rebuild the image and restart (see also [Upgrades in the production guide](../../docs-site/guide/production.md#upgrades) for the rolling-upgrade policy). Migrations are applied at start, in order, under a PostgreSQL advisory lock, so several instances starting together are safe; each runs in a transaction, and a migration file changed after it was applied stops the start. There is no downgrade: back up the database before upgrading. With `NESTRIX_SESSION_SECRET` set, admins stay signed in across the restart (see "Admin login").
 
+### Upgrading to the index of error occurrences
+
+Rolling upgrade, no coordinated stop. Migration `0028_spans_occurrence_index.sql` builds the partial index `spans_occurrences_idx`, so that the Overview and the error pages read the errors they show, not every span an error passed through. As with `0024` below, span ingest waits while it builds (exports wait, or are answered 503 and retried), and the build reads every partition. On a large install build it first, without blocking ingest; the migration then does nothing:
+
+```sql
+-- for each partition spans_pYYYYMMDD (list them with \d+ spans), outside a transaction:
+CREATE INDEX CONCURRENTLY spans_pYYYYMMDD_occurrences_idx ON spans_pYYYYMMDD (start_time DESC, trace_id DESC, span_id DESC) WHERE is_error AND is_occurrence IS NOT FALSE;
+-- once, on the parent without touching the partitions:
+CREATE INDEX spans_occurrences_idx ON ONLY spans (start_time DESC, trace_id DESC, span_id DESC) WHERE is_error AND is_occurrence IS NOT FALSE;
+-- for each partition:
+ALTER INDEX spans_occurrences_idx ATTACH PARTITION spans_pYYYYMMDD_occurrences_idx;
+```
+
 ### Upgrading to users and roles (issue #34)
 
 Migration `0019_dashboard_users.sql` adds the `dashboard_users` and `audit_log` tables. Nothing changes until you set `NESTRIX_OIDC_ISSUER`: the admin password signs in as before, as an admin, and existing sessions stay valid.

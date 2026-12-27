@@ -14,6 +14,7 @@ import type {
 } from "@nestrix-js/protocol";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { IngestSpan } from "../../src/ingest/model.js";
+import { occurrenceSql } from "../../src/query/error-sql.js";
 import { PostgresIngestSink } from "../../src/storage/writer.js";
 import {
   batch,
@@ -325,5 +326,36 @@ describe.skipIf(noDatabase)(`error occurrences ${skipReason}`, () => {
       [tid(6)],
     );
     expect(row.rows[0]?.has_errors).toBe(true);
+  });
+
+  it("reads occurrences from their own index, not every error span (migration 0028)", async () => {
+    const client = await db.pool.connect();
+    try {
+      await client.query("BEGIN");
+      // A small table is read whole; what matters is that the planner may use the index at all.
+      await client.query(
+        "SET LOCAL enable_seqscan = off; SET LOCAL enable_sort = off; SET LOCAL enable_incremental_sort = off; SET LOCAL enable_bitmapscan = off",
+      );
+      const { rows } = await client.query(
+        `EXPLAIN (FORMAT JSON) SELECT s.span_id FROM spans s
+          WHERE ${occurrenceSql("s", "$1::timestamptz")} AND s.start_time >= $1
+          ORDER BY s.start_time DESC, s.trace_id DESC, s.span_id DESC LIMIT 100`,
+        [new Date(NOW - 86_400_000)],
+      );
+      const used = [
+        ...JSON.stringify(rows).matchAll(/"Index Name":"([^"]+)"/g),
+      ].map((m) => m[1]);
+      const parents = await client.query<{ name: string }>(
+        `SELECT DISTINCT inhparent::regclass::text AS name FROM pg_inherits
+          WHERE inhrelid = ANY ($1::regclass[])`,
+        [used],
+      );
+      expect(parents.rows.map((r) => r.name)).toContain(
+        "spans_occurrences_idx",
+      );
+    } finally {
+      await client.query("ROLLBACK");
+      client.release();
+    }
   });
 });
