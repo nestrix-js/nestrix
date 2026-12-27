@@ -6,6 +6,7 @@ import type {
   TelemetryConfig,
   TelemetryDiagnostics,
 } from "../src/otel/types.js";
+import { readTraceRequest } from "./otlp-protobuf.js";
 
 export interface ReceivedSpan {
   name: string;
@@ -44,7 +45,7 @@ function attrs(list: OtlpKeyValue[] | undefined): Record<string, unknown> {
   return out;
 }
 
-/** A plain `node:http` server that accepts OTLP/HTTP JSON on `/v1/traces` and keeps what it got. */
+/** A plain `node:http` server that accepts OTLP/HTTP protobuf on `/v1/traces` and keeps what it got. */
 export interface Receiver {
   url: string;
   posts: number;
@@ -65,7 +66,7 @@ export async function startReceiver(): Promise<Receiver> {
     req.on("end", () => {
       if (req.method === "POST" && req.url === "/v1/traces") {
         receiver.posts++;
-        const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        const body = readTraceRequest(Buffer.concat(chunks));
         for (const rs of body.resourceSpans ?? []) {
           const resource = attrs(rs.resource?.attributes);
           for (const ss of rs.scopeSpans ?? []) {

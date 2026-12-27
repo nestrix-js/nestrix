@@ -1,0 +1,29 @@
+{
+  "environment": {
+    "node": "v26.13.0",
+    "platform": "darwin-arm64",
+    "cpus": "10 logical",
+    "date": "2026-12-27T17:22:31.595Z"
+  },
+  "path": "/one",
+  "runs": 3,
+  "duration": 2,
+  "connections": 8,
+  "results": {
+    "off": [
+      23.6,
+      22.9,
+      22.8
+    ],
+    "remote": [
+      49.4,
+      49.6,
+      49.7
+    ],
+    "upstream": [
+      59.4,
+      59.9,
+      59.4
+    ]
+  }
+}

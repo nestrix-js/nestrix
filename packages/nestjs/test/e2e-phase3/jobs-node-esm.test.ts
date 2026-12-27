@@ -3,7 +3,7 @@
 // files, and so `telemetry: ...` in `BullModule.forRoot()`, were evaluated). jobs.test.ts cannot
 // show this: it registers a provider before its module is evaluated. The app is examples/bullmq-esm, built by `pnpm build`: an API on platform-node
 // (dist/main.js) and a separate worker process (dist/worker.js, createApplicationContext), both
-// with NestrixInstrument, exporting OTLP/HTTP JSON to a receiver in this test. Real Redis 8 from
+// with NestrixInstrument, exporting OTLP/HTTP to a receiver in this test. Real Redis 8 from
 // test/integrations/containers.global.ts.
 //
 // Three runs, in parallel, each with its own queue and receiver:
@@ -25,6 +25,7 @@ import {
   tcpOpen,
   waitUntil,
 } from "../integrations/helpers.js";
+import { readTraceRequest } from "../otlp-protobuf.js";
 
 const reason = skipReason("redis");
 const EXAMPLE = fileURLToPath(
@@ -61,7 +62,7 @@ async function receiver() {
     req.on("data", (c: Buffer) => chunks.push(c));
     req.on("end", () => {
       try {
-        const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        const body = readTraceRequest(Buffer.concat(chunks));
         for (const rs of body.resourceSpans ?? []) {
           const service = String(
             attrs(rs.resource?.attributes)["service.name"],

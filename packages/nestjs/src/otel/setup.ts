@@ -18,6 +18,7 @@ import {
 import { AsyncLocalStorageContextManager } from "@opentelemetry/context-async-hooks";
 import { W3CTraceContextPropagator } from "@opentelemetry/core";
 import {
+  AlwaysOnSampler,
   type Sampler,
   type SpanProcessor,
   TraceIdRatioBasedSampler,
@@ -60,6 +61,7 @@ import {
   type TailRules,
   tailActive,
 } from "./tail-sampling.js";
+import { NestrixTracer, type TracerParts } from "./tracer.js";
 import type {
   TelemetryConfig,
   TelemetryDiagnostics,
@@ -122,21 +124,20 @@ function createParentBasedSampler(root: Sampler): Sampler {
   };
 }
 
-/**
- * The SDK builds a string key at every `getTracer()`, which instrumentation calls for every span.
- * Answers the usual form, a name alone, from a map.
- */
-function rememberTracers(provider: TracerProvider): void {
-  const byName = new Map<string, Tracer>();
-  const getTracer = provider.getTracer.bind(provider);
+/** The provider's tracers become Nestrix's own (tracer.ts, D-138), one per name, version and schema. */
+function useOwnTracers(provider: TracerProvider, parts: TracerParts): void {
+  const tracers = new Map<string, Tracer>();
   provider.getTracer = (name, version, options) => {
-    if (version !== undefined || options !== undefined) {
-      return getTracer(name, version, options);
-    }
-    let tracer = byName.get(name);
+    const schemaUrl = options?.schemaUrl;
+    // Instrumentation asks for its tracer at every span, usually by name alone.
+    const key =
+      version === undefined && schemaUrl === undefined
+        ? name
+        : `${name}@${version ?? ""}:${schemaUrl ?? ""}`;
+    let tracer = tracers.get(key);
     if (tracer === undefined) {
-      tracer = getTracer(name);
-      byName.set(name, tracer);
+      tracer = new NestrixTracer({ name, version, schemaUrl }, parts);
+      tracers.set(key, tracer);
     }
     return tracer;
   };
@@ -311,7 +312,9 @@ function setup(
     ),
   );
   const parentBased = createParentBasedSampler(
-    new TraceIdRatioBasedSampler(config.sampleRate),
+    config.sampleRate === 1
+      ? new AlwaysOnSampler()
+      : new TraceIdRatioBasedSampler(config.sampleRate),
   );
   // D-100: below rate 1, unsampled new roots are recorded and decided when their root ends
   // (tail-sampling.ts); the sampling processor writes the keep probability on every local root.
@@ -343,14 +346,15 @@ function setup(
   if (counter) {
     processors.unshift(createSpanLimitProcessor(counter, diagnostics));
   }
+  const sampler = counter
+    ? createLimitingSampler(headSampler, counter, diagnostics)
+    : headSampler;
   const provider = new TracerProvider({
     resource,
-    sampler: counter
-      ? createLimitingSampler(headSampler, counter, diagnostics)
-      : headSampler,
+    sampler,
     spanProcessors: processors,
   });
-  rememberTracers(provider);
+  useOwnTracers(provider, { resource, sampler, processors });
 
   // When a host provider exists this writes one "Attempted duplicate registration of
   // API: trace" error, with a stack, to the host's diag logger (if it set one). There

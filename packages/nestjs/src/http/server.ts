@@ -39,7 +39,7 @@ import {
   ATTR_URL_SCHEME,
   ATTR_USER_AGENT_ORIGINAL,
 } from "@opentelemetry/semantic-conventions";
-import { setActiveSpan } from "../context/active-span.js";
+import { setActiveSpan, setContextValue } from "../context/active-span.js";
 import {
   applyTraceAttributes,
   readTraceAttributes,
@@ -498,7 +498,10 @@ export class HttpServerInstrumentation {
       // Already closed before the hook ran: `close` will not come again.
       this.finish(state, rawReq, rawRes, responseHeadersSource, req);
     }
-    return setActiveSpan(parent.setValue(REQUEST_STATE_KEY, state), span);
+    return setActiveSpan(
+      setContextValue(parent, REQUEST_STATE_KEY, state),
+      span,
+    );
   }
 
   /**

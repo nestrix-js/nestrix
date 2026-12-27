@@ -15,3 +15,15 @@ The app is a NestJS business API with sign-in, tenants, permissions, PostgreSQL 
 - **Warm-up matters.** After only 3 s the same comparison showed no clear gain on any route. A process that restarts often is nearer to that.
 - **Leaving classes out did not help.** The signed-in user route makes about 500 wrapped method calls and records 27. With 13 small classes in `methods.exclude`, the five routes cost 1.54, 3.84, 2.56, 3.54 and 8.00 ms: no clear difference.
 - Differences under about 0.1 ms are within the noise of these runs.
+
+## D-138
+
+Measured by hand on 2026-12-28 on an Apple Silicon Mac, Node 26.13: a NestJS business API with sign-in, tenants, permissions, PostgreSQL and Redis on the same machine, one API process, 8 callers at once, every request recorded and sent gzipped to a local sink, with `methods.minDurationMs: 0.05`, a `redact` hook and logs and metrics exported. CPU time of the process per request, in µs, medians of three rounds: 4 s of warm-up and 3 s of load per route.
+
+| route | off | 0.16.1 adds | D-138 adds | change | added to the app's own CPU |
+| --- | --- | --- | --- | --- | --- |
+| features | 416 | 215 | 132 | -38% | 52% before, 32% now |
+| signed-in user | 949 | 618 | 299 | -52% | 65% before, 32% now |
+| settings | 628 | 237 | 194 | -18% | 38% before, 31% now |
+| a list of users | 1030 | 437 | 249 | -43% | 42% before, 24% now |
+| a list of audit events | 813 | 299 | 249 | -17% | 37% before, 31% now |

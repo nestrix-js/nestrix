@@ -2,8 +2,8 @@
 // nested up to four deep, and 8 `pg` queries, as a list page of a business application does. The
 // queries go through the real `pg` and `pg-pool`; only the socket is replaced, so no database runs
 // and none of its cost is counted. `GET /work?fail=1` fails after them (used to compare exports).
-// Environment: PORT, BENCH_ENDPOINT, BENCH_NESTRIX (off | on), BENCH_SAMPLE_RATE. Talks to its
-// parent over IPC: `cpu`, `profile-start`, `profile-stop` and `stop`.
+// Environment: PORT, BENCH_ENDPOINT, BENCH_NESTRIX (off | on), BENCH_SAMPLE_RATE,
+// BENCH_COMPRESSION. Talks to its parent over IPC: `gc`, `cpu`, `profile-start`, `profile-stop` and `stop`.
 import "reflect-metadata";
 import { writeFileSync } from "node:fs";
 import { Session } from "node:inspector/promises";
@@ -143,6 +143,11 @@ class InvoicesService {
     this.permissions.can("customer");
     return this.repository.customer(id);
   }
+  async eight() {
+    let size = 0;
+    for (let i = 0; i < 7; i++) size += this.settings.get("pageSize");
+    return { size };
+  }
   async fail() {
     throw new Error("the invoice does not balance");
   }
@@ -162,6 +167,12 @@ class WorkController {
   work(req) {
     return this.invoices.page(1, req.url.includes("fail"));
   }
+  one() {
+    return { ok: true };
+  }
+  nine() {
+    return this.invoices.eight();
+  }
 }
 Inject(InvoicesService)(WorkController, undefined, 0);
 const { Req } = await import("@nestjs/common");
@@ -171,6 +182,13 @@ Get("work")(
   "work",
   Object.getOwnPropertyDescriptor(WorkController.prototype, "work"),
 );
+for (const name of ["one", "nine"]) {
+  Get(name)(
+    WorkController.prototype,
+    name,
+    Object.getOwnPropertyDescriptor(WorkController.prototype, name),
+  );
+}
 Controller()(WorkController);
 
 const imports = [];
@@ -186,7 +204,10 @@ if (process.env.BENCH_NESTRIX === "on") {
       serviceName: "bench",
       sampleRate: Number(process.env.BENCH_SAMPLE_RATE ?? 1),
       export: {
-        otlp: { endpoint: process.env.BENCH_ENDPOINT },
+        otlp: {
+          endpoint: process.env.BENCH_ENDPOINT,
+          compression: process.env.BENCH_COMPRESSION,
+        },
         // Large enough for this load, so every configuration exports all of its spans.
         queue: { maxQueueSize: 65_536, scheduledDelayMillis: 200 },
       },
@@ -214,8 +235,10 @@ await app.listen(Number(process.env.PORT), "127.0.0.1");
 
 let session;
 process.on("message", async (message) => {
-  if (message.type === "cpu") {
-    globalThis.gc?.();
+  if (message.type === "gc") {
+    globalThis.gc();
+    process.send({ type: "gc" });
+  } else if (message.type === "cpu") {
     process.send({ type: "cpu", ...process.cpuUsage() });
   } else if (message.type === "profile-start") {
     session = new Session();

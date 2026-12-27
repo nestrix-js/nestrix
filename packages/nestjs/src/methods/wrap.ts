@@ -26,6 +26,7 @@ import {
 } from "../errors/exception.js";
 import { flatString } from "../flat-string.js";
 import { SUPPRESS_TRACING_KEY } from "../outbound/rules.js";
+import { shareAttributes } from "../shared-attributes.js";
 import { isTailRecording } from "../tail-sampling.js";
 import {
   endNestrixSpan,
@@ -517,7 +518,8 @@ export function makeWrapper(
     original,
     entry,
     spanName,
-    attributes,
+    // Frozen: every span of the method shares it instead of copying it (otel/tracer.ts).
+    attributes: shareAttributes(attributes),
   };
   const wrapped = {
     wrapped(this: unknown, ...args: unknown[]): unknown {

@@ -12,6 +12,7 @@ import { expect, it } from "vitest";
 import { emitLog } from "../src/logs/emit.js";
 import { getLogSink } from "../src/logs/sink.js";
 import { NestrixModule } from "../src/nestrix.module.js";
+import { readTraceRequest } from "./otlp-protobuf.js";
 
 interface Post {
   path: string;
@@ -30,7 +31,11 @@ it("retries and the final flush send whole gzip bodies, for every signal", async
       const answered = posts.some((p) => p.path === path) ? 200 : 503;
       const encoding = req.headers["content-encoding"];
       const body = Buffer.concat(chunks);
-      const text = (encoding === "gzip" ? gunzipSync(body) : body).toString();
+      const sent = encoding === "gzip" ? gunzipSync(body) : body;
+      const text =
+        path === "/v1/traces"
+          ? JSON.stringify(readTraceRequest(sent))
+          : sent.toString();
       posts.push({ path, encoding, answered, text });
       res.writeHead(answered, {
         "content-type": "application/json",

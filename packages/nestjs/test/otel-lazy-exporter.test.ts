@@ -1,4 +1,4 @@
-// The OTLP exporter graph (exporter-trace-otlp-http and sdk-metrics, ~110 files) loads
+// The OTLP exporter graph (otlp-exporter-base, about 20 files) loads
 // only when export is on, and a span that ends before it has loaded is still exported.
 // Each case runs in a child process, because only a fresh process has an empty module
 // cache; the child records every module Node loads (test/fixtures/otel-lazy-child.mjs).
