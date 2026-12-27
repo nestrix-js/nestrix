@@ -14,6 +14,7 @@ const START_BYTES = 256 * 1024;
 /** A larger buffer than this is not kept for the next batch. */
 const KEEP_BYTES = 4 * 1024 * 1024;
 const TWO_32 = 2 ** 32;
+const TWO_63 = 2 ** 63;
 
 let out = Buffer.allocUnsafeSlow(0);
 let at = 0;
@@ -45,7 +46,9 @@ function count(tag: number, value: number): void {
   varint(value);
 }
 
-function text(tag: number, value: string): void {
+/** The API's types ask for a text; an app without them may have passed anything. */
+function text(tag: number, given: unknown): void {
+  const value = typeof given === "string" ? given : String(given ?? "");
   const { length } = value;
   room(length * 3 + 12);
   out[at++] = tag;
@@ -100,12 +103,13 @@ for (let i = 0; i < 16; i++) {
   DIGITS[i.toString(16).toUpperCase().charCodeAt(0)] = i;
 }
 
-/** A trace or span id: hex text to bytes. */
+/** A trace or span id: hex text to bytes. What cannot be one is left out. */
 function id(tag: number, hex: string): void {
-  const bytes = hex.length >> 1;
+  if (typeof hex !== "string" || hex.length % 2 !== 0) return;
+  const bytes = hex.length / 2;
   room(bytes + 8);
   out[at++] = tag;
-  out[at++] = bytes;
+  varint(bytes);
   for (let i = 0; i < hex.length; i += 2) {
     out[at++] =
       ((DIGITS[hex.charCodeAt(i)] as number) << 4) |
@@ -167,10 +171,11 @@ function anyValue(tag: number, value: unknown): void {
     out[at++] = 0x10;
     out[at++] = value ? 1 : 0;
   } else if (typeof value === "number") {
-    if (Number.isSafeInteger(value) && value >= 0) {
+    const whole = Number.isInteger(value) && Math.abs(value) < TWO_63;
+    if (whole && value >= 0) {
       out[at++] = 0x18;
       varint(value);
-    } else if (Number.isSafeInteger(value)) {
+    } else if (whole) {
       out[at++] = 0x18;
       let rest = BigInt.asUintN(64, BigInt(value));
       for (; rest > 127n; rest >>= 7n) out[at++] = Number(rest & 127n) | 128;
@@ -293,7 +298,11 @@ type Scope = ReadableSpan["instrumentationScope"] & {
   droppedAttributesCount?: number;
 };
 
-function writeScope(scope: Scope, spans: ReadableSpan[]): void {
+function writeScope(
+  scope: Scope,
+  spans: ReadableSpan[],
+  onSkipped: (error: unknown) => void,
+): void {
   const start = open(0x12, 3);
   const about = open(0x0a, 1);
   text(0x0a, scope.name);
@@ -301,15 +310,28 @@ function writeScope(scope: Scope, spans: ReadableSpan[]): void {
   if (scope.attributes) attributes(0x1a, scope.attributes);
   count(0x20, scope.droppedAttributesCount ?? 0);
   close(about, 1);
-  for (const span of spans) writeSpan(span);
+  for (const span of spans) {
+    const before = at;
+    try {
+      writeSpan(span);
+    } catch (error) {
+      // One that a hook or an app left unreadable must not take its batch with it.
+      at = before;
+      onSkipped(error);
+    }
+  }
   if (scope.schemaUrl) text(0x1a, scope.schemaUrl);
   close(start, 3);
 }
 
-/** What `use` makes of the request's bytes; they are only valid during the call. */
+/**
+ * What `use` makes of the request's bytes; they are only valid during the call. `onSkipped` is told
+ * of each span that cannot be written.
+ */
 export function writeSpans<T>(
   spans: readonly ReadableSpan[],
   use: (bytes: Buffer) => T,
+  onSkipped: (error: unknown) => void,
 ): T {
   const resources = new Map<Resource, Map<Scope, ReadableSpan[]>>();
   for (const span of spans) {
@@ -329,7 +351,7 @@ export function writeSpans<T>(
       const about = open(0x0a, 2);
       attributes(0x0a, resource.attributes);
       close(about, 2);
-      for (const [scope, list] of scopes) writeScope(scope, list);
+      for (const [scope, list] of scopes) writeScope(scope, list, onSkipped);
       if (resource.schemaUrl) text(0x1a, resource.schemaUrl);
       close(start, 3);
     }

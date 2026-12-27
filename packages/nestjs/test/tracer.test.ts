@@ -19,7 +19,7 @@ import {
   type SpanProcessor,
   TracerProvider,
 } from "@opentelemetry/sdk-trace";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { NestrixTracer } from "../src/otel/tracer.js";
 
 const T0 = 1_700_000_000_000;
@@ -91,7 +91,10 @@ function record(
       spanId: /^[0-9a-f]{16}$/.test(sc.spanId),
       flags: sc.traceFlags,
       traceState: sc.traceState?.serialize(),
-      parent: s.parentSpanContext,
+      parent: s.parentSpanContext && {
+        ...s.parentSpanContext,
+        spanId: s.parentSpanContext.spanId.length,
+      },
       startTime: s.startTime,
       endTime: s.endTime,
       duration: s.duration,
@@ -224,6 +227,51 @@ const cases: Record<string, (tracer: Tracer) => unknown> = {
       1_700_000_001, 0,
     ]);
   },
+  "what is no time at all": (t) => {
+    for (const time of [5n, "2026-01-01", {}, [1], null] as never[]) {
+      const span = t.startSpan("a", { startTime: time ?? T0 }, ROOT_CONTEXT);
+      span.addEvent("e", {}, time).recordException("x", time);
+      span.end(time);
+    }
+  },
+  "null where the types ask for a value": (t) => {
+    const nothing = null as never;
+    const options = { ...at, attributes: nothing, links: nothing };
+    const span = t.startSpan("a", options, ROOT_CONTEXT);
+    span.setAttribute("a", 1).setAttributes(nothing);
+    span.setAttributes(undefined as never).addEvent("e", nothing, T0);
+    span.end(over);
+    t.startSpan("b", { ...at, attributes: "text" as never }, ROOT_CONTEXT).end(
+      over,
+    );
+  },
+  "a DOMException, whose code is 0": (t) => {
+    const span = t.startSpan("a", at, ROOT_CONTEXT);
+    const error = new DOMException("bad", "OperationError");
+    Object.defineProperty(error, "stack", { value: "s" });
+    span.recordException(error, T0);
+    span.end(over);
+  },
+  "what an app writes to the span itself": (t) => {
+    const attributes = Object.freeze({ a: 1 });
+    const context = { context: LOCAL };
+    for (const name of ["a", "b"]) {
+      const span = t.startSpan(name, { ...at, attributes }, ROOT_CONTEXT);
+      if (name === "a") {
+        const open = span as unknown as {
+          attributes: Record<string, unknown>;
+          status: { code: number };
+          links: unknown[];
+          events: unknown[];
+        };
+        open.attributes.b = 2;
+        open.status.code = SpanStatusCode.ERROR;
+        open.links.push(context);
+        open.events.push({ name: "e", time: [1, 2] });
+      }
+      span.end(over);
+    }
+  },
   "a local parent": (t) => t.startSpan("a", at, under({})).end(over),
   "a remote parent": (t) =>
     t.startSpan("a", at, under({ isRemote: true })).end(over),
@@ -231,6 +279,23 @@ const cases: Record<string, (tracer: Tracer) => unknown> = {
     t
       .startSpan("a", at, under({ isRemote: true, traceId: "z".repeat(32) }))
       .end(over),
+  "a local parent with bad ids": (t) =>
+    t.startSpan("a", at, under({ traceId: "z".repeat(32) })).end(over),
+  "a parent without ids": (t) => {
+    for (const parent of [{ traceFlags: 1 }, null] as never[]) {
+      t.startSpan("a", at, trace.setSpanContext(ROOT_CONTEXT, parent)).end(
+        over,
+      );
+    }
+  },
+  "a running and an ended parent": (t) => {
+    const parent = t.startSpan("p", at, under({}));
+    const below = trace.setSpan(ROOT_CONTEXT, parent);
+    t.startSpan("a", at, below).end(over);
+    parent.end(over);
+    t.startSpan("b", at, below).end(over);
+    return parent.spanContext().traceId;
+  },
   "an invalid parent": (t) =>
     t
       .startSpan(
@@ -250,12 +315,18 @@ const cases: Record<string, (tracer: Tracer) => unknown> = {
     t.startActiveSpan("a", (s) => s.end()),
     t.startActiveSpan("b", at, (s) => s.end(over) ?? 2),
     t.startActiveSpan("c", at, under({}), (s) => s.end(over) ?? 3),
+    t.startActiveSpan("d", at, undefined as never, (s) => {
+      t.startSpan("e", at).end(over);
+      s.end(over);
+    }),
   ],
 };
 
 describe("NestrixTracer against the SDK's tracer", () => {
   it.each(Object.keys(cases))("%s", (name) => {
     const run = cases[name] as (tracer: Tracer) => unknown;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(T0 + 7);
+    onTestFinished(() => clock.mockRestore());
     const strip = (result: ReturnType<typeof record>) =>
       // The one case that reads the clock: only its shape can be equal.
       name === "startActiveSpan"

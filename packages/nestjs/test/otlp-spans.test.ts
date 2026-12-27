@@ -51,8 +51,13 @@ function withoutDefaults(value: unknown): unknown {
   return out;
 }
 
-const ours = (spans: ReadableSpan[]) =>
-  readTraceRequest(writeSpans(spans, (bytes) => Buffer.from(bytes)));
+const ours = (
+  spans: ReadableSpan[],
+  onSkipped = (error: unknown) => {
+    throw error;
+  },
+) =>
+  readTraceRequest(writeSpans(spans, (bytes) => Buffer.from(bytes), onSkipped));
 
 function expectSame(spans: ReadableSpan[]): void {
   const theirs = ProtobufTraceSerializer.serializeRequest(spans);
@@ -92,10 +97,41 @@ describe("writeSpans", () => {
     expectSame([span({ attributes })]);
   });
 
-  it("writes an integer no int64 reader is sure to keep as a double", () => {
-    const [value] = ours([span({ attributes: { n: 2 ** 60 } })])
-      .resourceSpans[0].scopeSpans[0].spans[0].attributes;
-    expect(value).toEqual({ key: "n", value: { doubleValue: 2 ** 60 } });
+  it("writes large integers", () => {
+    const largest = 2 ** 63 - 1024;
+    expectSame([
+      span({ attributes: { a: 2 ** 53, b: 2 ** 60, c: largest, d: -largest } }),
+      span({ attributes: { a: 2 ** 70, b: -(2 ** 70), c: 1e300 } }),
+    ]);
+  });
+
+  it("writes a span whose names and ids are not what the types ask for", () => {
+    const odd = undefined as never;
+    const context = { traceId: TRACE, spanId: "abc", traceFlags: 1 };
+    const [scopeSpans] = ours([
+      span({
+        name: odd,
+        instrumentationScope: { name: odd, version: 2 as never },
+        events: [{ name: odd, time: [1, 2] }],
+        links: [{ context }, { context: { traceFlags: 1 } as never }],
+      }),
+    ]).resourceSpans[0].scopeSpans;
+    expect(scopeSpans.scope).toEqual({ name: "", version: "2" });
+    const [written] = scopeSpans.spans;
+    expect(written).toMatchObject({ name: "", events: [{ name: "" }] });
+    expect(written.links).toEqual([
+      { traceId: TRACE, flags: 257 },
+      { flags: 257 },
+    ]);
+  });
+
+  it("leaves out a span it cannot write, not the batch", () => {
+    const skipped: unknown[] = [];
+    const bad = span({ attributes: undefined as never });
+    const batch = [span({ name: "a" }), bad, span({ name: "b" })];
+    const request = ours(batch, (error) => skipped.push(error));
+    expect(request).toEqual(ours([batch[0], batch[2]] as ReadableSpan[]));
+    expect(skipped).toHaveLength(1);
   });
 
   it("writes parents, flags, state, status, events and links", () => {

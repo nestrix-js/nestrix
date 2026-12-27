@@ -62,10 +62,6 @@ const LIMITS = {
   attributeValueLengthLimit: Number.POSITIVE_INFINITY,
 };
 
-// Shared until a span has its own: most have neither events nor links, and end unset.
-const NO_EVENTS: TimedEvent[] = [];
-const NO_LINKS: Link[] = [];
-const UNSET: SpanStatus = Object.freeze({ code: SpanStatusCode.UNSET });
 const NOT_ENDED: HrTime = [0, 0];
 
 const random = Buffer.allocUnsafeSlow(4096);
@@ -95,9 +91,10 @@ const isTexts = (value: unknown): value is string[] =>
 let hasList = false;
 
 /** How many attributes `values` has when the SDK would take them all as they are, else -1. */
-function countPlain(values: Attributes): number {
+function countPlain(values: Attributes | null | undefined): number {
   let count = 0;
   hasList = false;
+  if (typeof values !== "object" || values === null) return -1;
   for (const key in values) {
     const value = values[key];
     if (key === "") return -1;
@@ -124,10 +121,9 @@ class RecordedSpan implements ApiSpan, ReadableSpan {
   name: string;
   readonly kind: SpanKind;
   readonly parentSpanContext: SpanContext | undefined;
-  attributes: Attributes;
-  links = NO_LINKS;
-  events = NO_EVENTS;
-  status = UNSET;
+  links: Link[] = [];
+  events: TimedEvent[] = [];
+  status: SpanStatus = { code: SpanStatusCode.UNSET };
   readonly startTime: HrTime;
   endTime = NOT_ENDED;
   ended = false;
@@ -136,8 +132,9 @@ class RecordedSpan implements ApiSpan, ReadableSpan {
   droppedLinksCount = 0;
   private readonly tracer: NestrixTracer;
   private readonly context: SpanContext;
+  private values: Attributes;
   private attributesCount: number;
-  /** `attributes` belongs to the caller, who froze it. */
+  /** `values` belongs to the caller, who froze it. */
   private shared: boolean;
   /** The monotonic clock at the start; `undefined` when the caller gave the start time. */
   private readonly t0: number | undefined;
@@ -148,42 +145,50 @@ class RecordedSpan implements ApiSpan, ReadableSpan {
     kind: SpanKind,
     spanContext: SpanContext,
     parent: SpanContext | undefined,
-    attributes: Attributes | undefined,
-    links: Link[] | undefined,
-    startTime: TimeInput | undefined,
+    attributes: Attributes | null | undefined,
+    links: Link[] | null | undefined,
+    startTime: TimeInput | null | undefined,
   ) {
     this.tracer = tracer;
     this.name = name;
     this.kind = kind;
     this.context = spanContext;
     this.parentSpanContext = parent;
-    if (startTime == null) {
-      this.t0 = performance.now();
-      this.startTime = millisToHrTime(Date.now());
-    } else {
-      this.t0 = undefined;
-      this.startTime = timeOf(startTime);
-    }
-    const count = attributes === undefined ? 0 : countPlain(attributes);
-    if (attributes === undefined || count < 0) {
-      const clean = cleanAttributes(attributes, LIMITS);
-      this.attributes = clean.attributes ?? {};
+    this.t0 = startTime == null ? performance.now() : undefined;
+    this.startTime = timeOf(startTime) ?? millisToHrTime(Date.now());
+    const count = countPlain(attributes);
+    if (!attributes || count < 0) {
+      const clean = cleanAttributes(attributes ?? undefined, LIMITS);
+      this.values = clean.attributes ?? {};
       this.droppedAttributesCount = clean.droppedAttributesCount ?? 0;
-      this.attributesCount = Object.keys(this.attributes).length;
+      this.attributesCount = Object.keys(this.values).length;
       this.shared = false;
     } else {
       const lists = hasList;
       this.shared = !lists && Object.isFrozen(attributes);
-      this.attributes = this.shared ? attributes : { ...attributes };
+      this.values = this.shared ? attributes : { ...attributes };
       this.attributesCount = count;
       if (lists) {
-        for (const key in this.attributes) {
-          const value = this.attributes[key];
-          if (isTexts(value)) this.attributes[key] = value.slice();
+        for (const key in this.values) {
+          const value = this.values[key];
+          if (isTexts(value)) this.values[key] = value.slice();
         }
       }
     }
-    if (links !== undefined) this.addLinks(links);
+    if (links != null) this.addLinks(links);
+  }
+
+  /** While the span runs, the app may write to what it gets here, as it could with the SDK's. */
+  get attributes(): Attributes {
+    return this.ended ? this.values : this.ownValues();
+  }
+
+  private ownValues(): Attributes {
+    if (this.shared) {
+      this.values = { ...this.values };
+      this.shared = false;
+    }
+    return this.values;
   }
 
   get resource(): ReadableSpan["resource"] {
@@ -219,7 +224,7 @@ class RecordedSpan implements ApiSpan, ReadableSpan {
           : cleanAttributes({ [key]: value }, LIMITS).attributes?.[key];
       if (own === undefined) return this;
     }
-    if (!Object.hasOwn(this.attributes, key)) {
+    if (!Object.hasOwn(this.values, key)) {
       if (this.attributesCount >= COUNT_LIMIT) {
         if (this.droppedAttributesCount++ === 0) {
           diag.warn("Dropping extra attributes.");
@@ -228,17 +233,15 @@ class RecordedSpan implements ApiSpan, ReadableSpan {
       }
       this.attributesCount++;
     }
-    if (this.shared) {
-      this.attributes = { ...this.attributes };
-      this.shared = false;
-    }
-    this.attributes[key] = own as AttributeValue;
+    this.ownValues()[key] = own as AttributeValue;
     return this;
   }
 
   setAttributes(attributes: Attributes): this {
-    for (const key of Object.keys(attributes)) {
-      this.setAttribute(key, attributes[key]);
+    for (const key in attributes) {
+      if (Object.hasOwn(attributes, key)) {
+        this.setAttribute(key, attributes[key]);
+      }
     }
     return this;
   }
@@ -255,7 +258,6 @@ class RecordedSpan implements ApiSpan, ReadableSpan {
       if (!isTimeInput(time)) at = attributesOrTime;
       attributes = undefined;
     }
-    if (this.events === NO_EVENTS) this.events = [];
     if (this.events.length >= COUNT_LIMIT) {
       this.events.shift();
       this.droppedEventsCount++;
@@ -270,7 +272,6 @@ class RecordedSpan implements ApiSpan, ReadableSpan {
 
   addLink(link: Link): this {
     if (this.isOver()) return this;
-    if (this.links === NO_LINKS) this.links = [];
     if (this.links.length >= COUNT_LIMIT) {
       this.links.shift();
       this.droppedLinksCount++;
@@ -318,7 +319,7 @@ class RecordedSpan implements ApiSpan, ReadableSpan {
     if (typeof exception === "string") {
       attributes[ATTR_EXCEPTION_MESSAGE] = exception;
     } else if (exception) {
-      const type = exception.code?.toString() || exception.name;
+      const type = exception.code ? exception.code.toString() : exception.name;
       if (type) attributes[ATTR_EXCEPTION_TYPE] = type;
       if (exception.message) {
         attributes[ATTR_EXCEPTION_MESSAGE] = exception.message;
@@ -350,8 +351,9 @@ class RecordedSpan implements ApiSpan, ReadableSpan {
   }
 
   /** As the SDK: from the monotonic clock, unless the caller gave the start time. */
-  private time(given: TimeInput | undefined): HrTime {
-    if (given != null) return timeOf(given);
+  private time(given: TimeInput | null | undefined): HrTime {
+    const time = timeOf(given);
+    if (time !== undefined) return time;
     if (this.t0 === undefined) return millisToHrTime(Date.now());
     const [seconds, nanos] = this.startTime;
     const now = nanos + Math.round((performance.now() - this.t0) * 1e6);
@@ -377,10 +379,15 @@ class RecordedSpan implements ApiSpan, ReadableSpan {
   }
 }
 
-/** A number up to `performance.now()` counts from the process's start, as in the SDK. */
-function timeOf(given: TimeInput): HrTime {
+/**
+ * As in the SDK, a number up to `performance.now()` counts from the process's start, and what is no
+ * time at all (`undefined` here) stands for now.
+ */
+function timeOf(given: TimeInput | null | undefined): HrTime | undefined {
+  if (given == null) return undefined;
   if (isTimeInputHrTime(given)) return given;
-  if (typeof given !== "number") return millisToHrTime(given.getTime());
+  if (given instanceof Date) return millisToHrTime(given.getTime());
+  if (typeof given !== "number") return undefined;
   const now = performance.now();
   // Corrected for how far the two clocks have drifted apart since the process started.
   return given <= now
@@ -409,10 +416,13 @@ export class NestrixTracer implements Tracer {
       return trace.wrapSpanContext(INVALID_SPAN_CONTEXT);
     }
     const from = options.root ? trace.deleteSpan(ctx) : ctx;
-    const active = trace.getSpanContext(from);
-    // What came over the network is checked whole; a local span's ids were made or checked before.
+    const above = trace.getSpan(from);
+    const active = above?.spanContext();
+    // A running span's ids were made or checked before; any other context is checked whole.
     const parent =
-      hasIds(active) && (!active.isRemote || trace.isSpanContextValid(active))
+      hasIds(active) &&
+      ((!active.isRemote && above?.isRecording()) ||
+        trace.isSpanContextValid(active))
         ? active
         : undefined;
     const traceId = parent === undefined ? randomHex(32) : parent.traceId;
@@ -424,7 +434,7 @@ export class NestrixTracer implements Tracer {
       name,
       kind,
       options.attributes ?? {},
-      options.links ?? NO_LINKS,
+      options.links ?? [],
     );
     const spanContext: SpanContext = {
       traceId,
@@ -458,7 +468,9 @@ export class NestrixTracer implements Tracer {
   ): ReturnType<F> {
     const fn = rest.at(-1) as F;
     const options = rest.length > 1 ? (rest[0] as SpanOptions) : undefined;
-    const parent = rest.length > 2 ? (rest[1] as Context) : context.active();
+    const given =
+      rest.length > 2 ? (rest[1] as Context | undefined) : undefined;
+    const parent = given ?? context.active();
     const span = this.startSpan(name, options, parent);
     return context.with(
       setActiveSpan(parent, span),

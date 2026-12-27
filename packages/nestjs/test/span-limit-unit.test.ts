@@ -404,6 +404,28 @@ describe("TraceSpanCounter", () => {
     expect(counter.size).toBe(0);
   });
 
+  it("gives a slot to a live trace when only a late span holds it", () => {
+    const counter = new TraceSpanCounter(2);
+    const slots = () =>
+      (counter as unknown as { slots: ({ traceId: string } | undefined)[] })
+        .slots;
+    const [late, live] = ["a", "b"].map((c) => `${c.repeat(29)}0f3`) as [
+      string,
+      string,
+    ];
+    // Started after its root ended, so nothing will end this entry.
+    counter.tryRecord(late, undefined, {});
+    counter.tryRecord(live, undefined, {});
+    counter.rootStarted(live);
+    expect(slots()[0xf3]?.traceId).toBe(live);
+    expect(counter.size).toBe(2);
+    // The late trace keeps its budget.
+    expect(counter.tryRecord(late, undefined, {})).toBe(true);
+    expect(counter.tryRecord(late, undefined, {})).toBe(false);
+    counter.rootEnding(live, { setAttribute: vi.fn() } as never);
+    expect(counter.size).toBe(1);
+  });
+
   it("does not track a trace for a span it was not asked to record", () => {
     const counter = new TraceSpanCounter(100);
     counter.dropDescendant("t", SpanKind.CLIENT, {});

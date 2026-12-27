@@ -122,6 +122,10 @@ function slotOf(traceId: string): number {
   return ((digit(29) << 8) | (digit(30) << 4) | digit(31)) & (SLOTS - 1);
 }
 
+/** Whether a local root of the trace still runs. */
+const isLive = (entry: Entry): boolean =>
+  entry.liveRoots > 0 || entry.root !== undefined;
+
 /**
  * Per-trace span counts. Not thread-safe and not meant to be: Node runs every caller on one
  * thread, and each method finishes synchronously.
@@ -194,10 +198,15 @@ export class TraceSpanCounter {
     this.sweepSlots(now);
     if (this.traces.size > 0) this.sweep(now);
     const slot = slotOf(traceId);
-    if (slot < this.slots.length && this.slots[slot] === undefined) {
-      this.slots[slot] = entry;
-      this.inSlots++;
-    } else this.traces.set(traceId, entry);
+    const there = this.slots[slot];
+    if (slot >= this.slots.length || (there !== undefined && isLive(there))) {
+      this.traces.set(traceId, entry);
+      return entry;
+    }
+    this.slots[slot] = entry;
+    // Left by a span that started after its trace's root ended: the slots are for live traces.
+    if (there !== undefined) this.traces.set(there.traceId, there);
+    else this.inSlots++;
     return entry;
   }
 
@@ -230,11 +239,7 @@ export class TraceSpanCounter {
         this.traces.delete(id);
         continue;
       }
-      if (
-        this.traces.size >= this.maxTraces &&
-        entry.liveRoots === 0 &&
-        entry.root === undefined
-      ) {
+      if (this.traces.size >= this.maxTraces && !isLive(entry)) {
         this.traces.delete(id);
         return;
       }
@@ -490,9 +495,11 @@ export function installedTraceSpanCounter():
  * SDK and the propagator make or check them once.
  */
 export function hasIds(sc: SpanContext | undefined): sc is SpanContext {
-  if (sc === undefined) return false;
+  if (sc == null) return false;
   const { traceId, spanId } = sc;
   return (
+    typeof traceId === "string" &&
+    typeof spanId === "string" &&
     traceId.length === 32 &&
     spanId.length === 16 &&
     // One digit first: comparing whole ids that were cut from a longer string is a call into V8.

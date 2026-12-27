@@ -198,8 +198,11 @@ function createLazyOtlpExporter(
         }),
         {
           serializeRequest: (spans: ReadableSpan[]) =>
-            writeSpans(spans, (bytes) =>
-              gzip ? gzipSync(bytes, { level: 1 }) : Buffer.from(bytes),
+            writeSpans(
+              spans,
+              (bytes) =>
+                gzip ? gzipSync(bytes, { level: 1 }) : Buffer.from(bytes),
+              (error) => diagnostics.countFailure("otel.exporter.write", error),
             ),
           deserializeResponse: readResponse,
         },
