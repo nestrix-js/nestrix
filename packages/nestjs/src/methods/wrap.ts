@@ -517,7 +517,8 @@ export function makeWrapper(
     original,
     entry,
     spanName,
-    attributes,
+    // Frozen: every span of the method shares it instead of copying it (otel/tracer.ts).
+    attributes: Object.freeze(attributes),
   };
   const wrapped = {
     wrapped(this: unknown, ...args: unknown[]): unknown {
