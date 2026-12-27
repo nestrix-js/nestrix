@@ -1,5 +1,11 @@
 # @nestrix-js/ui
 
+## 0.16.0
+
+### Patch Changes
+
+- [#122](https://github.com/nestrix-js/nestrix/pull/122) [`7758c45`](https://github.com/nestrix-js/nestrix/commit/7758c452b2151e4c3f7c082547150bcdb3e89322) Thanks [@lamberto15](https://github.com/lamberto15)! - The label of a deploy stays inside its chart on the Overview: it stands on the side with more room and is cut when it is longer than that. A release named by a whole commit is shown by its first 12 characters there and on the Errors page.
+
 ## 0.15.1
 
 ### Patch Changes

@@ -1,5 +1,11 @@
 # @nestrix-js/mcp
 
+## 0.16.0
+
+### Patch Changes
+
+- [#128](https://github.com/nestrix-js/nestrix/pull/128) [`9cfbcca`](https://github.com/nestrix-js/nestrix/commit/9cfbcca53408bf2b83553927788111aaf00241dd) Thanks [@lamberto15](https://github.com/lamberto15)! - The store line says "about" when a standalone server reports estimated trace and span counts.
+
 ## 0.15.1
 
 ### Patch Changes

@@ -1,5 +1,19 @@
 # @nestrix-js/nestjs
 
+## 0.16.0
+
+### Minor Changes
+
+- [#127](https://github.com/nestrix-js/nestrix/pull/127) [`084b8be`](https://github.com/nestrix-js/nestrix/commit/084b8be6ceebb41492591483ed04d7a043a87f4d) Thanks [@lamberto15](https://github.com/lamberto15)! - Exports to another machine are compressed with gzip: traces, logs and metrics. On one real app that was 18 times less traffic, for about 3% more CPU a request. Exports to `localhost` stay uncompressed. `OTEL_EXPORTER_OTLP_COMPRESSION=none`, its per-signal forms or the new option `export.otlp.compression` turn it off. Every OTLP receiver must accept gzip; if yours does not, set `none`.
+
+- [#126](https://github.com/nestrix-js/nestrix/pull/126) [`9a772c0`](https://github.com/nestrix-js/nestrix/commit/9a772c041f45cb500a8d1fe443a681e0c8fabc83) Thanks [@lamberto15](https://github.com/lamberto15)! - `@OnOutboxMessage()` handlers of `@nestjs/outbox` are traced. With `NestrixInstrument`, each delivery is a trace of its own, named by topic and consumer (`outbox order.placed (order-mails)`), with the message id, the attempt and everything the handler does under it; before, a handler ran outside any trace and left nothing. A handler that throws makes a failed trace. The payload and the headers are never recorded. The traces are under the Jobs type filter; the standalone server needs no update.
+
+### Patch Changes
+
+- [#125](https://github.com/nestrix-js/nestrix/pull/125) [`d8bbb0a`](https://github.com/nestrix-js/nestrix/commit/d8bbb0ae755f370b95f9d0b9f423696934c88984) Thanks [@lamberto15](https://github.com/lamberto15)! - Nestrix costs an app less CPU per request (D-132). On five routes of a real app with every request recorded, the CPU it adds fell by 21 to 44%; in a benchmark with 30 method calls and 8 `pg` queries a request, by about a third, and by about half at `sampleRate: 0.1`. What is recorded and exported stays the same. Below `sampleRate` 1, database calls are now held like method calls and become spans only if the trace is kept.
+- Updated dependencies [[`7758c45`](https://github.com/nestrix-js/nestrix/commit/7758c452b2151e4c3f7c082547150bcdb3e89322)]:
+  - @nestrix-js/ui@0.16.0
+
 ## 0.15.1
 
 ### Patch Changes
