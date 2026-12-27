@@ -1,21 +1,30 @@
 /**
- * Writes a batch of spans as an OTLP `ExportTraceServiceRequest` in protobuf, the bytes
+ * Writes spans as an OTLP `ExportTraceServiceRequest` in protobuf, the bytes
  * `@opentelemetry/otlp-transformer` 0.301.1 makes from the same spans, minus the fields that hold
  * their default (a reader sees no difference). First-party because the upstream writer walks every
  * span twice and costs about four times as much (REFERENCE.md, "Cost of a request").
  *
- * One buffer is reused: a batch is written from start to end in one synchronous call.
+ * In two steps (D-141): `encodeSpan` when a span has ended, `writeBatch` when a batch leaves. What
+ * waits in between is bytes outside V8's heap, so the garbage collector never moves the span.
  */
-import type { Attributes, HrTime, Link, SpanContext } from "@opentelemetry/api";
+import {
+  type Attributes,
+  type HrTime,
+  type Link,
+  type SpanContext,
+  TraceFlags,
+} from "@opentelemetry/api";
 import type { ReadableSpan, TimedEvent } from "@opentelemetry/sdk-trace";
 import { sharedAttributes } from "../shared-attributes.js";
 
-const START_BYTES = 256 * 1024;
-/** A larger buffer than this is not kept for the next batch. */
-const KEEP_BYTES = 4 * 1024 * 1024;
+/** Encoded spans share buffers of this size. */
+const CHUNK_BYTES = 256 * 1024;
+/** With less than this left in a chunk, the next span starts a new one. */
+const SPAN_BYTES = 4 * 1024;
 const TWO_32 = 2 ** 32;
 const TWO_63 = 2 ** 63;
 
+/** Where the functions below write. */
 let out = Buffer.allocUnsafeSlow(0);
 let at = 0;
 
@@ -23,7 +32,7 @@ let at = 0;
 function room(bytes: number): void {
   if (at + bytes <= out.length) return;
   const larger = Buffer.allocUnsafeSlow(
-    Math.max(START_BYTES, out.length * 2, at + bytes),
+    Math.max(SPAN_BYTES, out.length * 2, at + bytes),
   );
   out.copy(larger, 0, 0, at);
   out = larger;
@@ -202,20 +211,32 @@ function anyValue(tag: number, value: unknown): void {
   close(start, 1);
 }
 
-function attributes(tag: number, values: Record<string, unknown>): void {
+function attributes(
+  tag: number,
+  values: Record<string, unknown>,
+  filter?: AttributeFilter,
+): void {
   for (const key of Object.keys(values)) {
+    let value = values[key];
+    if (filter !== undefined) {
+      value = filter(key, value);
+      if (value === undefined) continue;
+    }
     const start = open(tag, 1);
     text(0x0a, key);
-    anyValue(0x12, values[key]);
+    anyValue(0x12, value);
     close(start, 1);
   }
 }
 
+/** What to write for an attribute of a span; `undefined`: nothing. */
+export type AttributeFilter = (name: string, value: unknown) => unknown;
+
 /** The attributes of a span; those that many spans share are written once and copied after. */
-function spanAttributes(values: Attributes): void {
+function spanAttributes(values: Attributes, filter?: AttributeFilter): void {
   const shared = sharedAttributes.get(values);
   if (shared === undefined) {
-    attributes(0x4a, values);
+    attributes(0x4a, values, filter);
     return;
   }
   if (shared.bytes === undefined) {
@@ -257,7 +278,7 @@ function writeLink(link: Link): void {
   close(start, 1);
 }
 
-function writeSpan(span: ReadableSpan): void {
+function writeSpan(span: ReadableSpan, filter?: AttributeFilter): void {
   const start = open(0x12, 2);
   const context = span.spanContext();
   const parent = span.parentSpanContext;
@@ -270,7 +291,7 @@ function writeSpan(span: ReadableSpan): void {
   count(0x30, (span.kind ?? -1) + 1);
   time(0x39, span.startTime);
   time(0x41, span.endTime);
-  spanAttributes(span.attributes);
+  spanAttributes(span.attributes, filter);
   count(0x50, span.droppedAttributesCount);
   for (const event of span.events) writeEvent(event);
   count(0x60, span.droppedEventsCount);
@@ -298,11 +319,124 @@ type Scope = ReadableSpan["instrumentationScope"] & {
   droppedAttributesCount?: number;
 };
 
-function writeScope(
-  scope: Scope,
-  spans: ReadableSpan[],
-  onSkipped: (error: unknown) => void,
-): void {
+/** Counts that go on a span as attributes when its batch is written (queue-losses.ts). */
+export type SpanCounts = Record<string, number>;
+
+const SAMPLED = { traceFlags: TraceFlags.SAMPLED };
+
+/** A finished sampled span as its bytes in a shared buffer: what waits for an export. */
+export class EncodedSpan {
+  readonly traceId: string;
+  readonly resource: Resource;
+  readonly scope: Scope;
+  readonly chunk: Buffer;
+  readonly start: number;
+  readonly end: number;
+  readonly counts: SpanCounts | undefined;
+
+  constructor(
+    traceId: string,
+    resource: Resource,
+    scope: Scope,
+    chunk: Buffer,
+    start: number,
+    end: number,
+    counts?: SpanCounts,
+  ) {
+    this.traceId = traceId;
+    this.resource = resource;
+    this.scope = scope;
+    this.chunk = chunk;
+    this.start = start;
+    this.end = end;
+    this.counts = counts;
+  }
+
+  /** For the SDK's batch processor. */
+  spanContext(): Pick<SpanContext, "traceFlags"> {
+    return SAMPLED;
+  }
+
+  with(counts: SpanCounts): EncodedSpan {
+    const { traceId, resource, scope, chunk, start, end } = this;
+    return new EncodedSpan(traceId, resource, scope, chunk, start, end, counts);
+  }
+}
+
+let chunk = Buffer.allocUnsafeSlow(0);
+let chunkUsed = 0;
+
+/** Throws when the span cannot be read; nothing of it is kept then. */
+export function encodeSpan(
+  span: ReadableSpan,
+  filter?: AttributeFilter,
+  counts?: SpanCounts,
+): EncodedSpan {
+  if (chunk.length - chunkUsed < SPAN_BYTES) {
+    chunk = Buffer.allocUnsafeSlow(CHUNK_BYTES);
+    chunkUsed = 0;
+  }
+  const start = chunkUsed;
+  out = chunk;
+  at = start;
+  writeSpan(span, filter);
+  const { resource, instrumentationScope: scope } = span;
+  const { traceId } = span.spanContext();
+  if (out !== chunk) {
+    // It outgrew the chunk, which goes on as if it had not been here.
+    const own = Buffer.from(out.subarray(start, at));
+    return new EncodedSpan(
+      traceId,
+      resource,
+      scope,
+      own,
+      0,
+      at - start,
+      counts,
+    );
+  }
+  chunkUsed = at;
+  return new EncodedSpan(traceId, resource, scope, chunk, start, at, counts);
+}
+
+/** The bytes of encoded spans, those that lie side by side in one copy. */
+function encoded(spans: readonly EncodedSpan[]): void {
+  let from: Buffer | undefined;
+  let start = 0;
+  let end = 0;
+  const copy = (): void => {
+    if (from === undefined) return;
+    room(end - start);
+    at += from.copy(out, at, start, end);
+    from = undefined;
+  };
+  for (const span of spans) {
+    if (span.counts !== undefined) {
+      copy();
+      withCounts(span, span.counts);
+    } else if (span.chunk === from && span.start === end) end = span.end;
+    else {
+      copy();
+      from = span.chunk;
+      start = span.start;
+      end = span.end;
+    }
+  }
+  copy();
+}
+
+/** The span again, longer by the attributes that hold `counts`. */
+function withCounts(span: EncodedSpan, counts: SpanCounts): void {
+  let body = span.start + 1;
+  while ((span.chunk[body++] as number) > 127);
+  const start = open(0x12, 2);
+  room(span.end - body);
+  at += span.chunk.copy(out, at, body, span.end);
+  attributes(0x4a, counts);
+  close(start, 2);
+}
+
+function writeScope(scope: Scope, spans: readonly EncodedSpan[]): void {
   const start = open(0x12, 3);
   const about = open(0x0a, 1);
   text(0x0a, scope.name);
@@ -310,55 +444,40 @@ function writeScope(
   if (scope.attributes) attributes(0x1a, scope.attributes);
   count(0x20, scope.droppedAttributesCount ?? 0);
   close(about, 1);
-  for (const span of spans) {
-    const before = at;
-    try {
-      writeSpan(span);
-    } catch (error) {
-      // One that a hook or an app left unreadable must not take its batch with it.
-      at = before;
-      onSkipped(error);
-    }
-  }
+  encoded(spans);
   if (scope.schemaUrl) text(0x1a, scope.schemaUrl);
   close(start, 3);
 }
 
-/**
- * What `use` makes of the request's bytes; they are only valid during the call. `onSkipped` is told
- * of each span that cannot be written.
- */
-export function writeSpans<T>(
-  spans: readonly ReadableSpan[],
-  use: (bytes: Buffer) => T,
-  onSkipped: (error: unknown) => void,
-): T {
-  const resources = new Map<Resource, Map<Scope, ReadableSpan[]>>();
+/** The export request that holds `spans`, in a buffer of its own. */
+export function writeBatch(spans: readonly EncodedSpan[]): Buffer {
+  const resources = new Map<Resource, Map<Scope, EncodedSpan[]>>();
+  let bytes = 0;
   for (const span of spans) {
+    bytes += span.end - span.start;
     let scopes = resources.get(span.resource);
     if (!scopes) {
       scopes = new Map();
       resources.set(span.resource, scopes);
     }
-    const list = scopes.get(span.instrumentationScope);
+    const list = scopes.get(span.scope);
     if (list) list.push(span);
-    else scopes.set(span.instrumentationScope, [span]);
+    else scopes.set(span.scope, [span]);
   }
+  out = Buffer.allocUnsafeSlow(bytes + SPAN_BYTES);
   at = 0;
-  try {
-    for (const [resource, scopes] of resources) {
-      const start = open(0x0a, 3);
-      const about = open(0x0a, 2);
-      attributes(0x0a, resource.attributes);
-      close(about, 2);
-      for (const [scope, list] of scopes) writeScope(scope, list, onSkipped);
-      if (resource.schemaUrl) text(0x1a, resource.schemaUrl);
-      close(start, 3);
-    }
-    return use(out.subarray(0, at));
-  } finally {
-    if (out.length > KEEP_BYTES) out = Buffer.allocUnsafeSlow(0);
+  for (const [resource, scopes] of resources) {
+    const start = open(0x0a, 3);
+    const about = open(0x0a, 2);
+    attributes(0x0a, resource.attributes);
+    close(about, 2);
+    for (const [scope, list] of scopes) writeScope(scope, list);
+    if (resource.schemaUrl) text(0x1a, resource.schemaUrl);
+    close(start, 3);
   }
+  const request = out.subarray(0, at);
+  out = chunk;
+  return request;
 }
 
 /**

@@ -4,10 +4,10 @@ import {
   Module,
   type ModuleMetadata,
 } from "@nestjs/common";
-import { APP_INTERCEPTOR } from "@nestjs/core";
+import { APP_INTERCEPTOR, ModulesContainer } from "@nestjs/core";
 import { NestrixCore } from "./core.js";
 import { NestrixInterceptor } from "./http/interceptor.js";
-import { noteModuleDefinition } from "./methods/registry.js";
+import { handlersWatched, noteModuleDefinition } from "./methods/registry.js";
 import { NestrixMicroservices } from "./microservices/index.js";
 import type { NestrixModuleOptions } from "./options.js";
 import {
@@ -44,6 +44,24 @@ const runtimeProvider: FactoryProvider = {
     options.enabled ? loadNestrixRuntime() : undefined,
 };
 
+/**
+ * The global interceptor, or nothing where the handlers' own wrappers do its work (D-142): Nest leaves
+ * out an enhancer whose factory returns nothing.
+ */
+const interceptorProvider: FactoryProvider = {
+  provide: APP_INTERCEPTOR,
+  inject: [NESTRIX_OPTIONS, NestrixCore, ModulesContainer],
+  useFactory: (
+    options: ResolvedOptions,
+    core: NestrixCore,
+    modules: ModulesContainer,
+  ) =>
+    core.telemetry?.ownsProvider === true &&
+    handlersWatched(core, modules.values())
+      ? undefined
+      : new NestrixInterceptor(options),
+};
+
 @Module({})
 // biome-ignore lint/complexity/noStaticOnlyClass: Nest dynamic modules are classes with static `forRoot`.
 export class NestrixModule {
@@ -64,7 +82,7 @@ export class NestrixModule {
         runtimeProvider,
         NestrixCore,
         NestrixMicroservices,
-        { provide: APP_INTERCEPTOR, useClass: NestrixInterceptor },
+        interceptorProvider,
       ],
       exports: [NESTRIX_OPTIONS, NestrixCore],
     };
@@ -95,7 +113,7 @@ export class NestrixModule {
         runtimeProvider,
         NestrixCore,
         NestrixMicroservices,
-        { provide: APP_INTERCEPTOR, useClass: NestrixInterceptor },
+        interceptorProvider,
       ],
       exports: [NESTRIX_OPTIONS, NestrixCore],
     };

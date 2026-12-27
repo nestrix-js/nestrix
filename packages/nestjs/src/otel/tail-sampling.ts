@@ -39,7 +39,7 @@ import {
   type TailRegistry,
 } from "../tail-sampling.js";
 import { hasIds } from "../trace-limit.js";
-import { settle } from "./redacting-exporter.js";
+import { settle } from "./export-gate.js";
 import type { TelemetryDiagnostics } from "./types.js";
 
 /** What the tail decision keeps besides the ratio's sample. */

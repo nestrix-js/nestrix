@@ -16,8 +16,8 @@ export { instanceIdentity } from "./otel/resource.js";
 export { setupTelemetry } from "./otel/setup.js";
 export { installOutbound } from "./outbound/index.js";
 export {
+  attributeScrubber,
   buildRedactedQueryKeys,
-  isScrubbedName,
   scrubSpanAttributes,
 } from "./privacy.js";
 export { installProcessErrorMonitor } from "./process-errors.js";

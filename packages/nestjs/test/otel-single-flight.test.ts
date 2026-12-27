@@ -15,8 +15,6 @@ import {
 } from "@opentelemetry/core";
 import {
   BatchSpanProcessor,
-  type ReadableSpan,
-  type SpanExporter,
   type SpanProcessor,
 } from "@opentelemetry/sdk-trace";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
@@ -25,23 +23,16 @@ import {
   createProcessorChain,
   type PipelineCounters,
 } from "../src/otel/pipeline.js";
-import { createRedactingExporter } from "../src/otel/redacting-exporter.js";
 import { recordingDiagnostics } from "./otel-helpers.js";
+import { fakeSpan } from "./store-helpers.js";
 
-const span = {
-  name: "s",
-  kind: 0,
-  spanContext: () => ({
-    traceId: "a".repeat(32),
-    spanId: "b".repeat(16),
-    traceFlags: 1,
-  }),
-  attributes: {},
-  status: { code: 0 },
-  events: [],
-  links: [],
-  resource: { attributes: {} },
-} as unknown as ReadableSpan;
+const span = fakeSpan({ trace: 1 });
+
+/** What a batch processor and the gate need of an exporter. */
+interface Exporter {
+  export(spans: unknown[], done: (result: ExportResult) => void): void;
+  shutdown(): Promise<void>;
+}
 
 type Mode = "hang" | "fail" | "ok";
 
@@ -59,7 +50,7 @@ function scriptedExporter(initial: Mode, delayMs = 20) {
     /** Calls left hanging, oldest first. */
     hanging: [] as ((result: ExportResult) => void)[],
   };
-  const exporter: SpanExporter = {
+  const exporter: Exporter = {
     export(spans, done) {
       state.calls++;
       state.sizes.push(spans.length);
@@ -127,7 +118,7 @@ async function load(
   return produced;
 }
 
-function chain(exporter: SpanExporter, exportTimeoutMillis = 10_000) {
+function chain(exporter: Exporter, exportTimeoutMillis = 10_000) {
   const c = counters();
   const d = recordingDiagnostics();
   const pipeline = createProcessorChain(exporter, {
@@ -339,7 +330,7 @@ describe("export gate (fault injection)", () => {
   function setup() {
     const calls: ((r: ExportResult) => void)[] = [];
     let throwNext = false;
-    const inner: SpanExporter = {
+    const inner: Exporter = {
       export(_spans, done) {
         if (throwNext) {
           throwNext = false;
@@ -351,11 +342,14 @@ describe("export gate (fault injection)", () => {
     };
     const c = counters();
     const d = recordingDiagnostics();
-    const exporter = createRedactingExporter(inner, {
-      scrub: undefined,
-      redact: undefined,
-      counters: c,
+    const exporter = createExportGate<ReturnType<typeof fakeSpan>>(inner, {
       diagnostics: d,
+      onExported: (count) => {
+        c.exportedSpans += count;
+      },
+      onFailed: (spans) => {
+        c.exportFailedSpans += spans.length;
+      },
     });
     exporter.export([span], () => {});
     calls.pop()?.({ code: ExportResultCode.FAILED });

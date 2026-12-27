@@ -44,7 +44,7 @@ function fakeExchange(url = "/x") {
     statusCode: 200,
     writableEnded: true,
     writableFinished: true,
-    getHeaders: () => ({}),
+    getHeader: () => undefined,
   });
   const req = {
     method: "GET",

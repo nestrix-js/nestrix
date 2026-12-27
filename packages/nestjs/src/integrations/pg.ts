@@ -466,6 +466,20 @@ function wrapClientQuery(original: Fn): Fn {
 // Pool.prototype.query
 // ---------------------------------------------------------------------------------------------
 
+/**
+ * A copy of a plain config. Any other, and a plain one with fields a copy would lose, is inherited
+ * from (pg reads its fields through the prototype), which costs V8 several times as much.
+ */
+function ownConfig(config: object): object {
+  if (Object.getPrototypeOf(config) !== Object.prototype) {
+    return Object.create(config);
+  }
+  const copy = { ...config };
+  return Object.keys(copy).length === Object.getOwnPropertyNames(config).length
+    ? copy
+    : Object.create(config);
+}
+
 function planPoolQuery(pool: unknown, args: unknown[]): Plan | undefined {
   if (references === 0) return undefined;
   const [text, values, callback] = args;
@@ -473,15 +487,15 @@ function planPoolQuery(pool: unknown, args: unknown[]): Plan | undefined {
     return undefined; // pg-pool reports these itself
   if (typeof text !== "string" && (typeof text !== "object" || text === null))
     return undefined;
-  // A string becomes `{ text }`, as pg does. A plain config object is replaced by a per-call
-  // object inheriting from it (pg reads its fields through the prototype), so the token's key is
-  // never an object the caller can reuse; a submittable is single-use and stays as it is.
+  // A string becomes `{ text }`, as pg does. A config object is replaced by one of this call alone,
+  // so the token's key is never an object the caller can reuse; a submittable is single-use and
+  // stays as it is.
   const config: object =
     typeof text === "string"
       ? { text }
       : typeof (text as { submit?: unknown }).submit === "function"
         ? text
-        : Object.create(text);
+        : ownConfig(text);
   const token: Token = {
     parent: context.active(),
     startedAt: performance.now(),

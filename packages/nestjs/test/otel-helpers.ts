@@ -2,6 +2,12 @@
 import { once } from "node:events";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import type { ReadableSpan } from "@opentelemetry/sdk-trace";
+import { type EncodedSpan, writeBatch } from "../src/otel/otlp-spans.js";
+import {
+  createSpanEncoder,
+  type SpanEncoderOptions,
+} from "../src/otel/span-encoder.js";
 import type {
   TelemetryConfig,
   TelemetryDiagnostics,
@@ -17,6 +23,7 @@ export interface ReceivedSpan {
   parentSpanId: string | undefined;
   attributes: Record<string, unknown>;
   events: { name: string; attributes: Record<string, unknown> }[];
+  links: { traceId: string; attributes: Record<string, unknown> }[];
   status: { code?: number; message?: string };
   resource: Record<string, unknown>;
 }
@@ -45,6 +52,41 @@ function attrs(list: OtlpKeyValue[] | undefined): Record<string, unknown> {
   return out;
 }
 
+/** The spans of an OTLP request, in its order. */
+export function readSpans(request: Buffer): ReceivedSpan[] {
+  const spans: ReceivedSpan[] = [];
+  for (const rs of readTraceRequest(request).resourceSpans ?? []) {
+    const resource = attrs(rs.resource?.attributes);
+    for (const ss of rs.scopeSpans ?? []) {
+      for (const s of ss.spans ?? []) {
+        spans.push({
+          name: s.name,
+          kind: s.kind,
+          traceId: s.traceId,
+          spanId: s.spanId,
+          parentSpanId: s.parentSpanId || undefined,
+          attributes: attrs(s.attributes),
+          events: (s.events ?? []).map(
+            (e: { name: string; attributes?: OtlpKeyValue[] }) => ({
+              name: e.name,
+              attributes: attrs(e.attributes),
+            }),
+          ),
+          links: (s.links ?? []).map(
+            (l: { traceId: string; attributes?: OtlpKeyValue[] }) => ({
+              traceId: l.traceId,
+              attributes: attrs(l.attributes),
+            }),
+          ),
+          status: s.status ?? {},
+          resource,
+        });
+      }
+    }
+  }
+  return spans;
+}
+
 /** A plain `node:http` server that accepts OTLP/HTTP protobuf on `/v1/traces` and keeps what it got. */
 export interface Receiver {
   url: string;
@@ -66,30 +108,7 @@ export async function startReceiver(): Promise<Receiver> {
     req.on("end", () => {
       if (req.method === "POST" && req.url === "/v1/traces") {
         receiver.posts++;
-        const body = readTraceRequest(Buffer.concat(chunks));
-        for (const rs of body.resourceSpans ?? []) {
-          const resource = attrs(rs.resource?.attributes);
-          for (const ss of rs.scopeSpans ?? []) {
-            for (const s of ss.spans ?? []) {
-              receiver.spans.push({
-                name: s.name,
-                kind: s.kind,
-                traceId: s.traceId,
-                spanId: s.spanId,
-                parentSpanId: s.parentSpanId || undefined,
-                attributes: attrs(s.attributes),
-                events: (s.events ?? []).map(
-                  (e: { name: string; attributes?: OtlpKeyValue[] }) => ({
-                    name: e.name,
-                    attributes: attrs(e.attributes),
-                  }),
-                ),
-                status: s.status ?? {},
-                resource,
-              });
-            }
-          }
-        }
+        receiver.spans.push(...readSpans(Buffer.concat(chunks)));
         res.writeHead(200, { "content-type": "application/json" });
         res.end("{}");
         return;
@@ -175,4 +194,35 @@ export function config(
 
 export function otlp(url: string, timeoutMillis = 2000) {
   return { url, headers: {}, timeoutMillis, compression: "none" as const };
+}
+
+export function redactionCounters() {
+  return {
+    exportedSpans: 0,
+    exportFailedSpans: 0,
+    redactDroppedSpans: 0,
+    redactFailedSpans: 0,
+  };
+}
+
+/** `spans` through the export chain's redaction and writer, and read back from the bytes. */
+export function encodeAll(
+  spans: readonly ReadableSpan[],
+  options: Partial<SpanEncoderOptions> = {},
+) {
+  const counters = redactionCounters();
+  const diagnostics = recordingDiagnostics();
+  const encoded = spans
+    .map(
+      createSpanEncoder({
+        scrub: undefined,
+        redact: undefined,
+        counters,
+        diagnostics,
+        ...options,
+      }),
+    )
+    .filter((one): one is EncodedSpan => one !== undefined);
+  const exported = readSpans(writeBatch(encoded));
+  return { encoded, exported, counters, diagnostics };
 }

@@ -82,7 +82,7 @@ function ask(child, message) {
   return answer;
 }
 
-/** Microseconds of CPU per request in one fresh process. */
+/** Microseconds of CPU per request in one fresh process, all of it and the main thread's. */
 async function measure(config, run) {
   const sink = await startSink("sink");
   const port = await closedPort();
@@ -115,10 +115,12 @@ async function measure(config, run) {
       await ask(child, { type: "profile-stop", path: file });
     }
     if (result.non2xx + result.errors > 0) throw new Error("requests failed");
-    return (
-      (after.user + after.system - before.user - before.system) /
-      result.requests
-    );
+    return {
+      all:
+        (after.user + after.system - before.user - before.system) /
+        result.requests,
+      main: (after.thread - before.thread) / result.requests,
+    };
   } finally {
     const exited = new Promise((resolve) => child.once("exit", resolve));
     if (child.exitCode === null) {
@@ -132,9 +134,11 @@ async function measure(config, run) {
 const results = Object.fromEntries(configs.map((config) => [config, []]));
 for (let run = 1; run <= runs; run++) {
   for (const config of configs) {
-    const micros = await measure(config, run);
-    results[config].push(round(micros, 1));
-    console.log(`run ${run} ${config}: ${round(micros, 1)} us`);
+    const { all, main } = await measure(config, run);
+    results[config].push(round(all, 1));
+    console.log(
+      `run ${run} ${config}: ${round(all, 1)} us, ${round(main, 1)} on the main thread`,
+    );
   }
 }
 const off = results.off === undefined ? undefined : median(results.off);

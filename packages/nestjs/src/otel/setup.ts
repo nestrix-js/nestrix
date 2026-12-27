@@ -43,13 +43,13 @@ import {
   hasContextManager,
   hasPropagator,
 } from "./detect.js";
+import { settle } from "./export-gate.js";
 import {
   createPipeline,
   type Pipeline,
   type PipelineCounters,
   spanProcessors,
 } from "./pipeline.js";
-import { settle } from "./redacting-exporter.js";
 import { buildResource } from "./resource.js";
 import {
   createLimitingSampler,

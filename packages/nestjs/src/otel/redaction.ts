@@ -1,6 +1,6 @@
 /**
  * Nestrix's scrub step and the user's `redact` hook, applied to one span (architecture
- * §4.8, D-37). Shared by the export pipeline (`redacting-exporter.ts`, on the batch
+ * §4.8, D-37). Shared by the export pipeline (`span-encoder.ts`, on the batch
  * processor's timer) and the dashboard store (`store/store.ts`, in its drain). Neither
  * caller runs it in a request path.
  *

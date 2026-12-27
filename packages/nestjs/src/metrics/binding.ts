@@ -15,25 +15,23 @@
  */
 import {
   createNoopMeter,
-  type Histogram,
   type Meter,
   type MeterProvider,
   metrics,
   type ObservableCallback,
   type ObservableCounter,
 } from "@opentelemetry/api";
-import { METRIC_HTTP_SERVER_REQUEST_DURATION } from "@opentelemetry/semantic-conventions";
 import type { Diagnostics } from "../diagnostics.js";
 import { exportCounts, isExportActive } from "../export-status.js";
+import { HTTP_DURATION, METER_NAME } from "./constants.js";
+import {
+  attributesOf,
+  type DurationRecorder,
+  ownHistograms,
+  type RequestFacts,
+  recorderOn,
+} from "./durations.js";
 import { type RuntimeMetrics, startRuntimeMetrics } from "./runtime.js";
-
-/** Meter name, the same as the tracer's (`TRACER_NAME` in http/server.ts). */
-export const METER_NAME = "@nestrix-js/nestjs";
-
-/** Bucket boundaries the HTTP semantic conventions advise for `http.server.request.duration`, in seconds. */
-export const HTTP_DURATION_BUCKETS: readonly number[] = Object.freeze([
-  0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10,
-]);
 
 let noopMeterPrototype: object | null | undefined;
 
@@ -95,7 +93,7 @@ const UNBOUND = Symbol("unbound");
 
 export class MeterBinding {
   private provider: MeterProvider | typeof UNBOUND = UNBOUND;
-  private histogram: Histogram | undefined;
+  private recorder: DurationRecorder<RequestFacts> | undefined;
   private runtime: RuntimeMetrics | undefined;
   private exportInstruments:
     | { failures: ObservableCounter; dropped: ObservableCounter }
@@ -114,17 +112,17 @@ export class MeterBinding {
   ) {}
 
   /**
-   * The request-duration histogram on the current global provider, rebinding first when that
+   * Where request durations go with the current global provider, rebinding first when that
    * provider changed; `undefined` when there is no real provider or after `close()`. Never throws.
    */
-  requestDuration(): Histogram | undefined {
+  requestDuration(): DurationRecorder<RequestFacts> | undefined {
     try {
       const provider = metrics.getMeterProvider();
       if (provider !== this.provider) this.bind(provider);
     } catch (error) {
       this.diagnostics.countFailure("metrics.bind", error);
     }
-    return this.histogram;
+    return this.recorder;
   }
 
   /** Rebinds now if the global provider changed (Nestrix's own provider just registered). */
@@ -139,7 +137,7 @@ export class MeterBinding {
   }
 
   private unbind(): void {
-    this.histogram = undefined;
+    this.recorder = undefined;
     const exportInstruments = this.exportInstruments;
     this.exportInstruments = undefined;
     try {
@@ -171,14 +169,9 @@ export class MeterBinding {
     }
     if (isNoopMeter(meter)) return;
     try {
-      this.histogram = meter.createHistogram(
-        METRIC_HTTP_SERVER_REQUEST_DURATION,
-        {
-          description: "Duration of HTTP server requests.",
-          unit: "s",
-          advice: { explicitBucketBoundaries: [...HTTP_DURATION_BUCKETS] },
-        },
-      );
+      this.recorder =
+        ownHistograms.get(provider)?.requests ??
+        recorderOn(meter, HTTP_DURATION, attributesOf);
     } catch (error) {
       this.diagnostics.countFailure("metrics.create-histogram", error);
     }

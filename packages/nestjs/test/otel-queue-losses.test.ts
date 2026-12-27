@@ -1,43 +1,42 @@
 // Marking the traces that lose spans to a full export queue (queue-losses.ts, D-126), through the
 // real BatchSpanProcessor with a scripted exporter. Registers no OpenTelemetry global.
 import { ExportResultCode } from "@opentelemetry/core";
-import type { ReadableSpan, SpanExporter } from "@opentelemetry/sdk-trace";
+import type { ReadableSpan } from "@opentelemetry/sdk-trace";
 import { describe, expect, it } from "vitest";
+import type { ObservableExporter } from "../src/otel/observe-export.js";
+import { type EncodedSpan, writeBatch } from "../src/otel/otlp-spans.js";
 import { createProcessorChain } from "../src/otel/pipeline.js";
 import {
   createQueueLosses,
   MAX_LOSSY_TRACES,
 } from "../src/otel/queue-losses.js";
-import { recordingDiagnostics } from "./otel-helpers.js";
+import {
+  encodeAll,
+  type ReceivedSpan,
+  readSpans,
+  recordingDiagnostics,
+  redactionCounters,
+} from "./otel-helpers.js";
+import { fakeSpan } from "./store-helpers.js";
 
 const TOTAL = "nestrix.trace.spans_dropped";
 const QUEUE_FULL = "nestrix.trace.spans_dropped.queue_full";
 
-function span(traceId: string, name: string, attributes = {}): ReadableSpan {
-  return {
-    name,
-    kind: 0,
-    spanContext: () => ({ traceId, spanId: "b".repeat(16), traceFlags: 1 }),
-    attributes,
-    status: { code: 0 },
-    events: [],
-    links: [],
-    resource: { attributes: {} },
-  } as unknown as ReadableSpan;
-}
+const span = (trace: string, name: string, attributes = {}): ReadableSpan =>
+  fakeSpan({ trace: Number.parseInt(trace, 16), name, attributes });
 
 function chain(redact?: (s: { attributes: object }) => void) {
-  const exported: ReadableSpan[] = [];
+  const exported: ReceivedSpan[] = [];
   /** Exports left to fail. */
   const outage = { failures: 0 };
-  const exporter: SpanExporter = {
+  const exporter: ObservableExporter<EncodedSpan[]> = {
     export(spans, done) {
       if (outage.failures > 0) {
         outage.failures--;
         done({ code: ExportResultCode.FAILED });
         return;
       }
-      exported.push(...spans);
+      exported.push(...readSpans(writeBatch(spans)));
       done({ code: ExportResultCode.SUCCESS });
     },
     shutdown: () => Promise.resolve(),
@@ -54,17 +53,14 @@ function chain(redact?: (s: { attributes: object }) => void) {
     counters: {
       droppedSpans: 0,
       tailDroppedSpans: 0,
-      exportedSpans: 0,
-      exportFailedSpans: 0,
-      redactDroppedSpans: 0,
-      redactFailedSpans: 0,
+      ...redactionCounters(),
     },
     diagnostics: recordingDiagnostics(),
   });
   return { exported, outage, processor };
 }
 
-const marks = (spans: ReadableSpan[]) =>
+const marks = (spans: ReceivedSpan[]) =>
   spans
     .filter((s) => TOTAL in s.attributes)
     .map((s) => [s.name, s.attributes[TOTAL], s.attributes[QUEUE_FULL]]);
@@ -116,12 +112,17 @@ describe("traces that lose spans to a full queue", () => {
 });
 
 describe("createQueueLosses", () => {
+  const encoded = (...args: Parameters<typeof span>) =>
+    encodeAll([span(...args)]).encoded[0] as EncodedSpan;
+  const read = (spans: EncodedSpan[]) => readSpans(writeBatch(spans));
+
   it("keeps the counts a lost root carried itself", () => {
     const losses = createQueueLosses();
     const limited = { [TOTAL]: 5, "nestrix.trace.spans_dropped.db": 5 };
-    losses.lost(span("a", "root", limited));
-    const [marked] = losses.mark([span("a", "s")]);
+    losses.lost(encoded("a", "root", limited));
+    const [marked] = read(losses.mark([encoded("a", "s", { kept: 1 })]));
     expect(marked?.attributes).toEqual({
+      kept: 1,
       [TOTAL]: 6,
       "nestrix.trace.spans_dropped.db": 5,
       [QUEUE_FULL]: 1,
@@ -130,18 +131,23 @@ describe("createQueueLosses", () => {
 
   it("adds to the counts maxSpansPerTrace left on the span", () => {
     const losses = createQueueLosses();
-    losses.lost(span("a", "lost"));
-    const [marked] = losses.mark([span("a", "root", { [TOTAL]: 5 })]);
+    losses.lost(encoded("a", "lost"));
+    const root = encoded("a", "root", { [TOTAL]: 5 });
+    const [marked] = read(losses.mark([root]));
     expect(marked?.attributes).toEqual({ [TOTAL]: 6, [QUEUE_FULL]: 1 });
+    // The root itself is as it was, for a batch that is built again.
+    expect(read([root])[0]?.attributes).toEqual({ [TOTAL]: 5 });
   });
 
   it("returns the batch itself when nothing was lost, and remembers a bounded number of traces", () => {
     const losses = createQueueLosses();
-    const batch = [span("0", "s")];
+    const batch = [encoded("0", "s")];
     expect(losses.mark(batch)).toBe(batch);
     for (let i = 0; i <= MAX_LOSSY_TRACES; i++)
-      losses.lost(span(String(i), "lost"));
-    expect(marks(losses.mark(batch))).toEqual([]);
-    expect(marks(losses.mark([span("1", "s")]))).toEqual([["s", 1, 1]]);
+      losses.lost(encoded(i.toString(16), "lost"));
+    expect(marks(read(losses.mark(batch)))).toEqual([]);
+    expect(marks(read(losses.mark([encoded("1", "s")])))).toEqual([
+      ["s", 1, 1],
+    ]);
   });
 });

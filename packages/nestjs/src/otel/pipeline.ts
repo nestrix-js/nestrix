@@ -1,14 +1,21 @@
 /**
- * The owned export pipeline: OTLP/HTTP exporter, wrapped for redaction, behind a
- * `BatchSpanProcessor`, behind a guarded processor.
+ * The owned export pipeline: spans are encoded soon after they end, wait as bytes in a
+ * `BatchSpanProcessor` and leave through OpenTelemetry's OTLP/HTTP exporter.
  */
 import { gzipSync } from "node:zlib";
 import {
+  context,
   createNoopMeter,
   type Meter,
   type MeterProvider,
+  ROOT_CONTEXT,
+  TraceFlags,
 } from "@opentelemetry/api";
-import { type ExportResult, ExportResultCode } from "@opentelemetry/core";
+import {
+  type ExportResult,
+  ExportResultCode,
+  suppressTracing,
+} from "@opentelemetry/core";
 import {
   BatchSpanProcessor,
   type ReadableSpan,
@@ -20,14 +27,15 @@ import {
   createExportAgents,
   type ResponseStatusTracker,
 } from "./export-agent.js";
-import { observeExports } from "./observe-export.js";
-import { readResponse, writeSpans } from "./otlp-spans.js";
+import { createExportGate, settle } from "./export-gate.js";
+import { type ObservableExporter, observeExports } from "./observe-export.js";
+import { type EncodedSpan, readResponse, writeBatch } from "./otlp-spans.js";
 import { createQueueLosses } from "./queue-losses.js";
 import {
-  createRedactingExporter,
+  createSpanEncoder,
   type RedactionCounters,
-  settle,
-} from "./redacting-exporter.js";
+  type SpanEncoderOptions,
+} from "./span-encoder.js";
 import type { TelemetryConfig, TelemetryDiagnostics } from "./types.js";
 
 /**
@@ -170,7 +178,7 @@ type OtlpExporterConfig = Parameters<
 
 /**
  * OpenTelemetry's OTLP/HTTP exporter (settings, sending, retries) with Nestrix's own writer
- * (otlp-spans.ts, D-138): protobuf, gzipped at level 1 as it is written. It imports
+ * (otlp-spans.ts, D-138): protobuf, gzipped at level 1. It imports
  * `@opentelemetry/otlp-exporter-base` on first need instead of at module load, so an app with
  * export off never pays for it. The import starts when the pipeline is built, from sync
  * code, so nothing blocks and there is no top-level `await`. Batches handed over before
@@ -184,8 +192,12 @@ function createLazyOtlpExporter(
   config: OtlpExporterConfig,
   gzip: boolean,
   diagnostics: TelemetryDiagnostics,
-): SpanExporter & { abort(): void } {
-  let loaded: SpanExporter | undefined;
+): ObservableExporter<EncodedSpan[]> & { abort(): void } {
+  interface Request {
+    readonly body: Buffer;
+    readonly spans: number;
+  }
+  let loaded: ObservableExporter<Request> | undefined;
   let aborted = false;
   const loading: Promise<void> = import(
     "@opentelemetry/otlp-exporter-base/node-http"
@@ -197,17 +209,11 @@ function createLazyOtlpExporter(
           ...(gzip && { "Content-Encoding": "gzip" }),
         }),
         {
-          serializeRequest: (spans: ReadableSpan[]) =>
-            writeSpans(
-              spans,
-              (bytes) =>
-                gzip ? gzipSync(bytes, { level: 1 }) : Buffer.from(bytes),
-              (error) => diagnostics.countFailure("otel.exporter.write", error),
-            ),
+          serializeRequest: ({ body }: Request) => body,
           deserializeResponse: readResponse,
         },
         "otlp_http_span_exporter",
-        { name: "span", countItems: (spans: ReadableSpan[]) => spans.length },
+        { name: "span", countItems: ({ spans }: Request) => spans },
         undefined,
       );
     },
@@ -219,11 +225,20 @@ function createLazyOtlpExporter(
   return {
     export(spans, resultCallback) {
       if (aborted) return resultCallback(failed());
-      if (loaded) return loaded.export(spans, resultCallback);
+      const send = (): void => {
+        if (aborted || !loaded) {
+          resultCallback(failed());
+          return;
+        }
+        const batch = writeBatch(spans);
+        // Not on another thread: on a batch of this size that takes several times the CPU.
+        const body = gzip ? gzipSync(batch, { level: 1 }) : batch;
+        loaded.export({ body, spans: spans.length }, resultCallback);
+      };
+      if (loaded) return send();
       void loading.then(() => {
-        if (aborted || !loaded) return resultCallback(failed());
         try {
-          loaded.export(spans, resultCallback);
+          send();
         } catch (error) {
           diagnostics.countFailure("otel.exporter.export", error);
           resultCallback(failed());
@@ -270,7 +285,7 @@ export function createPipeline(
   const observed = observeExports(exporter, { signal: "traces", tracker });
   const chain = createProcessorChain(observed, {
     scrub: config.scrub,
-    scrubs: config.scrubs,
+    scrubAttribute: config.scrubAttribute,
     redact: config.redact,
     queue: config.export.queue,
     exportTimeoutMillis: batchExportTimeout(otlp.timeoutMillis),
@@ -287,40 +302,47 @@ export function createPipeline(
   };
 }
 
-export interface ProcessorChainOptions {
-  scrub: TelemetryConfig["scrub"];
-  scrubs?: TelemetryConfig["scrubs"];
-  redact: TelemetryConfig["redact"];
+export interface ProcessorChainOptions extends SpanEncoderOptions {
   queue: TelemetryConfig["export"]["queue"];
   /** The batch processor's own export timeout. */
   exportTimeoutMillis: number;
   counters: PipelineCounters;
-  diagnostics: TelemetryDiagnostics;
 }
 
+/** Spans that ended wait for this many before they are encoded, all in one go, ... */
+const ENCODE_SPANS = 64;
+/** ... or for this long. */
+const ENCODE_MILLIS = 100;
+
 /**
- * Everything between the provider and the network exporter: guard, batch processor and
- * redacting, gated exporter wrapper. Separate from `createPipeline` so tests can
- * put a scripted exporter where the OTLP exporter goes. `abort` fails what is pending.
+ * Everything between the provider and the network exporter: guard, encoder, batch processor and
+ * gated exporter. Separate from `createPipeline` so tests can put a scripted exporter where the
+ * OTLP exporter goes. `abort` fails what is pending.
  */
 export function createProcessorChain(
-  exporter: SpanExporter,
+  exporter: ObservableExporter<EncodedSpan[]>,
   options: ProcessorChainOptions,
 ): Pipeline {
   const { counters, diagnostics, queue } = options;
   const losses = createQueueLosses();
-  /** The span the batch processor is taking: its drop counter runs inside `onEnd`. */
-  let ending: ReadableSpan | undefined;
-  const redacting = createRedactingExporter(exporter, {
-    scrub: options.scrub,
-    scrubs: options.scrubs,
-    redact: options.redact,
-    counters,
-    losses,
+  const encode = createSpanEncoder(options);
+  const gate = createExportGate(exporter, {
     diagnostics,
+    transform: losses.mark,
+    onExported: (count) => {
+      counters.exportedSpans += count;
+    },
+    onFailed: (spans) => {
+      counters.exportFailedSpans += spans.length;
+      losses.carry(spans);
+    },
   });
+  /** The span the batch processor is taking: its drop counter runs inside `onEnd`. */
+  let ending: EncodedSpan | undefined;
+  // Of a span it reads the context's flags and whether the resource is complete; the rest is for
+  // the exporter, which is the gate.
   const batch = new BatchSpanProcessor({
-    exporter: redacting,
+    exporter: gate as unknown as SpanExporter,
     maxQueueSize: queue.maxQueueSize,
     maxExportBatchSize: queue.maxExportBatchSize,
     scheduledDelayMillis: queue.scheduledDelayMillis,
@@ -331,31 +353,63 @@ export function createProcessorChain(
       if (ending) losses.lost(ending);
     }),
   });
-  // Tells the export gate when the processor flushes or shuts down, so those exports are not
-  // limited (export-gate.ts), and makes a flush wait for the exports already on the network,
-  // which the processor does not know about. Errors reach guardProcessor.
-  const flushAware: SpanProcessor = {
+
+  // Not in `onEnd` itself: spans that are encoded one after another cost less than one at a time
+  // between the app's own work. Few enough that they are still young when they go.
+  let ended: ReadableSpan[] = [];
+  let timer: NodeJS.Timeout | undefined;
+  const most = Math.min(ENCODE_SPANS, queue.maxExportBatchSize);
+  const encodeEnded = (): void => {
+    if (ended.length === 0) return;
+    // A span that the `redact` hook starts would come back here for ever.
+    context.with(suppressTracing(ROOT_CONTEXT), encodeAll);
+  };
+  const encodeAll = (): void => {
+    const spans = ended;
+    ended = [];
+    try {
+      for (const span of spans) {
+        ending = encode(span);
+        if (ending) batch.onEnd(ending as unknown as ReadableSpan);
+      }
+    } finally {
+      ending = undefined;
+    }
+  };
+  const processor: SpanProcessor = {
     onStart: (span, parentContext) => batch.onStart(span, parentContext),
     onEnd(span) {
-      ending = span;
-      try {
-        batch.onEnd(span);
-      } finally {
-        ending = undefined;
+      if ((span.spanContext().traceFlags & TraceFlags.SAMPLED) === 0) return;
+      if (ended.push(span) >= most) encodeEnded();
+      else if (timer === undefined) {
+        timer = setTimeout(
+          () => {
+            timer = undefined;
+            encodeEnded();
+          },
+          Math.min(ENCODE_MILLIS, queue.scheduledDelayMillis),
+        );
+        timer.unref();
       }
     },
+    // Tells the export gate when the processor flushes or shuts down, so those exports are not
+    // limited (export-gate.ts), and makes a flush wait for the exports already on the network,
+    // which the processor does not know about. Errors reach guardProcessor.
     async forceFlush() {
-      const before = redacting.drained();
-      await redacting.duringFlush(() => batch.forceFlush());
+      encodeEnded();
+      const before = gate.drained();
+      await gate.duringFlush(() => batch.forceFlush());
       await before;
     },
-    shutdown: () => {
-      redacting.beginShutdown();
+    shutdown() {
+      clearTimeout(timer);
+      encodeEnded();
+      gate.beginShutdown();
       return batch.shutdown();
     },
   };
   return {
-    processor: guardProcessor(flushAware, diagnostics),
-    abort: () => redacting.abort(),
+    processor: guardProcessor(processor, diagnostics),
+    abort: () => gate.abort(),
   };
 }

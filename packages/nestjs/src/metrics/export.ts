@@ -26,17 +26,18 @@ import {
   type ExportAgents,
   type ResponseStatusTracker,
 } from "../otel/export-agent.js";
+import { settle } from "../otel/export-gate.js";
 import {
   type ObservableExporter,
   observeExports,
 } from "../otel/observe-export.js";
-import { settle } from "../otel/redacting-exporter.js";
 import { buildResource } from "../otel/resource.js";
 import type {
   OtlpCompression,
   ResolvedMetricExport,
 } from "../resolve-options.js";
 import { hasGlobalMeterProvider } from "./binding.js";
+import { OwnHistograms, ownHistograms } from "./durations.js";
 
 /** The parts of the SDK Nestrix uses, structurally, so no SDK type reaches the emitted `.d.ts`. */
 export interface MetricsSdk {
@@ -48,7 +49,8 @@ export interface MetricsSdk {
     exporter: unknown;
     exportIntervalMillis?: number;
     exportTimeoutMillis?: number;
-  }) => unknown;
+    metricProducers?: unknown[];
+  }) => { collect?(): Promise<unknown> };
   OTLPMetricExporter: new (options: {
     url?: string;
     headers?: Record<string, string>;
@@ -62,6 +64,12 @@ interface OwnedMeterProvider {
   getMeter: import("@opentelemetry/api").MeterProvider["getMeter"];
   forceFlush(): Promise<void>;
   shutdown(): Promise<void>;
+}
+
+/** What the exporter answers for the SDK's `InstrumentType.HISTOGRAM`: 1 is cumulative. */
+const HISTOGRAM_INSTRUMENT = "HISTOGRAM";
+interface TemporalityChoice {
+  selectAggregationTemporality?(instrument: string): number;
 }
 
 async function loadSdk(): Promise<MetricsSdk> {
@@ -178,25 +186,28 @@ async function load(state: Shared, config: MetricExportConfig): Promise<void> {
   const tracker: ResponseStatusTracker = { lastStatus: undefined };
   const agents = createExportAgents(tracker);
   let provider: OwnedMeterProvider;
+  let own: OwnHistograms | undefined;
   try {
     const cfg = config.export;
     // D-82: every export's result feeds getExportStatus().metrics; an endpoint that does not
     // accept metrics (404, 405, 501) stops the export (#39).
-    const exporter = observeExports(
-      new sdk.OTLPMetricExporter({
-        url: cfg.url,
-        headers: { ...cfg.headers },
-        timeoutMillis: cfg.timeoutMillis,
-        compression: cfg.compression,
-        httpAgentOptions: (protocol: string) => agents.factory(protocol),
-      }) as ObservableExporter<unknown>,
-      {
-        signal: "metrics",
-        tracker,
-        onNotSupported: (failure, error) =>
-          stopNotSupported(state, failure, error),
-      },
-    );
+    const otlp = new sdk.OTLPMetricExporter({
+      url: cfg.url,
+      headers: { ...cfg.headers },
+      timeoutMillis: cfg.timeoutMillis,
+      compression: cfg.compression,
+      httpAgentOptions: (protocol: string) => agents.factory(protocol),
+    }) as ObservableExporter<unknown> & TemporalityChoice;
+    // Their counts only ever grow, as the exporter wants unless it was told otherwise.
+    if (otlp.selectAggregationTemporality?.(HISTOGRAM_INSTRUMENT) === 1) {
+      own = new OwnHistograms();
+    }
+    const exporter = observeExports(otlp as ObservableExporter<unknown>, {
+      signal: "metrics",
+      tracker,
+      onNotSupported: (failure, error) =>
+        stopNotSupported(state, failure, error),
+    });
     const reader = new sdk.PeriodicExportingMetricReader({
       exporter,
       exportIntervalMillis: cfg.intervalMillis,
@@ -204,11 +215,17 @@ async function load(state: Shared, config: MetricExportConfig): Promise<void> {
         cfg.intervalMillis,
         MAX_EXPORT_TIMEOUT_MILLIS,
       ),
+      ...(own && { metricProducers: [own] }),
     });
     provider = new sdk.MeterProvider({
       resource: buildResource(config),
       readers: [reader],
     });
+    if (own !== undefined) {
+      // An SDK without that option would lose the metrics: then its own histograms count.
+      await settle(() => reader.collect?.());
+      if (own.collected) ownHistograms.set(provider, own);
+    }
   } catch (error) {
     agents.abort();
     diagnostics.countFailure("metrics.export.setup", error);

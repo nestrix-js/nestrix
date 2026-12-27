@@ -11,7 +11,7 @@ import {
   getFailureCounts,
   resetDiagnosticsForTests,
 } from "../../src/diagnostics.js";
-import { HTTP_DURATION_BUCKETS } from "../../src/metrics/binding.js";
+import { HTTP_DURATION } from "../../src/metrics/constants.js";
 import { RUNTIME_METRIC_NAMES } from "../../src/metrics/runtime.js";
 import { bootOwned } from "../stats-fixture.js";
 import {
@@ -129,7 +129,7 @@ describe.each(ADAPTERS)("http.server.request.duration on %s", (adapter) => {
       (p) => p.attributes["http.route"] === "/m/ok/:id",
     );
     const value = ok?.value as Histogram;
-    expect(value.buckets.boundaries).toEqual([...HTTP_DURATION_BUCKETS]);
+    expect(value.buckets.boundaries).toEqual(HTTP_DURATION.buckets);
     expect(value.sum).toBeGreaterThan(0);
     expect(value.max).toBeLessThan(5); // seconds, not milliseconds
     expect(getFailureCounts().size).toBe(0);

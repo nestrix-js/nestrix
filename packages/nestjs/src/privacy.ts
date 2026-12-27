@@ -9,10 +9,12 @@
  * - When in doubt, redact. Where the input is ambiguous the less revealing reading wins.
  * - Fragments (`#...`) are never emitted.
  */
+
 import {
   ATTR_HTTP_REQUEST_HEADER,
   ATTR_HTTP_RESPONSE_HEADER,
 } from "@opentelemetry/semantic-conventions";
+import { flatString } from "./flat-string.js";
 
 /** The value that replaces anything redacted. */
 export const REDACTED = "REDACTED";
@@ -235,6 +237,55 @@ export function collectHeaderAttributes(
   } catch {
     // Fail closed for the rest: what was collected so far stays.
   }
+}
+
+/** An allowlisted header, ready to be looked up by name. */
+export interface PickedHeader {
+  /** Lowercase. */
+  readonly name: string;
+  readonly attribute: string;
+  readonly redacted: boolean;
+  /** The last value, before and after `flatString`: most repeat from one request to the next. */
+  seen: string;
+  flat: string;
+}
+
+/** An allowlist for {@link pickHeader}. */
+export function pickedHeaders(
+  allowlist: ReadonlySet<string>,
+  prefix: HeaderAttributePrefix,
+): readonly PickedHeader[] {
+  return [...allowlist]
+    .filter((name) => name !== "__proto__")
+    .map((name) => ({
+      name,
+      attribute: prefix + name,
+      redacted: ALWAYS_REDACTED_HEADERS.has(name),
+      seen: "",
+      flat: "",
+    }));
+}
+
+/**
+ * The attribute value of one header, as {@link headerAttributes} would give it; `undefined`: the
+ * header is not there. For a container that finds a header by its name, of which a request has
+ * many and the allowlist few.
+ */
+export function pickHeader(
+  header: PickedHeader,
+  value: HeaderValue,
+): string[] | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value === "string" && !header.redacted) {
+    if (value !== header.seen) {
+      header.seen = value;
+      header.flat = flatString(value);
+    }
+    return [header.flat];
+  }
+  const values = valueToStrings(value);
+  if (values.length === 0) return undefined;
+  return header.redacted ? [REDACTED] : values.map(flatString);
 }
 
 function addHeader(
@@ -485,14 +536,63 @@ export function scrubSpanAttributes(
   }
 }
 
-/** Whether {@link scrubSpanAttributes} can change an attribute of this name. */
-export function isScrubbedName(name: string): boolean {
+/** Whether `scrubAttribute` can change an attribute of this name. */
+function isScrubbedName(name: string): boolean {
+  if (name === "url.query" || name === "url.full") return true;
+  const header = name.startsWith(REQUEST_HEADER_PREFIX)
+    ? name.slice(REQUEST_HEADER_PREFIX.length)
+    : name.startsWith(RESPONSE_HEADER_PREFIX)
+      ? name.slice(RESPONSE_HEADER_PREFIX.length)
+      : undefined;
   return (
-    name === "url.query" ||
-    name === "url.full" ||
-    name.startsWith(REQUEST_HEADER_PREFIX) ||
-    name.startsWith(RESPONSE_HEADER_PREFIX)
+    header !== undefined && ALWAYS_REDACTED_HEADERS.has(header.toLowerCase())
   );
+}
+
+/**
+ * The rule of {@link scrubSpanAttributes} on one attribute whose name passes
+ * `isScrubbedName`; `undefined`: leave it out.
+ */
+function scrubAttribute(
+  name: string,
+  value: unknown,
+  keys: ReadonlySet<string>,
+): unknown {
+  if (name === "url.query") {
+    return typeof value === "string" ? redactQuery(value, keys) : undefined;
+  }
+  if (name !== "url.full") return [REDACTED];
+  if (typeof value !== "string") return undefined;
+  let url = value;
+  const hash = url.indexOf("#");
+  if (hash !== -1) url = url.slice(0, hash);
+  url = url.replace(
+    USERINFO,
+    (_m, special?: string, other?: string) =>
+      `${special ?? other}${REDACTED}:${REDACTED}@`,
+  );
+  const q = url.indexOf("?");
+  if (q === -1) return url;
+  const query = redactQuery(url.slice(q + 1), keys);
+  return query === "" ? url.slice(0, q) : `${url.slice(0, q + 1)}${query}`;
+}
+
+/** Attribute names an {@link attributeScrubber} remembers. */
+const KNOWN_NAMES = 1_000;
+
+/** {@link scrubSpanAttributes} for a writer that goes through the attributes itself. */
+export function attributeScrubber(
+  keys: ReadonlySet<string>,
+): (name: string, value: unknown) => unknown {
+  const known = new Map<string, boolean>();
+  return (name, value) => {
+    let scrubbed = known.get(name);
+    if (scrubbed === undefined) {
+      scrubbed = isScrubbedName(name);
+      if (known.size < KNOWN_NAMES) known.set(name, scrubbed);
+    }
+    return scrubbed ? scrubAttribute(name, value, keys) : value;
+  };
 }
 
 /** The rule of {@link scrubSpanAttributes} on one attribute map. Throws only if the map cannot be walked. */
@@ -501,46 +601,12 @@ function scrubAttributeMap(
   keys: ReadonlySet<string>,
 ): void {
   for (const name of Object.keys(attributes)) {
-    // The exporter skips a span by this check alone, so a new rule must pass it.
+    // The exporter leaves an attribute alone by this check, so a new rule must pass it.
     if (!isScrubbedName(name)) continue;
     try {
-      const value = attributes[name];
-      if (name === "url.query") {
-        if (typeof value !== "string") delete attributes[name];
-        else attributes[name] = redactQuery(value, keys);
-      } else if (name === "url.full") {
-        if (typeof value !== "string") {
-          delete attributes[name];
-          continue;
-        }
-        let url = value;
-        const hash = url.indexOf("#");
-        if (hash !== -1) url = url.slice(0, hash);
-        url = url.replace(
-          USERINFO,
-          (_m, special?: string, other?: string) =>
-            `${special ?? other}${REDACTED}:${REDACTED}@`,
-        );
-        const q = url.indexOf("?");
-        if (q !== -1) {
-          const query = redactQuery(url.slice(q + 1), keys);
-          url =
-            query === "" ? url.slice(0, q) : `${url.slice(0, q + 1)}${query}`;
-        }
-        attributes[name] = url;
-      } else {
-        const header = name.startsWith(REQUEST_HEADER_PREFIX)
-          ? name.slice(REQUEST_HEADER_PREFIX.length)
-          : name.startsWith(RESPONSE_HEADER_PREFIX)
-            ? name.slice(RESPONSE_HEADER_PREFIX.length)
-            : undefined;
-        if (
-          header !== undefined &&
-          ALWAYS_REDACTED_HEADERS.has(header.toLowerCase())
-        ) {
-          attributes[name] = [REDACTED];
-        }
-      }
+      const value = scrubAttribute(name, attributes[name], keys);
+      if (value === undefined) delete attributes[name];
+      else attributes[name] = value;
     } catch {
       // Throws when the attribute cannot be deleted either: the raw value must not stay, so
       // the caller neutralises the map (an event) or drops the span (`redactSpan`).

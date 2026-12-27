@@ -647,7 +647,7 @@ When your app owns the SDK, the export variables are your SDK's business, not Ne
 
 - **Incoming HTTP.** One server span per request, named `METHOD /route/template` (or `METHOD` when no route matched, as for a 404), with the OpenTelemetry HTTP attributes, `code.function.name` (`Controller.handler`), the status, and the first exception a handler or pipe threw as an exception event. An incoming `traceparent` is continued. If the client goes away before the response finishes, the span carries `nestrix.http.aborted = true`.
 - **Outgoing HTTP.** `node:http` and `fetch` (undici) calls get a client span named `METHOD`, and a `traceparent` header unless the request already has one. A request made with no active parent span gets no span and no header, so background traffic (a health poller, an error reporter's transport outside a request) is not traced. If the response body is never read, the span ends at the response head and carries `nestrix.http.body = "not consumed"`: for `node:http`, on the next turn of the event loop if nothing is reading; for `fetch` and undici, after 30 seconds. The 30 seconds restart with each body chunk. A `node:http` caller that starts reading on a later tick also gets a head-only span. A body the caller cancels after the response head is marked `"cancelled"` and is not an error. A request whose method is not in the HTTP conventions' list gets the span name `HTTP` and `http.request.method = "_OTHER"`; this applies to server spans too.
-- **Exceptions.** A handler's or pipe's exception is recorded on the server span. An exception thrown by a guard is not: guards run before Nestrix's interceptor, so a guard rejection keeps its route name and records no exception event; report it from your own exception filter with [`recordError`](#errors-occurrences-expected-exceptions-recorderror). An exception recorded again on its way up (method spans, the server span) is marked `nestrix.exception.propagated` and counted once; one that maps to a status below 500 is marked `nestrix.exception.expected` and not counted as an error.
+- **Exceptions.** A handler's or pipe's exception is recorded on the server span. A guard's is too with `instrument: NestrixInstrument`, unless your app has its own OpenTelemetry SDK or message handlers: then, as without `instrument`, guards run before Nestrix's interceptor, so a guard rejection keeps its route name and records no exception event. Report it from your own exception filter with [`recordError`](#errors-occurrences-expected-exceptions-recorderror), which counts an exception once wherever else it was recorded. An exception recorded again on its way up (method spans, the server span) is marked `nestrix.exception.propagated` and counted once; one that maps to a status below 500 is marked `nestrix.exception.expected` and not counted as an error.
 - **Process errors.** An uncaught exception becomes an exception event on the active request span, or a short span of its own. An unhandled rejection is seen only under Node's default `--unhandled-rejections=throw`. Best effort: the process usually exits before that span is exported. Nestrix adds an `uncaughtExceptionMonitor` listener only and never changes whether the process crashes.
 - **Your own classes' methods.** With one line in `main.ts`; see [Method spans](#method-spans-level-2).
 - **Database and cache calls.** `pg` by default, `mysql2` and `ioredis` on request; see [Database and cache spans](#database-and-cache-spans-level-3).
@@ -1196,7 +1196,7 @@ A failed job attempt, a job's or scheduled tick's own method and an uncaught exc
 
 **Reporting handled errors: `recordError(error, attributes?, options?)`.** Records `error` on the local root span of the current trace (the request's server span, the job's or scheduled tick's root, the RPC handler's span; the active span when that has ended; a short span named `recordError` outside any span), with `exception.escaped = false` and your attributes. It sets error status on that span unless the exception is expected (`{ fail: false }` keeps the status, `{ fail: true }` fails it anyway); on a request's span that counts as a failed request in route statistics. An error object is counted once per trace, so reporting one the interceptor or a method span already recorded adds no occurrence. It never throws and does nothing while Nestrix is disabled.
 
-Guards and middleware throw before Nestrix's interceptor, and Nestrix registers no exception filter (D-14). Report what only your filter sees from the filter:
+Middleware, and in some apps guards, throw where Nestrix does not see it ([What is traced](#what-is-traced)), and Nestrix registers no exception filter that catches anything (D-14). Report what only your filter sees from the filter:
 
 <!-- sample: errors-filter -->
 
@@ -1220,7 +1220,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
   catch(exception: unknown, args: ArgumentsHost): void {
     const status =
       exception instanceof HttpException ? exception.getStatus() : 500;
-    // Guards and middleware throw before Nestrix's interceptor: report 5xx here.
+    // Nestrix may not have seen it (middleware, guards): report 5xx here.
     if (status >= 500)
       recordError(exception, { "app.error_code": "E_INTERNAL" });
     const response = args.switchToHttp().getResponse();
@@ -1703,12 +1703,12 @@ CPU added to one request of a Nest app, all threads, in microseconds, when every
 
 | Request | Without | Nestrix adds | With `methods: 'entry'` | OpenTelemetry's auto-instrumentation adds |
 | --- | --- | --- | --- | --- |
-| 1 method call, nothing else | 23 | 27 | 22 | 37 |
-| 9 method calls, nothing else | 23 | 45 | 22 | 37 (no spans for methods) |
-| 30 method calls and 8 `pg` queries | 36 | 154 | 72 | not measured |
-| The same, at `sampleRate: 0.1` | 36 | 71 | not measured | not measured |
+| 1 method call, nothing else | 24 | 12 | 9 | 37 |
+| 9 method calls, nothing else | 24 | 30 | 9 | 37 (no spans for methods) |
+| 30 method calls and 8 `pg` queries | 37 | 128 | 44 | not measured |
+| The same, at `sampleRate: 0.1` | 38 | 48 | not measured | not measured |
 
-At 100 requests per second, 45 µs is 0.45% of one CPU core. About 9 µs of it is Nest's: it runs a request through its interceptor chain once an app has any interceptor, and Nestrix has one, so an app that already uses interceptors pays less.
+At 100 requests per second, 30 µs is 0.3% of one CPU core. The app has `instrument: NestrixInstrument`, no OpenTelemetry SDK of its own and no message handlers. Otherwise Nestrix needs a global interceptor, and Nest runs a request through its interceptor chain once an app has any: about 7 µs more, unless your own interceptors cost that already.
 
 What costs is the number of spans. To pay less, make spans only where work starts ([`methods: 'entry'`](#only-the-start-of-work)): in a business API that took 29 to 44% off what Nestrix adds. Then lower [`sampleRate`](#sampling-keep-errors-and-slow-requests), which spares the server more than the app (failed and slow requests are still kept).
 

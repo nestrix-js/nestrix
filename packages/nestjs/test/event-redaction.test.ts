@@ -6,8 +6,7 @@
 import "reflect-metadata";
 import { Controller, Get, Headers, Module, Query } from "@nestjs/common";
 import { trace } from "@opentelemetry/api";
-import { ExportResultCode } from "@opentelemetry/core";
-import type { ReadableSpan, SpanExporter } from "@opentelemetry/sdk-trace";
+import type { ReadableSpan } from "@opentelemetry/sdk-trace";
 import {
   afterAll,
   afterEach,
@@ -20,13 +19,13 @@ import {
 import { recordError } from "../src/errors/record-error.js";
 import { NestrixModule } from "../src/nestrix.module.js";
 import type { RedactableSpan, RedactHook } from "../src/options.js";
-import { createRedactingExporter } from "../src/otel/redacting-exporter.js";
 import { buildRedactedQueryKeys, scrubSpanAttributes } from "../src/privacy.js";
 import { createStoreProcessor } from "../src/store/processor.js";
 import { getOrCreateStore, resetStoreForTests } from "../src/store/store.js";
 import { BEARER, get, TOKEN } from "./dashboard-fixture.js";
 import { ADAPTERS, bootInstrumented } from "./methods/helpers.js";
 import {
+  encodeAll,
   type Receiver,
   recordingDiagnostics,
   startReceiver,
@@ -71,27 +70,6 @@ function leakySpan(n: number, name = "GET /cb"): ReadableSpan {
   });
 }
 
-function counters() {
-  return {
-    exportedSpans: 0,
-    exportFailedSpans: 0,
-    redactDroppedSpans: 0,
-    redactFailedSpans: 0,
-  };
-}
-
-function capturingExporter() {
-  const exported: ReadableSpan[] = [];
-  const inner: SpanExporter = {
-    export(spans, done) {
-      exported.push(...spans);
-      done({ code: ExportResultCode.SUCCESS });
-    },
-    shutdown: () => Promise.resolve(),
-  };
-  return { exported, inner };
-}
-
 const builtInScrub = (() => {
   const keys = buildRedactedQueryKeys();
   return (span: RedactableSpan) => scrubSpanAttributes(span, keys);
@@ -99,15 +77,7 @@ const builtInScrub = (() => {
 
 describe("owned exporter: event attributes", () => {
   it("masks protected headers and redacted query keys on every exported event", () => {
-    const { exported, inner } = capturingExporter();
-    const d = recordingDiagnostics();
-    const exporter = createRedactingExporter(inner, {
-      scrub: builtInScrub,
-      redact: undefined,
-      counters: counters(),
-      diagnostics: d,
-    });
-    exporter.export([leakySpan(1)], () => {});
+    const { exported } = encodeAll([leakySpan(1)], { scrub: builtInScrub });
     expect(exported).toHaveLength(1);
     const events = exported[0]?.events ?? [];
     expect(events[0]?.attributes).toEqual(SCRUBBED_EVENT_ATTRIBUTES);
@@ -119,7 +89,6 @@ describe("owned exporter: event attributes", () => {
   });
 
   it("the user's redact hook sees the scrubbed event and can change it further", () => {
-    const { exported, inner } = capturingExporter();
     const seen: unknown[] = [];
     const redact: RedactHook = (span) => {
       const event = span.events[0];
@@ -129,13 +98,10 @@ describe("owned exporter: event attributes", () => {
         event.attributes["app.hook"] = "added";
       }
     };
-    const exporter = createRedactingExporter(inner, {
+    const { exported } = encodeAll([leakySpan(1)], {
       scrub: builtInScrub,
       redact,
-      counters: counters(),
-      diagnostics: recordingDiagnostics(),
     });
-    exporter.export([leakySpan(1)], () => {});
     expect(seen).toEqual([["REDACTED"]]);
     expect(exported[0]?.events[0]?.attributes).toEqual({
       "http.request.header.authorization": ["REDACTED"],
@@ -147,10 +113,8 @@ describe("owned exporter: event attributes", () => {
   });
 
   it("fails closed: an event map the scrub cannot neutralise drops the span, counted", () => {
-    const { exported, inner } = capturingExporter();
-    const c = counters();
-    const d = recordingDiagnostics();
-    const exporter = createRedactingExporter(inner, {
+    const spans = [leakySpan(1, "hostile"), leakySpan(2)];
+    const { exported, counters, diagnostics } = encodeAll(spans, {
       // The built-in scrub on a view whose first event cannot be read or replaced.
       scrub: (span) => {
         if (span.name === "hostile") {
@@ -162,22 +126,14 @@ describe("owned exporter: event attributes", () => {
         }
         builtInScrub(span);
       },
-      redact: undefined,
-      counters: c,
-      diagnostics: d,
     });
-    let result: number | undefined;
-    expect(() =>
-      exporter.export([leakySpan(1, "hostile"), leakySpan(2)], (r) => {
-        result = r.code;
-      }),
-    ).not.toThrow();
-    expect(result).toBe(ExportResultCode.SUCCESS);
     expect(exported.map((s) => s.name)).toEqual(["GET /cb"]);
-    expect(c.redactFailedSpans).toBe(1);
-    expect(d.failures.map((f) => f.where)).toEqual(["otel.redact"]);
+    expect(counters.redactFailedSpans).toBe(1);
+    expect(diagnostics.failures.map((f) => f.where)).toEqual(["otel.redact"]);
     // The failure is the event scrub's: it could not write the scrubbed map back to the event.
-    expect(String(d.failures[0]?.error)).toContain("which has only a getter");
+    expect(String(diagnostics.failures[0]?.error)).toContain(
+      "which has only a getter",
+    );
   });
 
   it("fails closed when the scrub cannot read a value once and cannot delete it: event emptied, span dropped", () => {
@@ -197,9 +153,8 @@ describe("owned exporter: event attributes", () => {
         },
       });
     }
-    const { exported, inner } = capturingExporter();
-    const c = counters();
-    const exporter = createRedactingExporter(inner, {
+    const spans = [leakySpan(1, "hostile-event"), leakySpan(2, "hostile-span")];
+    const { exported, counters } = encodeAll(spans, {
       scrub: (span) => {
         if (span.name === "hostile-event" && span.events[0]) {
           onceThrowing(span.events[0].attributes, "url.full");
@@ -208,21 +163,14 @@ describe("owned exporter: event attributes", () => {
           onceThrowing(span.attributes, "url.full");
         builtInScrub(span);
       },
-      redact: undefined,
-      counters: c,
-      diagnostics: recordingDiagnostics(),
     });
-    exporter.export(
-      [leakySpan(1, "hostile-event"), leakySpan(2, "hostile-span")],
-      () => {},
-    );
     expect(exported.map((s) => s.name)).toEqual(["hostile-event"]);
     expect(exported[0]?.events[0]?.attributes).toEqual({});
     expect(exported[0]?.events[1]?.attributes).toMatchObject({
       "http.response.header.set-cookie": ["REDACTED"],
     });
     expect(JSON.stringify(exported[0]?.events)).not.toContain(SECRET);
-    expect(c.redactFailedSpans).toBe(1);
+    expect(counters.redactFailedSpans).toBe(1);
   });
 });
 
@@ -246,42 +194,22 @@ describe("owned exporter: link attributes", () => {
   }
 
   it("masks protected headers and url.full on every link, keeps the rest", () => {
-    const { exported, inner } = capturingExporter();
-    const exporter = createRedactingExporter(inner, {
-      scrub: builtInScrub,
-      redact: undefined,
-      counters: counters(),
-      diagnostics: recordingDiagnostics(),
-    });
     const span = withLinks(leakySpan(1), [
       { attributes: { ...LEAKY_EVENT_ATTRIBUTES } },
       {},
     ]);
-    exporter.export([span], () => {});
+    const { exported } = encodeAll([span], { scrub: builtInScrub });
     const links = exported[0]?.links ?? [];
     expect(links).toHaveLength(2);
     expect(links[0]?.attributes).toEqual(SCRUBBED_EVENT_ATTRIBUTES);
-    expect(links[0]?.context.traceId).toBe("c".repeat(32));
-    expect(links[1]?.attributes).toBeUndefined();
+    expect(links[0]?.traceId).toBe("c".repeat(32));
+    expect(links[1]?.attributes).toEqual({});
     expect(JSON.stringify(links)).not.toContain(SECRET);
     // The SDK span's own link is untouched.
     expect(span.links[0]?.attributes?.["url.full"]).toContain(SECRET);
   });
 
   it("fails closed: a scrub that throws on a link leaves it no attributes; unreadable link attributes drop the span", () => {
-    const { exported, inner } = capturingExporter();
-    const c = counters();
-    const d = recordingDiagnostics();
-    const exporter = createRedactingExporter(inner, {
-      scrub: (view) => {
-        if (view.attributes["app.throw"] !== undefined)
-          throw new Error("scrub");
-        builtInScrub(view);
-      },
-      redact: undefined,
-      counters: c,
-      diagnostics: d,
-    });
     const unreadable: Record<string, unknown> = {};
     Object.defineProperty(unreadable, "url.full", {
       enumerable: true,
@@ -289,22 +217,24 @@ describe("owned exporter: link attributes", () => {
         throw new Error("getter");
       },
     });
-    exporter.export(
-      [
-        withLinks(leakySpan(1, "throwing-scrub"), [
-          { attributes: { ...LEAKY_EVENT_ATTRIBUTES, "app.throw": true } },
-        ]),
-        withLinks(leakySpan(2, "unreadable-link"), [
-          { attributes: unreadable },
-        ]),
-      ],
-      () => {},
-    );
+    const spans = [
+      withLinks(leakySpan(1, "throwing-scrub"), [
+        { attributes: { ...LEAKY_EVENT_ATTRIBUTES, "app.throw": true } },
+      ]),
+      withLinks(leakySpan(2, "unreadable-link"), [{ attributes: unreadable }]),
+    ];
+    const { exported, counters, diagnostics } = encodeAll(spans, {
+      scrub: (view) => {
+        if (view.attributes["app.throw"] !== undefined)
+          throw new Error("scrub");
+        builtInScrub(view);
+      },
+    });
     expect(exported.map((s) => s.name)).toEqual(["throwing-scrub"]);
     expect(exported[0]?.links[0]?.attributes).toEqual({});
-    expect(c.redactFailedSpans).toBe(1);
+    expect(counters.redactFailedSpans).toBe(1);
     // The throwing link scrub is counted at its own site; the dropped span at "otel.redact".
-    expect(d.failures.map((f) => f.where).sort()).toEqual([
+    expect(diagnostics.failures.map((f) => f.where).sort()).toEqual([
       "otel.redact",
       "otel.redact.link",
     ]);
