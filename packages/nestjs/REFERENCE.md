@@ -1693,6 +1693,21 @@ Measured by the repository's `benchmarks/` workspace on an Apple Silicon Mac (da
 - **Startup.** Time from process spawn to the first `200` on `GET /hello`, 15 fresh processes per configuration: 268.8 ms uninstrumented, 318.8 ms with Nestrix exporting to a local OTLP endpoint (**about 50 ms added**), 320.3 ms with Nestrix and no endpoint (51.5 ms added). Export is asynchronous, so a slow or absent collector does not delay startup. Those runs loaded the OTLP exporter at startup; it is now loaded only when export is on. Measured again that way (20 fresh processes, export off, a later run on the same machine): 246.1 ms uninstrumented, 278.8 ms with Nestrix and the dashboard off (**32.7 ms added**; 295.2 ms, 49.1 ms added, when the exporter is loaded eagerly as before), and 282.9 ms with the dashboard on (36.8 ms added). Idle heap is 1.1 MB lower than when the exporter was loaded at startup (export is off in both configurations).
 - **Exporter outage.** Ten minutes at 3,000 requests/s with the OTLP endpoint refusing connections, and again with it accepting requests and never answering: retained heap stayed flat (slope 0.01 and 0.03 MB/min, about 2 MB above a healthy run, which is the queue), and at most two collector connections were open at once (measured with one export at a time; since 0.14 up to four run in parallel until the first one fails, and a 100-second probe stayed as flat). Spans beyond the queue are dropped and counted, not buffered.
 
+## Cost of a request
+
+CPU added to one request of a Nest app, all threads, in microseconds, when every request is recorded and sent gzipped to a collector. Same machine as above, Express, 8 callers at once, median of 3 runs (`bench:request-cost`):
+
+| Request | Without | Nestrix adds | OpenTelemetry's auto-instrumentation adds |
+| --- | --- | --- | --- |
+| 1 method call, nothing else | 23 | 27 | 37 |
+| 9 method calls, nothing else | 24 | 45 | 37 (no spans for methods) |
+| 30 method calls and 8 `pg` queries | 36 | 154 | not measured |
+| The same, at `sampleRate: 0.1` | 36 | 71 | not measured |
+
+At 100 requests per second, 45 µs is 0.45% of one CPU core. About 9 µs of it is Nest's: it runs a request through its interceptor chain once an app has any interceptor, and Nestrix has one, so an app that already uses interceptors pays less.
+
+What costs is the number of spans. To pay less, in this order: lower [`sampleRate`](#sampling-keep-errors-and-slow-requests) (failed and slow requests are still kept), or make no spans for methods (`methods: false`).
+
 ## Licence
 
 [Apache-2.0](../../LICENSE)

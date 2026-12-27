@@ -1,7 +1,11 @@
-// CPU of the app process per request on a request like a business application's: 30 method calls
-// and 8 `pg` queries (request-cost-app.mjs), with Nestrix off, on, and on at a sample rate of 0.1.
+// CPU of the app process per request (request-cost-app.mjs): `/work` is like a business
+// application's, 30 method calls and 8 `pg` queries; `/one` and `/nine` do nothing but call 1 and 9
+// methods. Nestrix is off, on (a collector on this machine, so not compressed), `remote` (on,
+// gzipped, as for any other collector), or `sampled` (on at a rate of 0.1); `upstream` is
+// OpenTelemetry's auto-instrumentation, without spans for methods (and for `pg`, which the app
+// replaces after it: not for `/work`).
 // Configurations alternate, one fresh process each, so a busy machine affects all of them alike.
-//   node src/request-cost.mjs [--configs=off,on,sampled] [--runs=3] [--duration=5]
+//   node src/request-cost.mjs [--path=/work] [--configs=off,on,sampled] [--runs=3] [--duration=5]
 //                             [--connections=8] [--name=request-cost] [--profile=<dir>]
 import { fork } from "node:child_process";
 import { dirname, join } from "node:path";
@@ -17,17 +21,32 @@ import {
   parseArgs,
   round,
   startSink,
+  upstreamArgv,
   writeResult,
 } from "./lib.mjs";
 
 const CONFIGS = {
   off: { BENCH_NESTRIX: "off" },
   on: { BENCH_NESTRIX: "on" },
+  remote: { BENCH_NESTRIX: "on", BENCH_COMPRESSION: "gzip" },
   sampled: { BENCH_NESTRIX: "on", BENCH_SAMPLE_RATE: "0.1" },
+  upstream: {
+    BENCH_NESTRIX: "off",
+    OTEL_EXPORTER_OTLP_PROTOCOL: "http/json",
+    OTEL_NODE_RESOURCE_DETECTORS: "none", // the cloud ones ask the network at start
+    OTEL_METRICS_EXPORTER: "none",
+    OTEL_LOGS_EXPORTER: "none",
+  },
+};
+const CALLS = {
+  "/work": "30 method calls and 8 `pg` queries",
+  "/one": "1 method call",
+  "/nine": "9 method calls",
 };
 
 const args = parseArgs();
 const configs = String(option(args, "configs", "off,on,sampled")).split(",");
+const path = String(option(args, "path", "/work"));
 const runs = numberOption(args, "runs", 3);
 const duration = numberOption(args, "duration", 5);
 const connections = numberOption(args, "connections", 8);
@@ -63,25 +82,32 @@ async function measure(config, run) {
   const sink = await startSink("sink");
   const port = await closedPort();
   const child = fork(appFile, [], {
-    execArgv: ["--expose-gc"],
+    execArgv: [
+      "--expose-gc",
+      ...(config === "upstream" ? await upstreamArgv() : []),
+    ],
     env: {
       ...process.env,
       ...CONFIGS[config],
       PORT: String(port),
       BENCH_ENDPOINT: sink.url,
+      OTEL_EXPORTER_OTLP_ENDPOINT: config === "upstream" ? sink.url : undefined,
     },
   });
   try {
     await reply(child, "ready");
-    const request = { port, paths: ["/work"], connections };
+    const request = { port, paths: [path], connections };
     await load({ ...request, duration: 2 }); // JIT and caches
+    // A full collection drops compiled code: the time to compile it again is not the request's.
+    await ask(child, { type: "gc" });
+    await load({ ...request, duration: 1.5 });
     if (profileDir !== undefined) await ask(child, { type: "profile-start" });
     const before = await ask(child, { type: "cpu" });
     const result = await load({ ...request, duration });
     const after = await ask(child, { type: "cpu" });
     if (profileDir !== undefined) {
-      const path = join(String(profileDir), `${name}-${config}-${run}.json`);
-      await ask(child, { type: "profile-stop", path });
+      const file = join(String(profileDir), `${name}-${config}-${run}.json`);
+      await ask(child, { type: "profile-stop", path: file });
     }
     if (result.non2xx + result.errors > 0) throw new Error("requests failed");
     return (
@@ -122,6 +148,13 @@ const table = mdTable(
 console.log(table);
 writeResult(
   name,
-  { environment: environmentInfo(), runs, duration, connections, results },
-  `# CPU per request\n\n30 method calls and 8 \`pg\` queries a request, ${connections} callers at once (\`src/request-cost.mjs\`).\n\n${table}\n`,
+  {
+    environment: environmentInfo(),
+    path,
+    runs,
+    duration,
+    connections,
+    results,
+  },
+  `# CPU per request\n\n${CALLS[path]} a request, ${connections} callers at once (\`src/request-cost.mjs\`).\n\n${table}\n`,
 );
