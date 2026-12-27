@@ -180,6 +180,9 @@ describe("methods: 'entry' (D-139)", () => {
       const processor = booted.app.get(ReportProcessor);
       expect(await processor.process({ name: "a" })).toBe("done:a");
       processor.onCompleted();
+      // Nothing else is wrapped, so it costs a call nothing.
+      expect(Object.getOwnPropertyNames(processor)).toEqual(["process"]);
+      expect(Object.hasOwn(booted.app.get(ReportService), "build")).toBe(false);
     } finally {
       dispose();
     }

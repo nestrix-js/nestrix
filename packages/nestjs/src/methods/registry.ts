@@ -1,16 +1,17 @@
 // The level 2 instance decorator and the process-wide state behind it (D-58).
 //
 // Nest calls the decorator for every instance its injector creates, with the instance alone. A
-// marked class (controller, injectable, filter, processor) gets wrappers installed at once, in a
-// disabled state, all sharing one per-class plan. `NestrixCore`'s constructor computes the own set
-// and calls `configureMethods`, which switches each plan on or off. Instances decorated after that
-// are planned immediately, and get no wrappers at all when their plan is off. While Nestrix is
-// known to be off in this process (`switchedOff`), nothing is wrapped at all (D-99).
+// marked class (controller, injectable, filter, processor) gets one plan. `NestrixCore`'s
+// constructor computes the own set and calls `configureMethods`, which switches each plan on or
+// off. An instance gets a wrapper only for a method that has a span under a live configuration; one
+// decorated earlier waits for it (D-140). While Nestrix is known to be off in this process
+// (`switchedOff`), nothing is wrapped or waits (D-99).
 import { diagnostics } from "../diagnostics.js";
 import { isDisabledByEnv } from "../kill-switch.js";
 import type { ClassMatcher } from "../options.js";
 import {
   classKind,
+  type EntryKind,
   entryKind,
   isEnhancerKind,
   isMarkedClass,
@@ -38,7 +39,9 @@ interface MethodsConfig {
 
 export interface ClassPlan extends PlanSwitch {
   readonly ctor: unknown;
-  readonly methods: ReadonlyArray<readonly [string, Fn]>;
+  readonly methods: ReadonlyArray<
+    readonly [name: string, wrapper: Fn, entry: EntryKind | undefined]
+  >;
 }
 
 /** One entry per live app (`configureMethods` call that was not disposed), oldest first. */
@@ -55,6 +58,13 @@ const moduleDefinitions = { on: 0, off: 0 };
 const plans = new WeakMap<object, ClassPlan | null>();
 /** Every plan built, held weakly so classes can be collected; dead refs are pruned on iteration. */
 const allPlans = new Set<WeakRef<ClassPlan>>();
+/**
+ * Instances with a method not wrapped, for the next `configureMethods`: of this app, or of another
+ * in the process. Weak, and pruned as it doubles: request-scoped instances come here too.
+ */
+let waiting: WeakRef<object>[] = [];
+const WAITING_MIN = 1_000;
+let waitingLimit = WAITING_MIN;
 
 function livePlans(): ClassPlan[] {
   const out: ClassPlan[] = [];
@@ -83,6 +93,47 @@ function decideAll(plan: ClassPlan): void {
 
 function redecideAll(): void {
   for (const plan of livePlans()) decideAll(plan);
+}
+
+/** Wraps the methods that get spans now. `false`: it left some out. */
+function install(instance: object, plan: ClassPlan): boolean {
+  if (plan.on && Object.isExtensible(instance)) {
+    for (const [method, w, entry] of plan.methods) {
+      if (plan.entriesOnly && entry === undefined) continue;
+      // A class field of that name, or an earlier decoration (the same instance arrives again for
+      // `useExisting`): leave it.
+      if (Object.hasOwn(instance, method)) continue;
+      Object.defineProperty(instance, method, {
+        value: w,
+        writable: true,
+        enumerable: false,
+        configurable: true,
+      });
+    }
+  }
+  return plan.on && !plan.entriesOnly;
+}
+
+function wait(instance: object): void {
+  if (waiting.length >= waitingLimit) {
+    waiting = waiting.filter((ref) => ref.deref() !== undefined);
+    waitingLimit = Math.max(WAITING_MIN, waiting.length * 2);
+  }
+  waiting.push(new WeakRef(instance));
+}
+
+function installWaiting(): void {
+  waiting = waiting.filter((ref) => {
+    const instance = ref.deref();
+    if (!instance) return false;
+    try {
+      const plan = plans.get(Object.getPrototypeOf(instance) as object);
+      return plan ? !install(instance, plan) : false;
+    } catch (error) {
+      diagnostics.countFailure("methods.decorate", error);
+      return false;
+    }
+  });
 }
 /** Unmarked classes known not to be included under the current config; replaced on configure. */
 let notIncluded = new WeakSet<object>();
@@ -157,7 +208,7 @@ function decide(
 function buildPlan(proto: object, ctor: unknown): ClassPlan | null {
   const name = className(ctor);
   const kind = classKind(ctor, proto, name);
-  const methods: Array<readonly [string, Fn]> = [];
+  const methods: Array<ClassPlan["methods"][number]> = [];
   const plan: ClassPlan = {
     ctor,
     className: name,
@@ -169,15 +220,10 @@ function buildPlan(proto: object, ctor: unknown): ClassPlan | null {
   };
   for (const [method, fn] of listMethods(proto)) {
     try {
-      const w = makeWrapper(
-        plan,
-        proto,
-        method,
-        fn,
-        entryKind(kind, method, fn),
-      );
+      const entry = entryKind(kind, method, fn);
+      const w = makeWrapper(plan, proto, method, fn, entry);
       copyFunctionShape(fn, w);
-      methods.push([method, w]);
+      methods.push([method, w, entry]);
     } catch (error) {
       // Leave this method unwrapped rather than install a wrapper that lost metadata.
       diagnostics.countFailure("methods.wrap", error);
@@ -238,21 +284,9 @@ export function nestrixInstanceDecorator(instance: unknown): unknown {
     if (proto === null || proto === Object.prototype) return instance;
     const plan = planFor(proto);
     if (plan === null) return instance;
-    // A plan that is off still gets its (disabled) wrappers: a second app's own class can be
-    // decorated before that app's `NestrixCore` computes its own set, while only the first app's
-    // configuration is live, so "off now" does not mean "off for good".
-    if (!Object.isExtensible(instance)) return instance;
-    for (const [method, w] of plan.methods) {
-      // A class field of that name, or an earlier decoration (the same instance arrives again for
-      // `useExisting`): leave it.
-      if (Object.hasOwn(instance, method)) continue;
-      Object.defineProperty(instance, method, {
-        value: w,
-        writable: true,
-        enumerable: false,
-        configurable: true,
-      });
-    }
+    // "Off now" is not "off for good": a second app's own class can be decorated before that app's
+    // `NestrixCore` computes its own set, while only the first app's configuration is live.
+    if (!install(instance, plan)) wait(instance);
     return instance;
   } catch (error) {
     diagnostics.countFailure("methods.decorate", error);
@@ -308,6 +342,7 @@ export function configureMethods(
     config = mine;
     notIncluded = new WeakSet();
     redecideAll();
+    installWaiting();
   } catch (error) {
     diagnostics.countFailure("methods.configure", error);
   }
@@ -350,5 +385,6 @@ export function resetMethodsForTests(): void {
   config = undefined;
   decoratedAny = false;
   notIncluded = new WeakSet();
+  waiting = [];
   for (const plan of livePlans()) plan.on = false;
 }

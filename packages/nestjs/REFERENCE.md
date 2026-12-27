@@ -699,7 +699,7 @@ export async function bootstrap(): Promise<void> {
 }
 ```
 
-**When Nestrix is switched off.** With `NESTRIX_ENABLED=false`, or when every `NestrixModule` in the process is a `forRoot({ enabled: false })`, `NestrixInstrument` leaves every instance exactly as Nest created it: no wrappers, no own properties. Nest decorates most instances before an async factory has run, so an `enabled: false` returned from `forRootAsync` cannot do the same: the instances keep switched-off wrappers (each call costs about 30 ns more). To switch from configuration, decide before `NestFactory.create` and pass the instrument only when tracing is on, with `nestrixInstrumentIf`:
+**When Nestrix is switched off.** With `NESTRIX_ENABLED=false`, or when every `NestrixModule` in the process is a `forRoot({ enabled: false })`, `NestrixInstrument` leaves every instance exactly as Nest created it: no wrappers, no own properties. The same goes for an `enabled: false` returned from `forRootAsync`, and for a class or method that gets no spans: a wrapper is only put on a method that has them. When the configuration is known before `NestFactory.create`, `nestrixInstrumentIf` leaves the instrument out altogether:
 
 <!-- sample: instrument-if -->
 

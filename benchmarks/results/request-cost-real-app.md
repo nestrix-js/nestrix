@@ -42,3 +42,19 @@ The same app and Mac, with this build, in a run of its own: medians of two round
 
 - **Compare within a table only.** With a second less of warm-up, the first column is up to 120 µs from the one above.
 - **Sampling saves the server's disk, hardly the app's CPU:** a request is recorded until it ends, in case it fails.
+
+## D-140
+
+The same app and Mac, the build before D-140 beside the one with it, in turn: medians of three rounds, 3 s of warm-up and 3 s of load per route, in µs added to the first column.
+
+| route | off | all methods, before | all methods, D-140 | `'entry'`, before | `'entry'`, D-140 |
+| --- | --- | --- | --- | --- | --- |
+| features | 399 | 250 | 206 (52%) | 133 | 103 (26%) |
+| signed-in user | 1005 | 266 | 301 (30%) | 134 | 102 (10%) |
+| settings | 630 | 187 | 159 (25%) | 147 | 172 (27%) |
+| a list of users | 1026 | 264 | 231 (23%) | 223 | 180 (17%) |
+| a list of audit events | 900 | 293 | 213 (24%) | 168 | 156 (17%) |
+| all five | 3960 | 1260 | 1110 (28%) | 805 | 713 (18%) |
+
+- **Read the last row.** In each pair one route went the other way: differences under some 50 µs are within the noise of these runs.
+- A CPU profile of the signed-in user route had 54 µs per request in wrappers that recorded nothing. The profiler makes small functions look dearer than they are.
