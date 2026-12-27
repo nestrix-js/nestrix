@@ -157,6 +157,50 @@ class ProcessorModule {}
 @Module({ imports: [ProcessorModule, NestrixModule.forRoot(BASE_OPTIONS)] })
 class ProcessorApp {}
 
+@Module({
+  imports: [
+    ScheduleModule.forRoot(),
+    ConfigModule.forRoot({ ignoreEnvFile: true }),
+    JobsModule,
+    ProcessorModule,
+    NestrixModule.forRoot({ ...BASE_OPTIONS, methods: "entry" }),
+  ],
+})
+class EntryApp {}
+
+describe("methods: 'entry' (D-139)", () => {
+  it("traces ticks and jobs, not the methods they and a request call", async () => {
+    TickService.runs = 0;
+    resetSpans();
+    const { calls, dispose } = recordingSink();
+    try {
+      booted = await bootInstrumented("express", EntryApp, NestrixInstrument);
+      await waitFor(() => TickService.runs >= 2);
+      expect((await booted.get("/report")).body).toBe("report:daily");
+      const processor = booted.app.get(ReportProcessor);
+      expect(await processor.process({ name: "a" })).toBe("done:a");
+      processor.onCompleted();
+    } finally {
+      dispose();
+    }
+    const entries = new Map(
+      methodSpans().map((s) => [s.name, s.attributes["nestrix.entry"]]),
+    );
+    expect(Object.fromEntries(entries)).toEqual({
+      "TickService.tick": "scheduled",
+      "ReportProcessor.process": "job",
+    });
+    expect(new Set(calls.map((c) => c.method))).toEqual(
+      new Set(["tick", "process"]),
+    );
+    // The request is traced as ever, with its handler.
+    const request = spans().find((s) => s.name === "GET /report");
+    expect(request?.attributes["code.function.name"]).toBe(
+      "ReportController.get",
+    );
+  });
+});
+
 describe("BullMQ @Processor process (no Redis: called as the worker would)", () => {
   it("is a child of the active span (BullMQ's consumer span) when there is one, else a new root", async () => {
     const app = await contextInstrumented(ProcessorApp, NestrixInstrument);

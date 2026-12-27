@@ -425,8 +425,13 @@ export interface NestrixModuleOptions {
     keys: string[];
     outgoing?: boolean;
   };
-  /** Method spans (level 2). `false` turns them off. */
-  methods?: false | NestrixMethodsOptions;
+  /**
+   * Method spans (level 2). `'entry'` makes them only for methods that start work of their own: a
+   * scheduled tick, a queue job, an outbox message (D-139). Requests, queries, outgoing calls and
+   * errors are traced as before, for less CPU. `false` turns method spans off, and with them the
+   * traces of scheduled ticks and outbox messages.
+   */
+  methods?: false | "entry" | NestrixMethodsOptions;
   /** Database and cache spans (level 3). */
   integrations?: NestrixIntegrationsOptions;
   /** Extra resource attributes. `OTEL_RESOURCE_ATTRIBUTES` is honoured too; these win. */

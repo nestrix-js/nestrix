@@ -27,3 +27,18 @@ Measured by hand on 2026-12-28 on an Apple Silicon Mac, Node 26.13: a NestJS bus
 | settings | 628 | 237 | 194 | -18% | 38% before, 31% now |
 | a list of users | 1030 | 437 | 249 | -43% | 42% before, 24% now |
 | a list of audit events | 813 | 299 | 249 | -17% | 37% before, 31% now |
+
+## D-139
+
+The same app and Mac, with this build, in a run of its own: medians of two rounds, 3 s of warm-up and 3 s of load per route, in µs. The first column is the setting of the table above (all the app's methods).
+
+| route | off | all methods add | `methods: 'entry'` adds | and `sampleRate: 0.1` |
+| --- | --- | --- | --- | --- |
+| features | 400 | 218 (55%) | 122 (30%) | 108 (27%) |
+| signed-in user | 936 | 419 (45%) | 273 (29%) | 220 (24%) |
+| settings | 651 | 158 (24%) | 112 (17%) | 132 (20%) |
+| a list of users | 1021 | 246 (24%) | 172 (17%) | 156 (15%) |
+| a list of audit events | 867 | 184 (21%) | 124 (14%) | 106 (12%) |
+
+- **Compare within a table only.** With a second less of warm-up, the first column is up to 120 µs from the one above.
+- **Sampling saves the server's disk, hardly the app's CPU:** a request is recorded until it ends, in case it fails.

@@ -57,6 +57,7 @@ describe("resolveOptions defaults", () => {
       logs: { export: false, otlp: false },
       methods: {
         enabled: true,
+        entriesOnly: false,
         include: [],
         exclude: [],
         enhancers: [],

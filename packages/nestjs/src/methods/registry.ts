@@ -28,6 +28,7 @@ import {
 
 interface MethodsConfig {
   readonly enabled: boolean;
+  readonly entriesOnly: boolean;
   readonly own: ReadonlySet<unknown>;
   readonly include: readonly ClassMatcher[];
   readonly exclude: readonly ClassMatcher[];
@@ -67,13 +68,14 @@ function livePlans(): ClassPlan[] {
 
 /**
  * A plan is on when any active configuration decides it on (several apps in one process), with the
- * smallest `minDurationMs` of those.
+ * smallest `minDurationMs` of those, and for all its methods unless each wants entry methods only.
  */
 function decideAll(plan: ClassPlan): void {
   const on = configs.filter((c) =>
     decide(c, plan.ctor, plan.className, plan.kind),
   );
   plan.on = on.length > 0;
+  plan.entriesOnly = plan.on && on.every((c) => c.entriesOnly);
   plan.minDurationMs = plan.on
     ? Math.min(...on.map((c) => c.minDurationMs))
     : 0;
@@ -161,6 +163,7 @@ function buildPlan(proto: object, ctor: unknown): ClassPlan | null {
     className: name,
     kind,
     on: false,
+    entriesOnly: false,
     minDurationMs: 0,
     methods,
   };
@@ -294,6 +297,7 @@ export function configureMethods(
       : new Set<unknown>();
     mine = {
       enabled: options.enabled,
+      entriesOnly: options.entriesOnly,
       own,
       include: options.include,
       exclude: options.exclude,

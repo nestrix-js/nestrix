@@ -36,6 +36,7 @@ const on = (include: unknown[], extra: Partial<ResolvedMethods> = {}) =>
   configureMethods(
     {
       enabled: true,
+      entriesOnly: false,
       include: include as never,
       exclude: [],
       enhancers: [],

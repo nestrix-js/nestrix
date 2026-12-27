@@ -24,6 +24,7 @@ const configure = (include: unknown[], minDurationMs: number) =>
   configureMethods(
     {
       enabled: true,
+      entriesOnly: false,
       include: include as never,
       exclude: [],
       enhancers: [],

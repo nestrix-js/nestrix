@@ -15,6 +15,7 @@ import { isDisabledByEnv } from "./kill-switch.js";
 import {
   DEFAULT_METHODS,
   DISABLED_METHODS,
+  ENTRY_METHODS,
   type ResolvedMethods,
 } from "./methods/resolved.js";
 import type {
@@ -1180,8 +1181,9 @@ function resolveClassMatchers(
 export function resolveMethods(methods: unknown): ResolvedMethods {
   if (methods === undefined) return DEFAULT_METHODS;
   if (methods === false) return DISABLED_METHODS;
+  if (methods === "entry") return ENTRY_METHODS;
   if (methods === null || typeof methods !== "object") {
-    invalid("methods must be false or an object");
+    invalid("methods must be false, 'entry' or an object");
   }
   const m = methods as {
     include?: unknown;
@@ -1218,6 +1220,7 @@ export function resolveMethods(methods: unknown): ResolvedMethods {
   }
   return Object.freeze({
     enabled: true,
+    entriesOnly: false,
     include: resolveClassMatchers("methods.include", m.include),
     exclude: resolveClassMatchers("methods.exclude", m.exclude),
     enhancers: Object.freeze([...enhancers]),
