@@ -1,11 +1,19 @@
 import {
   type DynamicModule,
   type FactoryProvider,
+  Inject,
   Module,
   type ModuleMetadata,
+  type NestModule,
+  Optional,
 } from "@nestjs/common";
-import { APP_INTERCEPTOR, ModulesContainer } from "@nestjs/core";
+import {
+  APP_INTERCEPTOR,
+  ApplicationConfig,
+  ModulesContainer,
+} from "@nestjs/core";
 import { NestrixCore } from "./core.js";
+import { diagnostics } from "./diagnostics.js";
 import { NestrixInterceptor } from "./http/interceptor.js";
 import { handlersWatched, noteModuleDefinition } from "./methods/registry.js";
 import { NestrixMicroservices } from "./microservices/index.js";
@@ -44,27 +52,38 @@ const runtimeProvider: FactoryProvider = {
     options.enabled ? loadNestrixRuntime() : undefined,
 };
 
-/**
- * The global interceptor, or nothing where the handlers' own wrappers do its work (D-142): Nest leaves
- * out an enhancer whose factory returns nothing.
- */
-const interceptorProvider: FactoryProvider = {
-  provide: APP_INTERCEPTOR,
-  inject: [NESTRIX_OPTIONS, NestrixCore, ModulesContainer],
-  useFactory: (
-    options: ResolvedOptions,
-    core: NestrixCore,
-    modules: ModulesContainer,
-  ) =>
-    core.telemetry?.ownsProvider === true &&
-    handlersWatched(core, modules.values())
-      ? undefined
-      : new NestrixInterceptor(options),
-};
-
 @Module({})
-// biome-ignore lint/complexity/noStaticOnlyClass: Nest dynamic modules are classes with static `forRoot`.
-export class NestrixModule {
+export class NestrixModule implements NestModule {
+  // All optional: a disabled module has no providers.
+  constructor(
+    @Optional() @Inject(NestrixCore) private readonly core?: NestrixCore,
+    @Optional()
+    @Inject(ModulesContainer)
+    private readonly modules?: ModulesContainer,
+    @Optional()
+    @Inject(ApplicationConfig)
+    private readonly config?: ApplicationConfig,
+  ) {}
+
+  /**
+   * Registers no middleware: Nest calls this right before it builds the routes, the last moment to
+   * take the interceptor away where the handlers' own wrappers do its work (D-142). A factory that
+   * returns nothing would leave a hole in Nest's list, and other packages read that list.
+   */
+  configure(): void {
+    try {
+      if (this.core?.telemetry?.ownsProvider !== true) return;
+      if (!handlersWatched(this.core, this.modules?.values() ?? [])) return;
+      const interceptors = this.config?.getGlobalInterceptors() ?? [];
+      const own = interceptors.findIndex(
+        (i) => i instanceof NestrixInterceptor,
+      );
+      if (own !== -1) interceptors.splice(own, 1);
+    } catch (error) {
+      diagnostics.countFailure("http.interceptor-kept", error);
+    }
+  }
+
   static forRoot(options: NestrixModuleOptions = {}): DynamicModule {
     const env = process.env;
     // Resolved here so an invalid option fails at module creation.
@@ -82,7 +101,7 @@ export class NestrixModule {
         runtimeProvider,
         NestrixCore,
         NestrixMicroservices,
-        interceptorProvider,
+        { provide: APP_INTERCEPTOR, useClass: NestrixInterceptor },
       ],
       exports: [NESTRIX_OPTIONS, NestrixCore],
     };
@@ -113,7 +132,7 @@ export class NestrixModule {
         runtimeProvider,
         NestrixCore,
         NestrixMicroservices,
-        interceptorProvider,
+        { provide: APP_INTERCEPTOR, useClass: NestrixInterceptor },
       ],
       exports: [NESTRIX_OPTIONS, NestrixCore],
     };

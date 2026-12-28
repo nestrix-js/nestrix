@@ -5,22 +5,29 @@
 import "reflect-metadata";
 import {
   BadRequestException,
+  type CallHandler,
   Catch,
   Controller,
   type ExceptionFilter,
+  type ExecutionContext,
   ForbiddenException,
   Get,
+  Inject,
   Injectable,
   Module,
+  type NestInterceptor,
   NotFoundException,
+  type OnApplicationBootstrap,
   Param,
   ParseIntPipe,
+  type Provider,
   Scope,
   Sse,
   type Type,
   UseFilters,
   UseGuards,
 } from "@nestjs/common";
+import { APP_INTERCEPTOR, ApplicationConfig } from "@nestjs/core";
 import { MessagePattern } from "@nestjs/microservices";
 import { concat, type Observable, of, throwError } from "rxjs";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -163,6 +170,28 @@ class MessagesController {
   }
 }
 
+/** As `@nestjs/idempotency` does: looks at the global interceptors when the app starts. */
+@Injectable()
+class ReadsInterceptors implements NestInterceptor, OnApplicationBootstrap {
+  static seen: string[] = [];
+  static runs = 0;
+
+  constructor(
+    @Inject(ApplicationConfig) private readonly config: ApplicationConfig,
+  ) {}
+
+  onApplicationBootstrap(): void {
+    ReadsInterceptors.seen = this.config
+      .getGlobalInterceptors()
+      .map((i) => i.constructor.name);
+  }
+
+  intercept(_context: ExecutionContext, next: CallHandler) {
+    ReadsInterceptors.runs += 1;
+    return next.handle();
+  }
+}
+
 const PATHS = [
   "/things/ok/1",
   "/things/async/1",
@@ -198,6 +227,7 @@ async function visit(
   adapter: AdapterName,
   paths: string[],
   controllers: Type[] = [],
+  providers: Provider[] = [],
 ) {
   @Module({
     imports: [
@@ -209,6 +239,7 @@ async function visit(
       } as never),
     ],
     controllers: [ThingsController, ScopedController, ...controllers],
+    providers,
   })
   class Root {}
   const intercept = vi.spyOn(NestrixInterceptor.prototype, "intercept");
@@ -271,6 +302,23 @@ describe.each(ADAPTERS)("handlers without the interceptor on %s", (adapter) => {
     expect(missing?.name).toBe("GET /things/missing/:id");
     expect(broken?.events[0]?.attributes["exception.type"]).toBe("TypeError");
     expect(without.spans.at(-1)?.name).toBe("GET");
+  });
+
+  it("leave the app's own global interceptors as they are", async () => {
+    const own = [{ provide: APP_INTERCEPTOR, useClass: ReadsInterceptors }];
+    const paths = ["/things/ok/1", "/scoped/ok"];
+    ReadsInterceptors.runs = 0;
+    const without = await visit(adapter, paths, [], own);
+    expect(ReadsInterceptors.seen).toEqual(["ReadsInterceptors"]);
+    expect(ReadsInterceptors.runs).toBe(paths.length);
+    expect(without.intercepted).toBe(0);
+
+    const withIt = await visit(adapter, paths, [MessagesController], own);
+    expect(ReadsInterceptors.seen.toSorted()).toEqual([
+      "NestrixInterceptor",
+      "ReadsInterceptors",
+    ]);
+    expect(without.spans).toEqual(withIt.spans);
   });
 
   it("record what a guard throws, and keep the route of its 404", async () => {

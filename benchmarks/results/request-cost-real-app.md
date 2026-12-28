@@ -58,3 +58,20 @@ The same app and Mac, the build before D-140 beside the one with it, in turn: me
 
 - **Read the last row.** In each pair one route went the other way: differences under some 50 µs are within the noise of these runs.
 - A CPU profile of the signed-in user route had 54 µs per request in wrappers that recorded nothing. The profiler makes small functions look dearer than they are.
+
+## D-141 to D-143
+
+The same app and Mac, 0.17.0 from npm beside the build of D-143, in turn, with a new demo database: medians of three rounds, 1.5 s of warm-up and 2 s of load per route, in µs added to the first column.
+
+| route | off | all methods, 0.17.0 | all methods, D-143 | `'entry'`, 0.17.0 | `'entry'`, D-143 |
+| --- | --- | --- | --- | --- | --- |
+| features | 465 | 218 | 191 (41%) | 163 | 84 (18%) |
+| signed-in user | 1030 | 294 | 276 (27%) | 188 | 108 (10%) |
+| settings | 731 | 150 | 78 (11%) | 65 | 70 (10%) |
+| a list of users | 1114 | 249 | 351 (31%) | 297 | 354 (32%) |
+| a list of audit events | 819 | 375 | 304 (37%) | 172 | 132 (16%) |
+| all five | 4159 | 1286 | 1200 (29%) | 885 | 748 (18%) |
+
+- **Read the last row:** 17 µs less per request with all methods, 27 with `'entry'`. The list of users went the other way: single routes are within the noise.
+- **An app with global interceptors of its own, as this one, gains less from D-142:** Nest builds the interceptor chain for those anyway.
+- This run found what the package's tests had not: with the first form of D-142 the app did not start (decisions.md).
