@@ -1,5 +1,25 @@
 # @nestrix-js/nestjs
 
+## 0.18.3
+
+### Patch Changes
+
+- [#148](https://github.com/nestrix-js/nestrix/pull/148) [`9fd0bbb`](https://github.com/nestrix-js/nestrix/commit/9fd0bbb9185e2774d26ea01ee26dbd4cb789a30f) Thanks [@lamberto15](https://github.com/lamberto15)! - Server: why a route got slower ("explain") reads the spans of its traces one trace at a time. For thousands of traces PostgreSQL read every span of the period instead, and the page ended in a timeout on a large database.
+
+- [#148](https://github.com/nestrix-js/nestrix/pull/148) [`9fd0bbb`](https://github.com/nestrix-js/nestrix/commit/9fd0bbb9185e2774d26ea01ee26dbd4cb789a30f) Thanks [@lamberto15](https://github.com/lamberto15)! - Server: a filtered request list looks through the newest 20,000 traces first, and through all of them only when those do not fill the page. The text search is two and a half times as fast.
+
+- [#148](https://github.com/nestrix-js/nestrix/pull/148) [`9fd0bbb`](https://github.com/nestrix-js/nestrix/commit/9fd0bbb9185e2774d26ea01ee26dbd4cb789a30f) Thanks [@lamberto15](https://github.com/lamberto15)! - Server: long ranges on the Metrics page are faster: the list of metrics reads the range twice instead of three times and without sorting it, and histograms are read in a cheaper form.
+
+- [#148](https://github.com/nestrix-js/nestrix/pull/148) [`9fd0bbb`](https://github.com/nestrix-js/nestrix/commit/9fd0bbb9185e2774d26ea01ee26dbd4cb789a30f) Thanks [@lamberto15](https://github.com/lamberto15)! - Server: the Overview, the SLOs, the Map and the Dependencies page are faster on long ranges. Availability objectives and error-rate alerts no longer add up latency histograms they do not use.
+
+- [#148](https://github.com/nestrix-js/nestrix/pull/148) [`9fd0bbb`](https://github.com/nestrix-js/nestrix/commit/9fd0bbb9185e2774d26ea01ee26dbd4cb789a30f) Thanks [@lamberto15](https://github.com/lamberto15)! - Server: the request list shows the newest requests again, and no longer reads every stored trace for it. It was sorted by the digits of a trace's number, so once a database had numbered 10, 100, 1,000, … traces, those starting with a 9 stayed on top.
+
+- [#148](https://github.com/nestrix-js/nestrix/pull/148) [`9fd0bbb`](https://github.com/nestrix-js/nestrix/commit/9fd0bbb9185e2774d26ea01ee26dbd4cb789a30f) Thanks [@lamberto15](https://github.com/lamberto15)! - Server: the Queries page reads per-minute statistics of each statement, kept in the background from the stored spans, instead of 200,000 spans on every load, and long ranges are no longer cut to the newest calls. Its p95 is now an estimate, as on the other pages. Migration `0030` creates empty tables; the calls stored before are added after the start, and until then the page reads the spans as before.
+
+- [#148](https://github.com/nestrix-js/nestrix/pull/148) [`9fd0bbb`](https://github.com/nestrix-js/nestrix/commit/9fd0bbb9185e2774d26ea01ee26dbd4cb789a30f) Thanks [@lamberto15](https://github.com/lamberto15)! - Server: the timeline over the request list and the error insights read the per-minute statistics instead of every stored trace: on a million traces 0.3 s and less instead of 1 to 8. With a filter those statistics do not have (status, search, user, duration, type), the timeline still reads the traces.
+- Updated dependencies []:
+  - @nestrix-js/ui@0.18.3
+
 ## 0.18.2
 
 ### Patch Changes
