@@ -30,7 +30,7 @@ services:
       retries: 30
 
   nestrix-server:
-    image: ghcr.io/nestrix-js/nestrix-server:0.18.0@sha256:7493f1bfdacf55ea3d4e18320a231cce695278328553020a8773f8850f863981
+    image: ghcr.io/nestrix-js/nestrix-server:0.18.1@sha256:736cc62ad254348647c418ebb8fc8f00227458ad884270303047f5a75e3f84b6
     depends_on:
       postgres:
         condition: service_healthy
