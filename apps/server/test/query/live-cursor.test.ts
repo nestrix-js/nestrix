@@ -14,8 +14,9 @@ import type {
   TraceListResponse,
 } from "@nestrix-js/protocol";
 import type pg from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { QueryService } from "../../src/query/query.service.js";
+import { SpanRollups } from "../../src/storage/span-rollups.js";
 import { PostgresIngestSink } from "../../src/storage/writer.js";
 import {
   batch,
@@ -161,6 +162,35 @@ describe.skipIf(noDatabase)(`live cursors ${skipReason}`, () => {
     expect(seen).toContain("/during-errors");
   });
 
+  it("errors: one not copied to the table of occurrences yet is on the page the head covers", async () => {
+    // D-138: a page waits for the copy, but not for one that takes long.
+    const rollups = server.app.get(SpanRollups) as unknown as {
+      newErrors(): Promise<boolean>;
+    };
+    const waiting = vi.spyOn(rollups, "newErrors").mockResolvedValue(false);
+    try {
+      await write("/waiting", Date.now() - 500);
+      const page = await service.listErrors({ limit: 1 });
+      expect(page.items.map((e) => e.route)).toEqual(["/waiting"]);
+      expect(
+        (await service.listErrors({ limit: 1, route: "/waiting" })).items,
+      ).toEqual(page.items);
+      const next = await service.listErrors({
+        limit: 50,
+        after: page.head ?? undefined,
+      });
+      expect(next.items).toEqual([]);
+      const rest = await service.listErrors({
+        limit: 50,
+        before: page.older ?? undefined,
+      });
+      expect(rest.items.map((e) => e.route)).toContain("/first");
+      expect(rest.items.map((e) => e.route)).not.toContain("/waiting");
+    } finally {
+      waiting.mockRestore();
+    }
+  });
+
   it("traces: newest first by number, not by its digits", async () => {
     // As a text 9 comes after 10, so the list stopped at trace 9, 99, 999, and so on.
     for (let n = 98; n <= 101; n++) await write(`/n${n}`, Date.now());
@@ -196,7 +226,7 @@ describe.skipIf(noDatabase)(`live cursors ${skipReason}`, () => {
   });
 
   it("an empty store answers an empty page with a null head, in one read", async () => {
-    await db.pool.query("TRUNCATE spans, traces");
+    await db.pool.query("TRUNCATE spans, traces, error_occurrences");
     const traces: TraceListResponse = await service.listTraces({ limit: 10 });
     const errors: ErrorListResponse = await service.listErrors({ limit: 10 });
     expect(traces).toMatchObject({ items: [], head: null, older: null });

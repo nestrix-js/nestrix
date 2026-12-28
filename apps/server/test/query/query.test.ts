@@ -643,17 +643,14 @@ describe.skipIf(noDatabase)(`query API ${skipReason}`, () => {
       ]);
       const orders = r.routes[1];
       expect(orders).toMatchObject({ count: 2, errors: 1, maxMs: 120 });
-      expect(orders?.series).toHaveLength(15);
       expect(orders?.series.reduce((n, p) => n + p.count, 0)).toBe(2);
       expect(orders?.series.reduce((n, p) => n + p.errors, 0)).toBe(1);
-      const busy = orders?.series.filter((p) => p.count > 0) ?? [];
-      expect(busy.length).toBeGreaterThan(0);
-      for (const p of busy) {
+      for (const p of orders?.series ?? []) {
+        // The buckets without requests are left out.
+        expect(p.count).toBeGreaterThan(0);
+        expect(p.timeUnixMs).toBeGreaterThanOrEqual(r.fromUnixMs);
         expect(p.p50Ms).toBeGreaterThan(0);
         expect(p.p95Ms).toBeGreaterThanOrEqual(p.p50Ms as number);
-      }
-      for (const p of orders?.series.filter((x) => x.count === 0) ?? []) {
-        expect(p.p50Ms).toBeUndefined();
       }
       expect(orders?.p50Ms).toBeGreaterThan(0);
       expect(orders?.p95Ms).toBeGreaterThanOrEqual(orders?.p50Ms as number);
@@ -677,7 +674,9 @@ describe.skipIf(noDatabase)(`query API ${skipReason}`, () => {
         "/api/v1/routes?windowMinutes=60&service=shop",
       );
       expect(w.windowMinutes).toBe(60);
-      expect(w.routes[0]?.series).toHaveLength(60);
+      expect(w.routes[0]?.series.reduce((n, x) => n + x.count, 0)).toBe(
+        w.routes[0]?.count,
+      );
       expect(w.routes.map((x) => x.route)).toEqual([
         "/orders/:id",
         "/orders",

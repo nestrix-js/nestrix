@@ -8,6 +8,7 @@ import { CATEGORY_BG } from "@/components/kit/category-style";
 import {
   barWidth,
   callsTone,
+  comparedNote,
   explainParams,
   findingHref,
   formatCalls,
@@ -376,6 +377,24 @@ describe("KPI tiles", () => {
     expect(tiles.find((t) => t.id === "errors")).toMatchObject({
       value: "3.0%",
       delta: "+2.0 pt",
+    });
+  });
+
+  it("says how many traces were compared, and counts them all", () => {
+    expect(comparedNote(response())).toBe(
+      "from up to 2,000 sampled traces per side",
+    );
+    const sampled = response({
+      mode: "release",
+      before: side({ total: 30_000 }),
+      after: side({ traces: 60 }),
+    });
+    expect(comparedNote(sampled)).toBe(
+      "from a sample of the traces: 100 of 30,000 before, 60 of 60 after",
+    );
+    expect(releaseKpis(sampled)[0]).toMatchObject({
+      value: "60",
+      was: "30000",
     });
   });
 });

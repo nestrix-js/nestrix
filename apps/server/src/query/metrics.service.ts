@@ -2,13 +2,13 @@
  * `GET /api/v1/metrics/catalog` and `GET /api/v1/metrics/series` (issue #18, D-105): the historical
  * runtime metrics of `metric_minutes` (`storage/metrics.ts`). The arithmetic is described in
  * `@nestrix-js/protocol`'s `metrics.ts`. The whole hours of a range are read from `metric_hours`
- * (`storage/hours.ts`, D-147), except for histograms and for steps that are not whole hours.
+ * (`storage/hours.ts`, D-147), except for steps that are not whole hours.
  *
  * - counters and gauges are computed in SQL (what each minute adds is in `storage/hours.ts`, then
  *   grouped per bucket, per instance, and across instances), so a response never holds more than
  *   buckets x 20 rows;
- * - histograms are computed here from the rows (bucket increases need array arithmetic); at most
- *   `MAX_HISTOGRAM_ROWS` rows are read, more is a `400` asking for a narrower range.
+ * - histograms are added up here from what each row added to each bucket (`storage/hours.ts`, D-151);
+ *   at most `MAX_HISTOGRAM_ROWS` rows are read, more is a `400` asking for a narrower range.
  * - a counter or histogram row whose predecessor is more than `MAX_GAP_SECONDS` older is not used:
  *   a gap is `null`, never an average over the silence. A delta row counts as one minute.
  * - application metrics (issue #87, D-118, `NESTRIX_METRICS=all`): rows with a `unit` (the catalog's
@@ -35,7 +35,7 @@ import {
   catalogEntry,
   METRIC_CATALOG,
 } from "../metrics/catalog.js";
-import { MAX_GAP_SECONDS, minuteRows } from "../storage/hours.js";
+import { minuteRows } from "../storage/hours.js";
 import { STORAGE_READ_POOL } from "../storage/storage.module.js";
 import { PostgresIngestSink } from "../storage/writer.js";
 import { adder, type Scope, scopeSql } from "./scope.js";
@@ -312,10 +312,18 @@ export class MetricsService {
     )
       .map((c) => `AND ${c}`)
       .join(" ");
+    // Of a service that stopped sending, the newest row is behind all that the others sent since. So
+    // the hours are looked through, and minutes only from the first hour that may differ (D-147).
+    const newest = (table: string, time: string, ns: string, range: string) =>
+      `(SELECT kind, unit, ${time} AS minute, ${ns} AS time_ns FROM ${table}
+         WHERE metric_name = $1 AND unit IS NOT NULL ${scope} AND ${time} ${range}
+         ORDER BY ${time} DESC, ${ns} DESC LIMIT 1)`;
+    const changed =
+      "coalesce((SELECT min(hour) FROM hour_queue WHERE source = 'metric_minutes'), 'infinity')";
     const r = await this.pool.query<{ kind: CatalogKind; unit: string }>(
-      `SELECT kind, unit FROM metric_minutes
-        WHERE metric_name = $1 AND unit IS NOT NULL ${scope}
-        ORDER BY minute DESC, time_ns DESC LIMIT 1`,
+      `SELECT kind, unit FROM (${newest("metric_minutes", "minute", "time_ns", `>= ${changed}`)}
+         UNION ALL ${newest("metric_hours", "hour", "last_ns", `< ${changed}`)}) n
+        ORDER BY minute DESC LIMIT 1`,
       params,
     );
     const row = r.rows[0];
@@ -530,33 +538,30 @@ export class MetricsService {
     f: Filter,
     win: Window,
   ): Promise<MetricSeries[]> {
-    // From before the range, so that its first bucket has a predecessor.
-    const params: unknown[] = [
-      new Date(win.fromMs - win.stepMs - MAX_GAP_SECONDS * 1000),
-      new Date(win.toMs),
-    ];
-    const result = await this.pool.query<{
-      service_name: string;
-      environment: string | null;
-      instance_id: string;
-      series_key: string;
-      temporality: string;
+    const params: unknown[] = [];
+    const rows = f.rows(params, {
+      wholeHours: win.stepMs % HOUR_MS === 0,
+      bucketStepMs: win.stepMs,
+    });
+    const client = await this.pool.connect();
+    let result: pg.QueryResult<{
       minute: Date;
-      start_ns: string;
-      time_ns: string;
-      bounds: string | null;
-      buckets: string | null;
-      hist_count: number;
-    }>(
       // The arrays as text: the driver's array parser is most of the time of a long range.
-      `SELECT service_name, environment, instance_id, series_key, temporality, minute,
-              start_ns::text AS start_ns, time_ns::text AS time_ns, bounds::text AS bounds,
-              buckets::text AS buckets, hist_count
-         FROM metric_minutes WHERE minute >= $1 AND minute < $2 AND ${f.conditions(params).join(" AND ")}
-        ORDER BY service_name, environment NULLS FIRST, instance_id, series_key, minute
-        LIMIT ${MAX_HISTOGRAM_ROWS + 1}`,
-      params,
-    );
+      bounds: string;
+      buckets: string;
+    }>;
+    try {
+      // The minutes are sorted with their arrays: those of a week on disk with less.
+      await client.query("BEGIN; SET LOCAL work_mem = '32MB'");
+      result = await client.query(
+        `SELECT minute, bounds::text AS bounds, buckets::text AS buckets FROM ${rows}
+          WHERE bounds IS NOT NULL LIMIT ${MAX_HISTOGRAM_ROWS + 1}`,
+        params,
+      );
+    } finally {
+      await client.query("ROLLBACK").catch(() => {});
+      client.release();
+    }
     if (result.rows.length > MAX_HISTOGRAM_ROWS) {
       throw new MetricsParamError(
         "The range holds too many histogram rows. Filter by service or instance, or use a shorter range.",
@@ -568,39 +573,12 @@ export class MetricsService {
       { bounds: number[]; total: number; sums: (number[] | undefined)[] }
     >();
     const index = new Map(win.timestamps.map((t, k) => [t, k]));
-    type Row = (typeof result.rows)[number];
-    let prev: (Omit<Row, "buckets"> & { buckets: number[] }) | undefined;
-    for (const { buckets, ...rest } of result.rows) {
-      const row = { ...rest, buckets: numbersOf(buckets) };
-      const last = prev;
-      prev = row;
-      if (row.minute.getTime() < win.fromMs) continue;
-      const contiguous =
-        last !== undefined &&
-        last.service_name === row.service_name &&
-        last.environment === row.environment &&
-        last.instance_id === row.instance_id &&
-        last.series_key === row.series_key;
-      let inc: number[] | null = null;
-      if (row.temporality === "delta") {
-        inc = row.buckets;
-      } else if (contiguous) {
-        const dt = Number(BigInt(row.time_ns) - BigInt(last.time_ns)) / 1e9;
-        if (dt > 0 && dt <= MAX_GAP_SECONDS) {
-          const reset =
-            row.start_ns !== last.start_ns ||
-            row.hist_count < last.hist_count ||
-            row.buckets.some((c, i) => c < (last.buckets[i] ?? 0));
-          inc = reset
-            ? row.buckets
-            : row.buckets.map((c, i) => c - (last.buckets[i] ?? 0));
-        }
-      }
-      if (inc === null || row.bounds === null) continue;
+    for (const row of result.rows) {
       const k = index.get(
         Math.floor(row.minute.getTime() / win.stepMs) * win.stepMs,
       );
       if (k === undefined) continue;
+      const inc = numbersOf(row.buckets);
       let group = byBounds.get(row.bounds);
       if (group === undefined) {
         group = {
@@ -666,7 +644,11 @@ class Filter {
   /** A `FROM` item with the rows of the range, its parameters appended to `params` (`minuteRows`). */
   rows(
     params: unknown[],
-    how: { wholeHours?: boolean; increases?: boolean } = {},
+    how: {
+      wholeHours?: boolean;
+      increases?: boolean;
+      bucketStepMs?: number;
+    } = {},
   ): string {
     return minuteRows(
       "metric_minutes",

@@ -33,8 +33,13 @@ export interface ExplainSideInfo {
   label: string;
   fromUnixMs: number;
   toUnixMs: number;
-  /** Sampled traces of this route in the side. */
+  /** Sampled traces of this route in the side that were compared. */
   traces: number;
+  /**
+   * How many there are, when only a sample of them was compared (D-151): traces from all over the
+   * side, in proportion to its traffic. Absent when all were.
+   */
+  total?: number;
   /** Mean root duration, ms; 0 when `traces` is 0. */
   meanMs: number;
   /** p95 of root durations over the side's traces, ms; 0 when `traces` is 0. */

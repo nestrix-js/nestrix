@@ -42,7 +42,7 @@ The order follows the menu on the left, which folds to icons. Overview, Requests
 
 ## Route detail
 
-*Why did this route change?* Opened from a route. A "What changed" summary with ranked findings (a new or N+1 statement, a slower dependency or method, a new error, what got faster), time per request by kind, and tables for statements, methods, dependencies and errors. The KPI tiles and the histogram are **counted before sampling**; the findings and tables are **from up to 2,000 sampled traces per side**. See [Route detail](./route-detail).
+*Why did this route change?* Opened from a route. A "What changed" summary with ranked findings (a new or N+1 statement, a slower dependency or method, a new error, what got faster), time per request by kind, and tables for statements, methods, dependencies and errors. The KPI tiles and the histogram are **counted before sampling**; the findings and tables are **from sampled traces**, up to 2,000 per side, or a sample of about 200 per side on the standalone server. See [Route detail](./route-detail).
 
 ## Queries
 

@@ -32,6 +32,8 @@ import { scopeOf, scopeSql } from "./scope.js";
 
 export const STATEMENT_TIMEOUT_MS = 15_000;
 const DEFAULT_WINDOW_MS = 24 * 3_600_000;
+/** The newest lines, in which a filter without an index is tried first. */
+const NEWEST = 20_000;
 const SEVERITY_MIN: Record<string, number> = {
   trace: 1,
   debug: 5,
@@ -40,6 +42,8 @@ const SEVERITY_MIN: Record<string, number> = {
   error: 17,
   fatal: 21,
 };
+/** From this level on there is an index (`logs_errors_time_idx`). */
+const ERROR = 17;
 const CURSOR = /^l(\d{1,19})\.([0-9a-f]{0,32})\.([0-9a-f]{64})$/;
 
 interface Position {
@@ -130,42 +134,67 @@ export class LogSearchService {
         'Query parameter "toUnixMs" must not be before "fromUnixMs".',
       );
     }
-    const where: string[] = [`l.time >= to_timestamp(${add(from / 1000)})`];
+    // What an index in the order of the list has, and the rest.
+    const range: string[] = [`l.time >= to_timestamp(${add(from / 1000)})`];
+    const where: string[] = [];
     if (to !== undefined)
-      where.push(`l.time <= to_timestamp(${add(to / 1000)})`);
+      range.push(`l.time <= to_timestamp(${add(to / 1000)})`);
     // The data scope (issue #28, D-101): service and environment, the way every query applies it.
-    where.push(...scopeSql(scopeOf(v), add, "l"));
+    const { service, environment } = scopeOf(v);
+    range.push(...scopeSql({ service }, add, "l"));
+    where.push(...scopeSql({ environment }, add, "l"));
     if (typeof v.severity === "string") {
-      where.push(`l.severity_number >= ${add(SEVERITY_MIN[v.severity])}`);
+      const least = SEVERITY_MIN[v.severity] as number;
+      (least >= ERROR ? range : where).push(
+        `l.severity_number >= ${add(least)}`,
+      );
     }
     if (typeof v.traceId === "string")
       where.push(`l.trace_id = ${add(v.traceId)}`);
-    if (typeof v.text === "string") {
+    if (typeof v.text === "string" && v.match === "substring") {
+      const like = (text: string) =>
+        `ILIKE ${add(likePattern(text))} ESCAPE '\\'`;
+      // Lowercasing each line by the rules of its language is most of a scan. ASCII text needs only
+      // "C", which knows A to Z; it no longer finds an `İ` or a Kelvin sign by `i` or `k` (D-149).
+      // Of another text the longest part in ASCII is looked for first: few lines have it.
+      const ascii = (v.text.match(/[\x20-\x7e]+/g) ?? []).reduce(
+        (a, b) => (b.length > a.length ? b : a),
+        "",
+      );
+      if (ascii !== "") where.push(`l.body COLLATE "C" ${like(ascii)}`);
+      if (ascii !== v.text) where.push(`l.body ${like(v.text)}`);
+    } else if (typeof v.text === "string") {
       where.push(
-        v.match === "substring"
-          ? // Lowercasing each line by the rules of its language is most of a scan. ASCII text needs only
-            // "C", which knows A to Z; it no longer finds an `İ` or a Kelvin sign by `i` or `k` (D-149).
-            `l.body ${/^[\x20-\x7e]*$/.test(v.text) ? 'COLLATE "C" ' : ""}ILIKE ${add(likePattern(v.text))} ESCAPE '\\'`
-          : `to_tsvector('simple', l.body) @@ websearch_to_tsquery('simple', ${add(v.text)})`,
+        `to_tsvector('simple', l.body) @@ websearch_to_tsquery('simple', ${add(v.text)})`,
       );
     }
     if (typeof v.before === "string") {
       const at = decodeLogCursor(v.before);
       if (at === undefined)
         throw badRequest('Query parameter "before" is not a valid cursor.');
-      where.push(
+      range.push(
         `(l.time_ns, l.trace_id, l.record_hash) < (${add(at.timeNs)}::bigint, ${add(at.traceId)}, ${add(at.hash)})`,
       );
     }
     const limit = typeof v.limit === "number" ? v.limit : 100;
-    const sql = `SELECT l.trace_id, l.span_id, l.time_ns::text AS time_ns, l.record_hash,
+    const size = add(limit + 1);
+    const order =
+      "ORDER BY l.time_ns DESC, l.trace_id DESC, l.record_hash DESC";
+    const read = (table: string, conditions: readonly string[]) =>
+      `SELECT l.trace_id, l.span_id, l.time_ns::text AS time_ns, l.record_hash,
               l.severity_number, l.severity_text, l.body, l.context, l.service_name, l.truncated,
               (l.trace_id <> '' AND EXISTS (SELECT 1 FROM traces t WHERE t.trace_id = l.trace_id))
                 AS trace_exists
-         FROM logs l
-        WHERE ${where.join(" AND ")}
-        ORDER BY l.time_ns DESC, l.trace_id DESC, l.record_hash DESC
-        LIMIT ${add(limit + 1)}`;
+         FROM ${table} l
+        WHERE ${conditions.join(" AND ")}
+        ${order}
+        LIMIT ${size}`;
+    const sql = read("logs", [...range, ...where]);
+    // Without one PostgreSQL walks the lines in order until the page is full. That is every line of
+    // the range when the newest are all of other environments, and takes ten times as long as
+    // reading the table. So it walks only the newest.
+    const walks =
+      where.length > 0 && v.text === undefined && v.traceId === undefined;
 
     // At most `searchConcurrency` scans at once per process: each can run for the whole
     // statement timeout on a pooled connection, which ingest and the other queries share.
@@ -175,7 +204,16 @@ export class LogSearchService {
     this.active++;
     let rows: Row[];
     try {
-      rows = await this.run(sql, values);
+      rows = walks
+        ? await this.run(
+            read(
+              `(SELECT * FROM logs l WHERE ${range.join(" AND ")} ${order} LIMIT ${NEWEST})`,
+              where,
+            ),
+            values,
+          )
+        : [];
+      if (rows.length <= limit) rows = await this.run(sql, values, !walks);
     } finally {
       this.active--;
     }
@@ -200,12 +238,16 @@ export class LogSearchService {
   }
 
   /** One statement in its own transaction with the statement timeout; a timeout is a 503. */
-  private async run(sql: string, values: unknown[]): Promise<Row[]> {
+  private async run(
+    sql: string,
+    values: unknown[],
+    inOrder = true,
+  ): Promise<Row[]> {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
       await client.query(
-        `SET LOCAL statement_timeout = ${STATEMENT_TIMEOUT_MS}`,
+        `SET LOCAL statement_timeout = ${STATEMENT_TIMEOUT_MS}${inOrder ? "" : "; SET LOCAL enable_indexscan = off"}`,
       );
       const rows = (await client.query<Row>(sql, values)).rows;
       await client.query("COMMIT");

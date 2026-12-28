@@ -258,6 +258,61 @@ describe.skipIf(noDatabase)(`route explain endpoint ${skipReason}`, () => {
     expect(unknown.releases).toEqual([]);
   });
 
+  it("compares a sample from all over a side with many traces, and says of how many", async () => {
+    // 12,000 requests over 50 minutes that get slower all the time: 0 to 1,199.9 ms. Of so many the
+    // numbers are read in parts. And 300 of another route and release among them.
+    const total = 12_000;
+    const from = Math.floor((NOW - 52 * MIN) / MIN) * MIN;
+    const at = (i: number) => from + Math.floor((i * 50 * MIN) / total);
+    const spans = Array.from({ length: total }, (_, i) =>
+      root(10_000 + i, at(i), i / 10, { route: "/busy" }),
+    );
+    const sink = server.app.get(PostgresIngestSink);
+    for (let i = 0; i < total; i += 2_000) {
+      await sink.write(
+        batch("shop", spans.slice(i, i + 2_000), { "service.version": "3.0" }),
+      );
+      await sink.write(
+        batch(
+          "shop",
+          Array.from({ length: 50 }, (_, k) =>
+            root(30_000 + i + k, at(i + k), 7, { route: "/busy" }),
+          ),
+          { "service.version": "3.1" },
+        ),
+      );
+    }
+    const r = await server.json<RouteExplainResponse>(
+      "/api/v1/routes/explain?route=/busy&windowMinutes=60&service=shop",
+    );
+    expect(r.after.total).toBe(total + 300);
+    expect(r.after.traces).toBeGreaterThan(120);
+    expect(r.after.traces).toBeLessThan(300);
+    // Of all of them the mean is 585 ms; of the newest 200 it would be 1,190 ms.
+    expect(r.after.meanMs).toBeGreaterThan(450);
+    expect(r.after.meanMs).toBeLessThan(720);
+    expect(r.before).toMatchObject({ traces: 0 });
+    expect(r.before.total).toBeUndefined();
+    expect(r.releases).toEqual(["3.0", "3.1"]);
+
+    const again = await server.json<RouteExplainResponse>(
+      "/api/v1/routes/explain?route=/busy&windowMinutes=60&service=shop",
+    );
+    expect(again.after).toMatchObject({
+      traces: r.after.traces,
+      meanMs: r.after.meanMs,
+    });
+
+    const releases = await server.json<RouteExplainResponse>(
+      "/api/v1/routes/explain?route=/busy&releaseA=3.0&releaseB=3.1",
+    );
+    expect(releases.before.total).toBe(total);
+    expect(releases.before.traces).toBeGreaterThan(120);
+    // All of 300 have the same duration, so a trace of the other release would show.
+    expect(releases.after).toMatchObject({ total: 300, meanMs: 7 });
+    expect(releases.after.traces).toBeLessThan(300);
+  });
+
   it("refuses a missing route, one release, and bad parameters", async () => {
     for (const q of [
       "",
