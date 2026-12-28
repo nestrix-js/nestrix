@@ -26,7 +26,7 @@ import {
 } from "../errors/exception.js";
 import { flatString } from "../flat-string.js";
 import { handlerCalled } from "../http/handled.js";
-import { localRootNoted } from "../local-root.js";
+import { isOver } from "../local-root.js";
 import { SUPPRESS_TRACING_KEY } from "../outbound/rules.js";
 import { shareAttributes } from "../shared-attributes.js";
 import { isTailRecording } from "../tail-sampling.js";
@@ -402,8 +402,8 @@ function invoke(wrapped: Wrapped, self: unknown, args: unknown[]): unknown {
     } else if (
       !inPending &&
       underUnsampledParent(sc) &&
-      // After that the call may be late, and a trace of its own (D-146): the tracer decides.
-      localRootNoted(trace.getSpan(active))?.ended !== true
+      // The call may be late, and a trace of its own (D-146): the tracer decides.
+      !isOver(trace.getSpan(active))
     ) {
       // No span; if the parent was dropped by maxSpansPerTrace, count this one too (D-78).
       noteSkippedSpan(active, SpanKind.INTERNAL, attributes);

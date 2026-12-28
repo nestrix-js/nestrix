@@ -52,7 +52,7 @@ import {
   ATTR_EXCEPTION_TYPE,
 } from "@opentelemetry/semantic-conventions";
 import { setActiveSpan } from "../context/active-span.js";
-import { type LocalRoot, localRootNoted } from "../local-root.js";
+import { isLate, isOver, type LocalRoot, type Noted } from "../local-root.js";
 import { hasIds } from "../trace-limit.js";
 import { copySpan } from "./queue-losses.js";
 
@@ -64,9 +64,6 @@ const LIMITS = {
 };
 
 const NOT_ENDED: HrTime = [0, 0];
-
-/** What starts this long after its trace's local root ended is a trace of its own (D-146). */
-const LATE_SECONDS = 10;
 
 const random = Buffer.allocUnsafeSlow(4096);
 let digits = "";
@@ -119,7 +116,7 @@ export interface TracerParts {
   readonly processors: readonly SpanProcessor[];
 }
 
-class RecordedSpan implements ApiSpan, ReadableSpan {
+class RecordedSpan implements ApiSpan, ReadableSpan, Noted {
   // Plain fields, not `#private` ones: a kept span is read through `Object.create(span)`
   // (tail-sampling.ts).
   name: string;
@@ -402,30 +399,21 @@ function timeOf(given: TimeInput | null | undefined): HrTime | undefined {
     : millisToHrTime(given);
 }
 
-/** Whether a span with this start time starts long after `root` ended. No clock while it runs. */
-function isLate(
-  root: LocalRoot | undefined,
-  startTime: TimeInput | null | undefined,
-): boolean {
-  if (root === undefined || !root.ended) return false;
-  const start = timeOf(startTime) ?? millisToHrTime(Date.now());
-  return hrTimeDuration(root.endTime, start)[0] >= LATE_SECONDS;
-}
-
-/** A span that records nothing. It still notes its local root, and when it ends if it is one. */
+/** A span that records nothing, except what tells late work: its local root, and that it ended. */
 function unrecorded(
   spanContext: SpanContext,
   localRoot: LocalRoot | undefined,
 ): ApiSpan {
-  const span = trace.wrapSpanContext(spanContext);
-  if (localRoot !== undefined) return Object.assign(span, { localRoot });
-  const own = { ended: false, endTime: NOT_ENDED };
-  span.end = (endTime) => {
-    if (own.ended) return;
-    own.ended = true;
-    own.endTime = timeOf(endTime) ?? millisToHrTime(Date.now());
-  };
-  return Object.assign(span, { localRoot: own });
+  const span = Object.assign(trace.wrapSpanContext(spanContext), {
+    ended: false,
+    endTime: NOT_ENDED,
+    end(endTime?: TimeInput): void {
+      if (span.ended) return;
+      span.ended = true;
+      span.endTime = timeOf(endTime) ?? millisToHrTime(Date.now());
+    },
+  });
+  return Object.assign(span, { localRoot: localRoot ?? span });
 }
 
 export class NestrixTracer implements Tracer {
@@ -458,12 +446,17 @@ export class NestrixTracer implements Tracer {
         trace.isSpanContextValid(active))
         ? active
         : undefined;
-    // A remote parent notes no local root: the span is the first of its trace here.
-    const localRoot = parent === undefined ? undefined : localRootNoted(above);
-    if (parent !== undefined && isLate(localRoot, options.startTime)) {
+    if (
+      parent !== undefined &&
+      isOver(above) &&
+      isLate(above, timeOf(options.startTime))
+    ) {
       const links = [...(options.links ?? []), { context: parent }];
       return this.startSpan(name, { ...options, root: true, links }, ctx);
     }
+    // A remote parent notes none: the span is the first of its trace here.
+    const localRoot =
+      parent === undefined ? undefined : (above as Partial<Noted>).localRoot;
     const traceId = parent === undefined ? randomHex(32) : parent.traceId;
     const kind = options.kind ?? SpanKind.INTERNAL;
     const { sampler, processors } = this.parts;

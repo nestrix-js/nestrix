@@ -22,7 +22,7 @@ import {
 } from "@opentelemetry/api";
 import { setActiveSpan } from "../context/active-span.js";
 import { diagnostics } from "../diagnostics.js";
-import { type LocalRoot, localRootNoted } from "../local-root.js";
+import type { Noted } from "../local-root.js";
 import {
   type HeldCall,
   holdTailCall,
@@ -278,9 +278,12 @@ export class LazySpan implements Span, HeldCall {
       .parentSpanContext;
   }
 
-  /** What the tracer reads from the parent of a new span (D-146). */
-  get localRoot(): LocalRoot | undefined {
-    return localRootNoted(this.#real());
+  /** With `ended`, what tells late work from the rest of the trace (D-146). */
+  get localRoot(): Noted["localRoot"] | undefined {
+    return (this.#real() as Partial<Noted>).localRoot;
+  }
+  get ended(): boolean | undefined {
+    return (this.#real() as Partial<Noted>).ended;
   }
 
   /** An SDK span's own field: a host's span processor may copy a parent's attributes to its children. */

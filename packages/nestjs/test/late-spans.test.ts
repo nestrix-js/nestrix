@@ -1,5 +1,8 @@
 // Global state: no host SDK; Nestrix owns the provider. Work that a timer starts long after its
-// trace's local root ended is a trace of its own (issue #155, D-146).
+// trace was over is a trace of its own (issue #155, D-146). `pg` is loaded with createRequire, as the
+// integration does, and answers without a server.
+import { tracingChannel } from "node:diagnostics_channel";
+import { createRequire } from "node:module";
 import {
   type Span as ApiSpan,
   context,
@@ -21,6 +24,8 @@ import {
 } from "vitest";
 import { installErrorTracking } from "../src/errors/exception.js";
 import { recordError } from "../src/errors/record-error.js";
+import { IOREDIS_CHANNELS } from "../src/integrations/channels.js";
+import { installIntegrations } from "../src/integrations/index.js";
 import { NestrixInstrument } from "../src/methods/instrument.js";
 import {
   configureMethods,
@@ -35,6 +40,19 @@ import {
   recordingDiagnostics,
   startReceiver,
 } from "./otel-helpers.js";
+import { resolved } from "./outbound-helpers.js";
+
+const pg = createRequire(import.meta.url)("pg");
+pg.Client.prototype.connect = (done: (error: null) => void) =>
+  setImmediate(done, null);
+pg.Client.prototype.query = (...args: unknown[]) => {
+  const result = { rows: [], rowCount: 0 };
+  const done = args.at(-1);
+  if (typeof done === "function") setImmediate(() => done(null, result));
+  else return Promise.resolve(result);
+};
+pg.Client.prototype.ref = () => {};
+pg.Client.prototype.unref = () => {};
 
 const HOUR = 3_600_000;
 const GRACE = 10_000;
@@ -57,8 +75,13 @@ class Lock {
   report(): void {
     recordError(new Error("degraded"));
   }
-  hold(until: Promise<void>, then: () => void): Promise<void> {
-    return until.then(then);
+  async hold(until: Promise<void>, then: () => void): Promise<void> {
+    then();
+    await until;
+    then();
+  }
+  query(pool: { query(text: string): Promise<unknown> }): Promise<unknown> {
+    return pool.query("SELECT 1");
   }
 }
 
@@ -211,30 +234,86 @@ it("keeps the links given, and leaves a span that starts in the past where it wa
   expect(parentOf(told)).toBe(idsOf(root));
 });
 
-it("a call that began while the root ran stays, though its span starts late; what it does then does not", async () => {
-  const lock = setup({}, 1);
-  let release = () => {};
-  const until = new Promise<void>((resolve) => {
-    release = resolve;
+describe.each([0, 1])("minDurationMs: %i", (minDurationMs) => {
+  it("a method nobody awaits keeps what it does in the trace while it runs, and a timer it left does not", async () => {
+    const lock = setup({}, minDurationMs);
+    let release = () => {};
+    const until = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let next: (() => Promise<void>) | undefined;
+    const root = tracer().startSpan("request");
+    const held = context.with(trace.setSpan(ROOT_CONTEXT, root), () => {
+      const running = lock.hold(until, () => {
+        if (next === undefined) next = every(() => lock.renew());
+        else lock.renew();
+      });
+      root.end();
+      return running;
+    });
+    pass(HOUR);
+    await next?.();
+    release();
+    await held;
+    await next?.();
+    const spans = await exported();
+    const hold = spans.find((s) => s.name === "Lock.hold");
+    const renewed = spans.filter((s) => s.name === "Lock.renew");
+    expect(hold?.traceId).toBe(idsOf(root).traceId);
+    // The timer's run while the method ran, the method's own call, and the timer's run after it.
+    expect(renewed.map((s) => s.parentSpanId)).toEqual([
+      hold?.spanId,
+      hold?.spanId,
+      undefined,
+    ]);
+    expect(renewed[2]?.links.map((l) => l.traceId)).toEqual([hold?.traceId]);
+    const queries = spans.filter((s) => s.name === "SELECT");
+    expect(queries.map((s) => s.parentSpanId)).toEqual(
+      renewed.map((s) => s.spanId),
+    );
   });
-  const root = tracer().startSpan("job");
-  const held = context.with(trace.setSpan(ROOT_CONTEXT, root), () => {
-    const done = lock.hold(until, () => lock.renew());
-    root.end();
-    return done;
-  });
-  pass(HOUR);
-  release();
-  await held;
-  const spans = await exported();
-  const [hold, own, select] = ["Lock.hold", "Lock.renew", "SELECT"].map((n) =>
-    spans.find((s) => s.name === n),
-  );
-  expect(hold?.traceId).toBe(idsOf(root).traceId);
-  expect(own?.links.map((l) => l.traceId)).toEqual([idsOf(root).traceId]);
-  expect(own?.parentSpanId).toBeUndefined();
-  expect(select?.parentSpanId).toBe(own?.spanId);
 });
+
+it.each([false, true])(
+  "a query or a command right in a late timer is outside any trace (rootSpans: %s)",
+  async (rootSpans) => {
+    const lock = setup();
+    onTestFinished(
+      installIntegrations(
+        resolved({
+          integrations: { pg: { rootSpans }, ioredis: { rootSpans } },
+        }),
+        diagnostics,
+      ),
+    );
+    const pool = new pg.Pool({ host: "db", database: "d", user: "u", max: 1 });
+    const { job, next } = tracer().startActiveSpan("job", (span) => {
+      const started = every(async () => {
+        await pool.query("SELECT 1");
+        await tracingChannel(IOREDIS_CHANNELS.command).tracePromise(
+          async () => {},
+          { command: "get", args: ["k"] },
+        );
+        await lock.query(pool);
+      });
+      span.end();
+      return { job: idsOf(span), next: started };
+    });
+    await next();
+    pass(GRACE + 1);
+    await next();
+    const spans = await exported();
+    const children = (id: string | undefined) =>
+      spans.filter((s) => s.parentSpanId === id).map((s) => s.name);
+    expect(children(job.spanId)).toEqual(["SELECT", "GET", "Lock.query"]);
+    const late = spans.filter((s) => s.links[0]?.traceId === job.traceId);
+    expect(late.map((s) => s.name)).toEqual(
+      rootSpans ? ["SELECT", "GET", "Lock.query"] : ["Lock.query"],
+    );
+    expect(children(late.at(-1)?.spanId)).toEqual(["SELECT"]);
+    expect(spans).toHaveLength(1 + 4 + late.length + 1);
+  },
+);
 
 it("tail sampling decides anew for each late run, whatever became of the trace", async () => {
   const lock = setup({ sampleRate: 0 });
@@ -305,12 +384,13 @@ it("late work of a span left out by maxSpansPerTrace is recorded", () => {
   for (let i = 1; i < 100; i++) tracer().startSpan("row", {}, ctx).end();
   const left = tracer().startSpan("left out", {}, ctx);
   expect(left.isRecording()).toBe(false);
-  left.end();
   const under = trace.setSpan(ROOT_CONTEXT, left);
   pass(HOUR);
   expect(tracer().startSpan("renew", {}, under).isRecording()).toBe(false);
   root.end(Date.now());
   pass(HOUR);
+  expect(tracer().startSpan("renew", {}, under).isRecording()).toBe(false);
+  left.end();
   const late = tracer().startSpan("renew", {}, under);
   expect(late.isRecording()).toBe(true);
   expect(linksOf(late)).toEqual([idsOf(left)]);

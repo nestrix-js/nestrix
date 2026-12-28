@@ -16,7 +16,7 @@ One server span per request, named `METHOD /route/template` (or just `METHOD` wh
 
 Server spans carry no `client.address`: the caller's IP is personal data.
 
-**Timers, and work that goes on after the end.** What a request or a job starts within 10 seconds of its end, such as an audit row written after the response, is still in its trace. What starts later, such as the runs of a `setInterval()` that nobody cleared, gets a trace of its own each time, linked to the span it came from. Run long work that nobody awaits in `withSpan(name, fn, { root: true })` to keep it in one trace. When your app owns the OpenTelemetry SDK, such work stays in the trace it came from.
+**Timers, and work that goes on after the end.** A request or a job keeps in its trace what it leaves behind: an audit row written right after the response, or a method that nobody awaits, for as long as it runs. A timer that nobody cleared does not add to the trace for ever: 10 seconds after the end, each of its runs gets a trace of its own, linked to the span it came from. A query or a Redis command made right in its callback then gets no span, as outside any trace. When your app owns the OpenTelemetry SDK, all of it stays in the trace it came from. More in the [package reference](https://github.com/nestrix-js/nestrix/blob/main/packages/nestjs/REFERENCE.md#what-is-traced).
 
 ## Level 2: method spans
 

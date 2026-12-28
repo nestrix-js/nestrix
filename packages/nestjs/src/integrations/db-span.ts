@@ -23,6 +23,7 @@ import {
   ATTR_SERVER_ADDRESS,
   ATTR_SERVER_PORT,
 } from "@opentelemetry/semantic-conventions";
+import { isLate, isOver } from "../local-root.js";
 import { LazySpan } from "../methods/lazy-span.js";
 import {
   recordClientError,
@@ -53,11 +54,15 @@ export function isSuppressed(ctx: Context): boolean {
   return ctx.getValue(SUPPRESS_TRACING_KEY) === true;
 }
 
-/** `true` when `ctx` has an active span with a valid span context. */
+/**
+ * `true` when `ctx` has an active span with a valid span context. A query that is late (D-146), such
+ * as a heartbeat's long after the request that started its timer, counts as one outside any trace.
+ */
 export function hasActiveSpan(ctx: Context): boolean {
   const span = trace.getSpan(ctx);
   // Inside a trace; asking for its context would start it (D-120).
   if (span instanceof LazySpan && span.pending) return true;
+  if (isOver(span) && isLate(span)) return false;
   return hasIds(span?.spanContext());
 }
 
