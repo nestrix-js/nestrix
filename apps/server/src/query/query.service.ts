@@ -217,8 +217,16 @@ class Params {
   };
 }
 
-/** The traces a filtered list looks through before it reads all of them. */
-const NEWEST_TRACES = 20_000;
+/** A filtered list looks through the traces in steps (D-148): the first this large, the next twice, ... */
+const SEARCH_STEP = 20_000;
+/** ... and none begins after this long: it answers with what it found. */
+const SEARCH_MS = 1_000;
+
+/** The columns of {@link SummaryRow}. */
+const SUMMARY_COLUMNS = `trace_id, seq::text AS seq, root_span_id, name, http_method,
+                           http_route, http_status, is_error, start_ns::text AS start_ns,
+                           duration_ns::text AS duration_ns, span_count, trace_type, has_job,
+                           ${TRACE_HAS_ERRORS_SQL} AS has_errors, release, user_id`;
 
 const T_CURSOR = /^t([0-9a-z]{1,13})$/;
 const E_CURSOR =
@@ -614,51 +622,21 @@ export class QueryService {
     const where = this.traceWhere(v, params);
     let reset = false;
     let cursorCondition: string | undefined;
-    let before: string | undefined;
+    let before: number | undefined;
     if (v.before !== undefined) {
       const seq = decodeTraceCursor(String(v.before));
       if (seq === undefined) reset = true;
       else {
-        before = `${params.add(seq)}::bigint`;
-        cursorCondition = `seq < ${before}`;
+        before = seq;
+        cursorCondition = `seq < ${params.add(seq)}`;
       }
     } else if (v.after !== undefined) {
       const seq = decodeTraceCursor(String(v.after));
       if (seq === undefined) reset = true;
       else cursorCondition = `seq > ${params.add(seq)}`;
     }
-    const conditions = cursorCondition ? [...where, cursorCondition] : where;
-    // The page and the head in one statement, so one snapshot (audit): a trace committed while
-    // the list is read is either on the page or after the head, never covered by the head alone.
-    // `seq` is taken under `TRACES_LOCK` and committed in order, so a snapshot has no gap below
-    // its newest `seq`. The one-row `head` side keeps the head when the page is empty.
-    const size = params.add(limit + 1);
-    const read = (conditions: string[], order: string) =>
-      this.rows<
-        SummaryRow & { head_seq: string | null; trace_id: string | null }
-      >(
-        `WITH head AS (SELECT max(seq) AS head_seq FROM traces),
-                  page AS (
-                    SELECT trace_id, seq AS order_seq, seq::text AS seq, root_span_id, name, http_method,
-                           http_route, http_status, is_error, start_ns::text AS start_ns,
-                           duration_ns::text AS duration_ns, span_count, trace_type, has_job,
-                           ${TRACE_HAS_ERRORS_SQL} AS has_errors, release, user_id
-                      FROM traces
-                     ${conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : ""}
-                     ORDER BY ${order} DESC
-                     LIMIT ${size})
-                  SELECT h.head_seq::text AS head_seq, p.*
-                    FROM head h LEFT JOIN page p ON true
-                   ORDER BY p.order_seq DESC`,
-        params.values,
-      );
-    // Not "seq": that is the text of the output column, another order and no index.
-    const bySeq = "traces.seq";
-    let joined: Awaited<ReturnType<typeof read>> = [];
-    // Traces that match a filter can be few, and reading every trace in the order of that index
-    // takes ten times as long as reading the table. So the newest are read first, and all of them,
-    // without the index (`+ 0`), only when those do not fill the page. These have an index in this
-    // order of their own.
+    // These have an index in the list's order of their own. Traces that match another filter, or
+    // two, can be few among very many.
     const indexed =
       where.length === 1 &&
       (v.service !== undefined ||
@@ -666,16 +644,30 @@ export class QueryService {
         v.type === "job" ||
         v.hasErrors === "true" ||
         v.status === "error");
-    const searched = where.length > 0 && !indexed && v.after === undefined;
-    if (searched) {
-      const newest = `seq > ${before ?? "(SELECT head_seq FROM head)"} - ${NEWEST_TRACES}`;
-      joined = await read([...conditions, newest], bySeq);
+    if (where.length > 0 && !indexed && (v.after === undefined || reset)) {
+      return { ...(await this.searchTraces(v, before)), reset };
     }
-    if (joined.length <= limit) {
-      joined = await read(conditions, searched ? `${bySeq} + 0` : bySeq);
-    }
+    const conditions = cursorCondition ? [...where, cursorCondition] : where;
+    // The page and the head in one statement, so one snapshot (audit): a trace committed while
+    // the list is read is either on the page or after the head, never covered by the head alone.
+    // `seq` is taken under `TRACES_LOCK` and committed in order, so a snapshot has no gap below
+    // its newest `seq`. The one-row `head` side keeps the head when the page is empty.
+    const joined = await this.rows<
+      SummaryRow & { head_seq: string | null; trace_id: string | null }
+    >(
+      `WITH head AS (SELECT max(seq) AS head_seq FROM traces),
+                  page AS (
+                    SELECT traces.seq AS order_seq, ${SUMMARY_COLUMNS}
+                      FROM traces
+                     ${conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : ""}
+                     ORDER BY traces.seq DESC
+                     LIMIT ${params.add(limit + 1)})
+                  SELECT h.head_seq::text AS head_seq, p.*
+                    FROM head h LEFT JOIN page p ON true
+                   ORDER BY p.order_seq DESC`,
+      params.values,
+    );
     const rows = joined.filter((r) => r.trace_id !== null) as SummaryRow[];
-    const head = [{ seq: joined[0]?.head_seq ?? null }];
     // More newer items than one page: the poller cannot catch up without a gap.
     if (
       v.after !== undefined &&
@@ -687,13 +679,91 @@ export class QueryService {
     const page = rows.slice(0, limit);
     const last = page[page.length - 1];
     const more = rows.length > limit;
-    const headSeq = head[0]?.seq;
+    const headSeq = joined[0]?.head_seq;
     return {
       items: await this.withTimeByKind(page),
       head: headSeq == null ? null : traceCursor(headSeq),
       older: more && last ? traceCursor(last.seq) : null,
       reset,
     };
+  }
+
+  /**
+   * The newest traces before `before` that match the filters of `v`, looked for from the newest to
+   * the oldest in steps (D-148). When that takes long the page is what was found so far, with
+   * `searchedToUnixMs`, and `older` goes on from there.
+   */
+  private async searchTraces(
+    v: Values,
+    before: number | undefined,
+  ): Promise<Omit<TraceListResponse, "reset">> {
+    const limit = v.limit as number;
+    const params = new Params();
+    const where = this.traceWhere(v, params).join(" AND ");
+    const [from, to, size] = [1, 2, 3].map(
+      (n) => `$${params.values.length + n}`,
+    );
+    const rows: SummaryRow[] = [];
+    let head: string;
+    let end: number;
+    /** The start of the oldest trace looked at; absent when the search is over. */
+    let searchedTo: number | undefined;
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      // Read first: `seq` is committed in order, so the steps see every trace up to the head, and
+      // one stored later is after it.
+      const ends = await client.query<{ head: string | null; tail: string }>(
+        "SELECT max(seq)::text AS head, min(seq)::text AS tail FROM traces",
+      );
+      if (ends.rows[0]?.head == null)
+        return { items: [], head: null, older: null };
+      head = ends.rows[0].head;
+      end = Math.min(before ?? Number.MAX_VALUE, Number(head) + 1);
+      const tail = Number(ends.rows[0].tail);
+      const until = performance.now() + SEARCH_MS;
+      for (
+        let step = SEARCH_STEP;
+        rows.length <= limit &&
+        end > tail &&
+        // The first one always, so whoever asks on gets to the end.
+        (step === SEARCH_STEP || performance.now() < until);
+        step *= 2
+      ) {
+        const found = await client.query<SummaryRow>(
+          `SELECT ${SUMMARY_COLUMNS} FROM traces
+            WHERE ${where} AND seq >= ${from} AND seq < ${to}
+            ORDER BY traces.seq DESC LIMIT ${size}`,
+          [...params.values, end - step, end, limit + 1 - rows.length],
+        );
+        rows.push(...found.rows);
+        end -= step;
+        // The first step stops at a full page. In the others few traces match: a bitmap scan reads
+        // ahead and can use the indexes of two filters, but PostgreSQL walks the one of the order.
+        if (step === SEARCH_STEP)
+          await client.query("SET LOCAL enable_indexscan = off");
+      }
+      if (rows.length <= limit && end > tail) {
+        await client.query("SET LOCAL enable_indexscan = on");
+        const oldest = await client.query<{ ms: number }>(
+          `SELECT extract(epoch FROM start_time)::float8 * 1000 AS ms FROM traces
+            WHERE seq >= $1 ORDER BY seq LIMIT 1`,
+          [end],
+        );
+        searchedTo = Math.floor(oldest.rows[0]?.ms ?? 0);
+      }
+    } finally {
+      await client.query("ROLLBACK").catch(() => {});
+      client.release();
+    }
+    const page = {
+      items: await this.withTimeByKind(rows.slice(0, limit)),
+      head: traceCursor(head),
+    };
+    if (searchedTo !== undefined)
+      return { ...page, older: traceCursor(end), searchedToUnixMs: searchedTo };
+    const last = rows.length > limit ? rows[limit - 1] : undefined;
+    return { ...page, older: last ? traceCursor(last.seq) : null };
   }
 
   /**

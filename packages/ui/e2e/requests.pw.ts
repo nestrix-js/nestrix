@@ -74,6 +74,30 @@ test("empty store and empty filter result have their own messages", async ({
   ).toBeVisible();
 });
 
+test("a search that stopped before the page was full says so and goes on", async ({
+  page,
+}) => {
+  mock.searchStep = 50;
+  // Two of the 120 requests match, and neither is among the newest 50.
+  for (const item of mock.items)
+    if (item.seq === 60 || item.seq === 5) item.name = "rare";
+  await page.goto(`${url()}?search=rare`);
+  await expect(
+    page.getByText("No requests match these filters so far."),
+  ).toBeVisible();
+  await expect(page.getByText(/^Looked back to \d{4}-/)).toBeVisible();
+  const older = page.getByRole("button", { name: "Load older" });
+  await older.click();
+  await expect(requestRows(page)).toHaveCount(1);
+  await expect(page.getByText(/^Looked back to \d{4}-/)).toBeVisible();
+  await older.click();
+  await expect(requestRows(page)).toHaveCount(2);
+  await expect(
+    page.getByText("That is everything the store holds."),
+  ).toBeVisible();
+  await expect(page.getByText(/^Looked back to/)).toHaveCount(0);
+});
+
 test("a failed first load shows an error and can be retried", async ({
   page,
 }) => {

@@ -79,6 +79,8 @@ export interface CursorListResult<T extends CursorItem> {
   status: "loading" | "error" | "ready";
   error: Error | null;
   hasOlder: boolean;
+  /** Up to where the server looked, when few items match and it stopped before the page was full. */
+  searchedToUnixMs: number | undefined;
   loadOlder: () => Promise<void>;
   loadingOlder: boolean;
   olderError: Error | null;
@@ -169,6 +171,7 @@ export function useCursorList<T extends CursorItem>(
     status: list.loaded ? "ready" : query.isError ? "error" : "loading",
     error: query.error,
     hasOlder: list.older !== null,
+    searchedToUnixMs: list.searchedToUnixMs,
     loadOlder,
     loadingOlder: snapshot.loadingOlder,
     olderError: snapshot.olderError,

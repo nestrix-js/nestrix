@@ -42,6 +42,15 @@ describe("cursor list", () => {
     expect(s).toMatchObject({ head: "c.5", older: "c.3", loaded: true });
   });
 
+  it("keeps up to where the server looked until a page says otherwise", () => {
+    const first = applyInitial(page([], { older: "c.9", searchedToUnixMs: 5 }));
+    expect(first.searchedToUnixMs).toBe(5);
+    expect(applyHead(first, page([12])).searchedToUnixMs).toBe(5);
+    const next = applyOlder(first, page([8], { older: null }));
+    expect(next.searchedToUnixMs).toBeUndefined();
+    expect(next.older).toBeNull();
+  });
+
   it("a poll puts newer items in front and moves the head", () => {
     const s = applyHead(applyInitial(page([5, 4, 3])), page([7, 6]));
     expect(cursors(s)).toEqual(["c.7", "c.6", "c.5", "c.4", "c.3"]);

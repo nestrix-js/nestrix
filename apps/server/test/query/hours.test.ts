@@ -458,6 +458,9 @@ describe.skipIf(noDatabase)(`hours ${skipReason}`, () => {
 
   it("are dropped with their minutes", async () => {
     await addCalls(db.pool, oldest(2) + HOUR);
+    // Counters that go on over the midnight between a dropped day and the first one kept.
+    for (let i = 0; i < 60; i++)
+      await addPoint(db.pool, oldest(1) + (i % 6) * MIN - 3 * MIN);
     await addUpAll();
     // One more in an hour that is dropped before it is added up.
     await addCalls(db.pool, oldest(2) + HOUR);
@@ -470,7 +473,9 @@ describe.skipIf(noDatabase)(`hours ${skipReason}`, () => {
       );
       expect(rows[0]?.first.getTime(), table).toBeGreaterThanOrEqual(oldest(1));
     }
-    await compare({ fromMs: NOW - 3 * DAY, toMs: NOW, scope: {} });
+    // The first hour kept still has what a counter gained over that midnight; its minutes do not.
+    // So from the second point of the widest step on.
+    await compare({ fromMs: oldest(1) + 2 * HOUR, toMs: NOW, scope: {} });
     expect(errors).toEqual([]);
   });
 

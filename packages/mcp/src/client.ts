@@ -51,8 +51,25 @@ export class NestrixClient {
   meta(): Promise<MetaResponse> {
     return this.#get("api/v1/meta", {});
   }
-  traces(params: Record<string, QueryValue>): Promise<TraceListResponse> {
-    return this.#get("api/v1/traces", params);
+  /** Asks on when the server stopped before the page was full (`searchedToUnixMs`). */
+  async traces(
+    params: Record<string, QueryValue> & { limit: number },
+  ): Promise<TraceListResponse> {
+    let page: TraceListResponse = await this.#get("api/v1/traces", params);
+    const items = [...page.items];
+    while (
+      page.searchedToUnixMs !== undefined &&
+      page.older !== null &&
+      items.length < params.limit
+    ) {
+      page = await this.#get("api/v1/traces", {
+        ...params,
+        limit: params.limit - items.length,
+        before: page.older,
+      });
+      items.push(...page.items);
+    }
+    return { ...page, items };
   }
   trace(id: string): Promise<TraceResponse> {
     return this.#get("api/v1/trace", { id });

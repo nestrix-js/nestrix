@@ -25,6 +25,7 @@ import {
   getTraces,
   type QueryParams,
 } from "@/lib/api";
+import { formatClockTime } from "@/lib/clock-time";
 import { pollInterval, usePaused } from "@/lib/live";
 import {
   attributeParams,
@@ -174,6 +175,24 @@ export function RequestsPage() {
   });
 
   const filtered = isFiltered(filters);
+  const older = (
+    <>
+      {list.olderError && (
+        <p role="alert" className="text-sm text-destructive-text">
+          Could not load older requests: {list.olderError.message}
+        </p>
+      )}
+      {list.hasOlder && (
+        <Button
+          variant="outline"
+          disabled={list.loadingOlder}
+          onClick={() => void list.loadOlder()}
+        >
+          {list.loadingOlder ? "Loading" : "Load older"}
+        </Button>
+      )}
+    </>
+  );
   const failedOnly = filters.hasErrors === "true";
   const panel = (
     <div
@@ -421,7 +440,14 @@ export function RequestsPage() {
       )}
       {list.status === "ready" &&
         list.items.length === 0 &&
-        (filtered ? (
+        (list.searchedToUnixMs !== undefined ? (
+          <EmptyState
+            title="No requests match these filters so far."
+            action={older}
+          >
+            Looked back to {formatClockTime(list.searchedToUnixMs)}.
+          </EmptyState>
+        ) : filtered ? (
           <EmptyState title="No requests match these filters.">
             Widen the time range or reset the filters.
           </EmptyState>
@@ -460,20 +486,13 @@ export function RequestsPage() {
           }
           footer={
             <div className="flex flex-col items-center gap-2">
-              {list.olderError && (
-                <p role="alert" className="text-sm text-destructive-text">
-                  Could not load older requests: {list.olderError.message}
+              {list.searchedToUnixMs !== undefined && (
+                <p className="text-xs text-muted-foreground">
+                  Looked back to {formatClockTime(list.searchedToUnixMs)}.
                 </p>
               )}
-              {list.hasOlder ? (
-                <Button
-                  variant="outline"
-                  disabled={list.loadingOlder}
-                  onClick={() => void list.loadOlder()}
-                >
-                  {list.loadingOlder ? "Loading" : "Load older"}
-                </Button>
-              ) : (
+              {older}
+              {!list.hasOlder && (
                 <p className="text-xs text-muted-foreground">
                   That is everything the store holds.
                 </p>

@@ -223,6 +223,12 @@ export type TraceType = "http" | "job" | "scheduled" | "other";
 /** `GET api/v1/traces` */
 export interface TraceListResponse extends PagedResponse {
   items: TraceSummary[];
+  /**
+   * Set by the standalone server when it stopped before the page was full, because few traces match
+   * the filters (D-148): the ones since this time were looked at. Go on with `before=<older>`; the
+   * page can be empty.
+   */
+  searchedToUnixMs?: number;
 }
 
 /** `GET api/v1/trace?id=` */
