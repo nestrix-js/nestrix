@@ -499,6 +499,8 @@ describe.skipIf(noDatabase)(`span rollups ${skipReason}`, () => {
 
   it("says so on the pages while a window is not filled", async () => {
     const server = await startQueryServer(db.url);
+    // Some spans start later than now: with the clock running, the next minute's came in between.
+    vi.useFakeTimers({ toFake: ["Date"], now: NOW + 5 * MIN });
     try {
       const pages = async () => {
         const [map, dependencies, classes, overview] = await Promise.all([
@@ -541,6 +543,7 @@ describe.skipIf(noDatabase)(`span rollups ${skipReason}`, () => {
       expect(again.map.truncated).toBeUndefined();
       expect(again.overview.status).toEqual(full.overview.status);
     } finally {
+      vi.useRealTimers();
       await server.close();
     }
   });
