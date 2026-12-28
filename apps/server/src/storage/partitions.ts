@@ -33,6 +33,8 @@ export const PARTITIONED_TABLES = [
   "class_own_minutes",
   "call_minutes",
   "trace_minutes",
+  // D-138: copied from the stored spans (`span-rollups.ts`).
+  "error_occurrences",
 ] as const;
 export type PartitionedTable = (typeof PARTITIONED_TABLES)[number];
 

@@ -87,3 +87,47 @@ export function occurrenceSql(s: string, from?: string): string {
  */
 export const TRACE_HAS_ERRORS_SQL =
   "(coalesce(has_errors, error_count > 0) OR is_error)";
+
+/**
+ * The first `limit` error spans (`spans s`, then `rest`) in `order`, with their traces' roots. The
+ * traces are looked up once the page is known: joined first, every stored trace was read and
+ * hashed for it. The stack traces stay in the database: nothing that reads occurrences uses them.
+ */
+export function occurrencesSql(
+  rest: string,
+  order: string,
+  limit: number | "ALL",
+): string {
+  return `WITH page AS MATERIALIZED (
+         SELECT s.trace_id, s.span_id, s.name, s.kind, s.status_message, s.events, s.start_ns, s.end_ns,
+                s.start_time, s.http_route, s.http_method, s.http_status, s.service_name, s.environment, s.ingest_seq
+           FROM spans s ${rest}
+          ORDER BY ${order} LIMIT ${limit}
+       )
+       SELECT s.trace_id, s.span_id, s.name, s.kind, s.status_message,
+              (SELECT coalesce(jsonb_agg(e #- '{attributes,exception.stacktrace}' ORDER BY i), '[]')
+                 FROM jsonb_array_elements(s.events) WITH ORDINALITY AS x (e, i)) AS events,
+              s.start_ns::text AS start_ns, s.end_ns::text AS end_ns, s.start_time::text AS start_text,
+              s.http_route, s.http_method, s.http_status, s.service_name, s.environment,
+              s.ingest_seq::text AS ingest_seq,
+              t.http_route AS root_route, t.http_method AS root_method, t.http_status AS root_status,
+              t.release AS root_release
+         FROM page s
+         LEFT JOIN (SELECT trace_id, http_route, http_method, http_status, release FROM traces
+                     WHERE trace_id = ANY (ARRAY(SELECT DISTINCT trace_id FROM page))) t ON t.trace_id = s.trace_id
+        ORDER BY ${order}`;
+}
+
+/** {@link occurrencesSql} from `error_occurrences` (alias `s`; D-138), which has all of it. */
+export function storedOccurrencesSql(
+  rest: string,
+  order: string,
+  limit: number,
+): string {
+  return `SELECT s.trace_id, s.span_id, s.name, s.kind, s.status_message, s.events,
+              s.start_ns::text AS start_ns, s.end_ns::text AS end_ns, s.start_time::text AS start_text,
+              s.http_route, s.http_method, s.http_status, s.service_name, s.environment,
+              s.root_route, s.root_method, s.root_status, s.root_release
+         FROM error_occurrences s ${rest}
+        ORDER BY ${order} LIMIT ${limit}`;
+}

@@ -6,11 +6,17 @@ import type {
   AppMapResponse,
   ClassStatsResponse,
   DependenciesResponse,
+  ErrorGroupsResponse,
   OverviewResponse,
 } from "@nestrix-js/protocol";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { IngestBatch, IngestSpan } from "../../src/ingest/model.js";
+import {
+  occurrenceSql,
+  occurrencesSql,
+  storedOccurrencesSql,
+} from "../../src/query/error-sql.js";
 import { runMigrations } from "../../src/storage/migrate.js";
 import { PartitionManager } from "../../src/storage/partitions.js";
 import {
@@ -92,7 +98,23 @@ function trace(): Sent[] {
   ]);
   const add = (service: string, init: Partial<SpanInit>) => {
     const s = span({ traceId, startMs: 0, durationMs: rnd() * 40, ...init });
-    if (rnd() < 0.15) s.status = { code: "error" };
+    if (rnd() < 0.15) {
+      s.status = { code: "error" };
+      // Few messages, so that a parent and its child often failed with the same exception.
+      if (rnd() < 0.8)
+        s.events = [
+          {
+            name: "exception",
+            timeUnixNano: s.endTimeUnixNano,
+            attributes: {
+              "exception.type": "Error",
+              "exception.message": pick(["no stock", "no route"]),
+              "exception.stacktrace": "Error: at a.ts:1",
+              ...(rnd() < 0.3 && { "nestrix.exception.propagated": true }),
+            },
+          },
+        ];
+    }
     out.push({
       service,
       resource: { ...environment, "service.version": `${service}-${int(2)}` },
@@ -218,9 +240,25 @@ describe.skipIf(noDatabase)(`span rollups ${skipReason}`, () => {
       await rolledUpAnswers(db.pool, FROM, TO),
       slowest,
     );
+  /** `error_occurrences` has the rows a read of the spans gives (D-138). */
+  const compareErrors = async () => {
+    const order = "s.start_time, s.trace_id, s.span_id";
+    const { rows: raw } = await db.pool.query(
+      occurrencesSql(`WHERE ${occurrenceSql("s")}`, order, "ALL"),
+    );
+    const { rows: stored } = await db.pool.query(
+      storedOccurrencesSql("", order, 1e6),
+    );
+    expect(stored.length).toBeGreaterThan(50);
+    expect(stored).toEqual(raw.map(({ ingest_seq: _, ...row }) => row));
+  };
   /** Runs from the oldest state until everything is in. */
   const fill = async (r: SpanRollups) => {
-    for (let i = 0; (await r.fresh()) !== 0; i++) {
+    for (
+      let i = 0;
+      (await r.fresh()) !== 0 || (await r.freshErrors()) !== 0;
+      i++
+    ) {
       if (i > 50) throw new Error(`not filled: ${errors.join(", ")}`);
       await r.start();
       await r.stop();
@@ -242,11 +280,12 @@ describe.skipIf(noDatabase)(`span rollups ${skipReason}`, () => {
 
   it(`equals the raw read after late spans, repeats, two instances and a crash (seed ${SEED})`, async () => {
     await fill(rollups());
+    const both = (r: SpanRollups) => Promise.all([r.fresh(), r.freshErrors()]);
     const dying = new pg.Pool({ connectionString: db.url });
     dying.on("connect", (client) => {
       const query = client.query.bind(client) as (...a: unknown[]) => unknown;
       client.query = ((...a: unknown[]) => {
-        if (String(a[0]).startsWith("UPDATE rollup_state"))
+        if (/^(UPDATE rollup_state|INSERT INTO error_occ)/.test(String(a[0])))
           throw new Error("crash");
         return query(...a);
       }) as typeof client.query;
@@ -254,15 +293,16 @@ describe.skipIf(noDatabase)(`span rollups ${skipReason}`, () => {
     for (const b of batchesOf(Array.from({ length: 150 }, trace))) {
       await sink.write(b);
       const what = int(6);
-      if (what === 0) await rollups().fresh();
-      if (what === 1) await Promise.all([rollups().fresh(), rollups().fresh()]);
-      if (what === 2) await rollups(dying).fresh();
+      if (what === 0) await both(rollups());
+      if (what === 1) await Promise.all([both(rollups()), both(rollups())]);
+      if (what === 2) await both(rollups(dying));
     }
     expect(errors.map(String).filter((e) => e !== "Error: crash")).toEqual([]);
     expect(errors.length).toBeGreaterThan(0);
     await dying.end();
     await fill(rollups());
     expect(await compare(false)).toEqual([]);
+    await compareErrors();
   });
 
   it("fills from what was stored before it, while spans still come in", async () => {
@@ -272,6 +312,10 @@ describe.skipIf(noDatabase)(`span rollups ${skipReason}`, () => {
     await db.pool.query(
       "TRUNCATE rollup_state, rollup_queue, kind_minutes, class_own_minutes, call_minutes, trace_minutes",
     );
+    await db.pool.query("TRUNCATE error_occurrences, error_occurrence_queue");
+    await db.pool.query(
+      "UPDATE error_occurrence_state SET complete_from = 'infinity'",
+    );
     await Promise.all([
       fill(rollups()),
       (async () => {
@@ -280,10 +324,38 @@ describe.skipIf(noDatabase)(`span rollups ${skipReason}`, () => {
     ]);
     await fill(rollups());
     expect(await compare(false)).toEqual([]);
+    await compareErrors();
     const { rows } = await db.pool.query(
-      "SELECT count(*)::int AS n FROM rollup_queue",
+      "SELECT (SELECT count(*) FROM rollup_queue)::int AS n, (SELECT count(*) FROM error_occurrence_queue)::int AS e",
     );
-    expect(rows[0]).toEqual({ n: 0 });
+    expect(rows[0]).toEqual({ n: 0, e: 0 });
+  });
+
+  it("answers the error groups the same before and after the copy", async () => {
+    const server = await startQueryServer(db.url);
+    try {
+      const groups = async () => {
+        const { groups } = await server.json<ErrorGroupsResponse>(
+          "/api/v1/errors/groups?windowMinutes=60",
+        );
+        // `series` moves with the clock.
+        return groups.map(({ series: _, ...group }) => group);
+      };
+      await fill(rollups());
+      const stored = await groups();
+      expect(stored.length).toBeGreaterThan(1);
+      await server.app.get(SpanRollups).stop();
+      await db.pool.query("TRUNCATE error_occurrences");
+      expect(await groups()).toEqual([]);
+      await db.pool.query(
+        "UPDATE error_occurrence_state SET complete_from = 'infinity'",
+      );
+      expect(await groups()).toEqual(stored);
+      await fill(rollups());
+      expect(await groups()).toEqual(stored);
+    } finally {
+      await server.close();
+    }
   });
 
   it("says so on the pages while a window is not filled", async () => {

@@ -84,7 +84,12 @@ import {
   INSIGHTS_MS,
   type ReleaseCount,
 } from "./error-insights.js";
-import { occurrenceSql, TRACE_HAS_ERRORS_SQL } from "./error-sql.js";
+import {
+  occurrenceSql,
+  occurrencesSql,
+  storedOccurrencesSql,
+  TRACE_HAS_ERRORS_SQL,
+} from "./error-sql.js";
 import { type FactsRow, factsOfRow, factsSql } from "./kind-sql.js";
 import { QUERY_OPTIONS, type ResolvedQueryOptions } from "./options.js";
 import { type KindRow, timeByKindOf } from "./overview-compute.js";
@@ -999,10 +1004,15 @@ export class QueryService {
       legacySeqUpTo?: string;
     } = {},
   ): Promise<ErrorOccurrence[]> {
+    // D-138: from the table of occurrences, once it goes back that far. The sync's read is by
+    // `ingest_seq`, which only the spans have.
+    const stored =
+      options.legacySeqUpTo === undefined &&
+      (await this.rollups.freshErrors()) <= from.getTime();
     const params = new Params();
     const fromParam = params.add(from);
     const where = [
-      occurrenceSql("s", fromParam),
+      ...(stored ? [] : [occurrenceSql("s", fromParam)]),
       `s.start_time >= ${fromParam}`,
     ];
     if (options.legacySeqUpTo !== undefined) {
@@ -1031,7 +1041,7 @@ export class QueryService {
     }
     const dir = options.ascending === true ? "ASC" : "DESC";
     const rows = await this.rows<OccurrenceRow>(
-      occurrencesSql(
+      (stored ? storedOccurrencesSql : occurrencesSql)(
         `${options.attributes === undefined ? "" : "JOIN traces t ON t.trace_id = s.trace_id"}
           WHERE ${where.join(" AND ")}`,
         `s.start_time ${dir}, s.trace_id ${dir}, s.span_id ${dir}`,
@@ -2042,32 +2052,6 @@ type OccurrenceRow = ErrorRow & {
   root_release: string | null;
   start_text: string;
 };
-
-/**
- * The first `limit` error spans (`spans s`, then `rest`) in `order`, with their traces' roots. The
- * traces are looked up once the page is known: joined first, every stored trace was read and
- * hashed for it. The stack traces stay in the database: nothing that reads occurrences uses them.
- */
-function occurrencesSql(rest: string, order: string, limit: number): string {
-  return `WITH page AS MATERIALIZED (
-         SELECT s.trace_id, s.span_id, s.name, s.kind, s.status_message, s.events, s.start_ns, s.end_ns,
-                s.start_time, s.http_route, s.http_method, s.http_status, s.service_name, s.environment, s.ingest_seq
-           FROM spans s ${rest}
-          ORDER BY ${order} LIMIT ${limit}
-       )
-       SELECT s.trace_id, s.span_id, s.name, s.kind, s.status_message,
-              (SELECT coalesce(jsonb_agg(e #- '{attributes,exception.stacktrace}' ORDER BY i), '[]')
-                 FROM jsonb_array_elements(s.events) WITH ORDINALITY AS x (e, i)) AS events,
-              s.start_ns::text AS start_ns, s.end_ns::text AS end_ns, s.start_time::text AS start_text,
-              s.http_route, s.http_method, s.http_status, s.service_name, s.environment,
-              s.ingest_seq::text AS ingest_seq,
-              t.http_route AS root_route, t.http_method AS root_method, t.http_status AS root_status,
-              t.release AS root_release
-         FROM page s
-         LEFT JOIN (SELECT trace_id, http_route, http_method, http_status, release FROM traces
-                     WHERE trace_id = ANY (ARRAY(SELECT DISTINCT trace_id FROM page))) t ON t.trace_id = s.trace_id
-        ORDER BY ${order}`;
-}
 
 function occurrenceOf(r: OccurrenceRow): ErrorOccurrence {
   const hasRoot =

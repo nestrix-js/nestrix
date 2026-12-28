@@ -22,10 +22,21 @@
  *
  * A step runs every few seconds, and before a page is read ({@link SpanRollups.fresh}), so a page
  * shows what was just stored.
+ *
+ * `error_occurrences` (D-138, migration 0029) is kept here too, in steps of its own: the error
+ * occurrences with what the lists show of them, one narrow row each. A trace with an error that got
+ * spans is queued by the same trigger, and its rows are replaced; those stored before are copied
+ * once, from the newest to the oldest. A repeated step changes nothing.
  */
 import type { Pool, PoolClient } from "pg";
+import { occurrenceSql, occurrencesSql } from "../query/error-sql.js";
 import { HISTOGRAM_BUCKETS, HISTOGRAM_UPPER_BOUNDS_MS } from "./histogram.js";
-import { ADVISORY_CLASS, ROLLUP_LOCK, TRACES_LOCK } from "./locks.js";
+import {
+  ADVISORY_CLASS,
+  OCCURRENCES_LOCK,
+  ROLLUP_LOCK,
+  TRACES_LOCK,
+} from "./locks.js";
 import { DAY_MS, type PartitionManager } from "./partitions.js";
 
 /** What own time is spent on: a `<name>_ms` column each in `kind_minutes` and `trace_minutes`. */
@@ -229,6 +240,34 @@ SELECT minute, hashtextextended(jsonb_build_array(service_name, environment, met
  GROUP BY 1, 2, 3, 4, 5, 6, 7 ORDER BY 1, 2
 ON CONFLICT (minute, key) DO UPDATE SET ${added("t", [...OUTCOMES, ...KIND_COLUMNS])}`;
 
+/** A column of `error_occurrences`, and what it is in a row of `occurrencesSql`. */
+const OCCURRENCE_COLUMNS: Record<string, string> = {
+  start_time: "start_text::timestamptz",
+  trace_id: "trace_id",
+  span_id: "span_id",
+  name: "name",
+  kind: "kind",
+  status_message: "status_message",
+  events: "events",
+  start_ns: "start_ns::bigint",
+  end_ns: "end_ns::bigint",
+  http_route: "http_route",
+  http_method: "http_method",
+  http_status: "http_status",
+  service_name: "service_name",
+  environment: "environment",
+  root_route: "root_route",
+  root_method: "root_method",
+  root_status: "root_status",
+  root_release: "root_release",
+};
+/** Copies the occurrences among the spans `where` that started on a day that is kept (`$1`). */
+const copyOccurrences = (where: string) =>
+  `INSERT INTO error_occurrences (${Object.keys(OCCURRENCE_COLUMNS).join(", ")})
+   SELECT ${Object.values(OCCURRENCE_COLUMNS).join(", ")}
+     FROM (${occurrencesSql(`WHERE ${occurrenceSql("s")} AND s.start_time >= $1::timestamptz AND ${where}`, "s.start_time", "ALL")}) o
+   ON CONFLICT DO NOTHING`;
+
 interface State {
   seq: string;
   from_trace: string;
@@ -253,6 +292,7 @@ export class SpanRollups {
   private timer: NodeJS.Timeout | undefined;
   private stopped = false;
   private draining: Promise<void> | undefined;
+  private drainingErrors: Promise<void> | undefined;
 
   constructor(
     private readonly pool: Pool,
@@ -264,11 +304,21 @@ export class SpanRollups {
   async start(): Promise<void> {
     const startedAt = Date.now();
     let more = false;
-    try {
-      await this.addNew();
-      more = await this.addOlder();
-    } catch (error) {
-      this.options.onError?.(error);
+    for (const run of [
+      async () => {
+        await this.addNew();
+        return this.addOlder();
+      },
+      async () => {
+        await this.addNewErrors();
+        return this.addOlderErrors();
+      },
+    ]) {
+      try {
+        more = (await run()) || more;
+      } catch (error) {
+        this.options.onError?.(error);
+      }
     }
     if (this.stopped) return;
     // At most half of the time, so neither the older traces nor a huge one that keeps growing
@@ -285,6 +335,7 @@ export class SpanRollups {
     this.stopped = true;
     clearTimeout(this.timer);
     await this.draining?.catch(() => undefined);
+    await this.drainingErrors?.catch(() => undefined);
   }
 
   /**
@@ -292,14 +343,7 @@ export class SpanRollups {
    * ms) from which the rollups are complete: 0, except while older traces are still added.
    */
   async fresh(): Promise<number> {
-    let timer: NodeJS.Timeout | undefined;
-    await Promise.race([
-      this.addNew().catch((error) => this.options.onError?.(error)),
-      new Promise((resolve) => {
-        timer = setTimeout(resolve, this.options.maxWaitMs ?? 1_000);
-      }),
-    ]);
-    clearTimeout(timer);
+    await this.soon(this.addNew());
     const { rows } = await this.pool.query<State>(
       "SELECT from_trace::text AS from_trace, covered_from FROM rollup_state",
     );
@@ -308,13 +352,39 @@ export class SpanRollups {
     return state?.covered_from?.getTime() ?? Date.now();
   }
 
+  /**
+   * The same for `error_occurrences`: the start (Unix ms) from which it has every occurrence, 0 for
+   * all of them.
+   */
+  async freshErrors(): Promise<number> {
+    await this.soon(this.addNewErrors());
+    const { rows } = await this.pool.query<{ ms: number }>(
+      "SELECT extract(epoch FROM complete_from)::float8 * 1000 AS ms FROM error_occurrence_state",
+    );
+    return rows[0]?.ms ?? Number.POSITIVE_INFINITY;
+  }
+
+  /** Waits for `run`, at most `maxWaitMs`. */
+  private async soon(run: Promise<void>): Promise<void> {
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([
+      run.catch((error) => this.options.onError?.(error)),
+      new Promise((resolve) => {
+        timer = setTimeout(resolve, this.options.maxWaitMs ?? 1_000);
+      }),
+    ]);
+    clearTimeout(timer);
+  }
+
   /** Steps over the queue until it is empty. Callers at the same time share one run. */
   private addNew(): Promise<void> {
     this.draining ??= (async () => {
       try {
         while (
           !this.stopped &&
-          (await this.step((c, s) => this.newSpans(c, s)))
+          (await this.step(ROLLUP_LOCK, async (c) =>
+            this.newSpans(c, await this.state(c)),
+          ))
         );
       } finally {
         this.draining = undefined;
@@ -325,12 +395,35 @@ export class SpanRollups {
 
   /** One step over the traces stored before the rollups were. False when there are none left. */
   private addOlder(): Promise<boolean> {
-    return this.step((c, s) => this.olderTraces(c, s));
+    return this.step(ROLLUP_LOCK, async (c) =>
+      this.olderTraces(c, await this.state(c)),
+    );
   }
 
-  /** One transaction under the lock; false when another instance has it. */
+  /** {@link addNew} for `error_occurrences`. */
+  private addNewErrors(): Promise<void> {
+    this.drainingErrors ??= (async () => {
+      try {
+        while (
+          !this.stopped &&
+          (await this.step(OCCURRENCES_LOCK, (c) => this.newErrors(c)))
+        );
+      } finally {
+        this.drainingErrors = undefined;
+      }
+    })();
+    return this.drainingErrors;
+  }
+
+  /** {@link addOlder} for `error_occurrences`. */
+  private addOlderErrors(): Promise<boolean> {
+    return this.step(OCCURRENCES_LOCK, (c) => this.olderErrors(c));
+  }
+
+  /** One transaction under `lock`; false when another instance has it. */
   private async step(
-    work: (client: PoolClient, state: State) => Promise<boolean>,
+    lock: number,
+    work: (client: PoolClient) => Promise<boolean>,
   ): Promise<boolean> {
     const client = await this.pool.connect();
     let broken: Error | undefined;
@@ -340,11 +433,9 @@ export class SpanRollups {
       await client.query("SET LOCAL statement_timeout = 0");
       const { rows: locks } = await client.query<{ locked: boolean }>(
         "SELECT pg_try_advisory_xact_lock($1, $2) AS locked",
-        [ADVISORY_CLASS, ROLLUP_LOCK],
+        [ADVISORY_CLASS, lock],
       );
-      const more =
-        locks[0]?.locked === true &&
-        (await work(client, await this.state(client)));
+      const more = locks[0]?.locked === true && (await work(client));
       await client.query("COMMIT");
       return more;
     } catch (error) {
@@ -422,6 +513,59 @@ export class SpanRollups {
     return last !== undefined;
   }
 
+  /**
+   * Replaces the rows of the queued traces by the occurrences among their spans now. The queue rows
+   * go first: spans stored after that statement queue their trace again.
+   */
+  private async newErrors(client: PoolClient): Promise<boolean> {
+    const { rows } = await client.query<{ trace_id: string }>(
+      `DELETE FROM error_occurrence_queue WHERE (seq, trace_id) IN (
+         SELECT seq, trace_id FROM error_occurrence_queue ORDER BY seq, trace_id LIMIT ${STEP_TRACES})
+       RETURNING trace_id`,
+    );
+    if (rows.length === 0) return false;
+    const ids = [...new Set(rows.map((r) => r.trace_id))];
+    await client.query(
+      "DELETE FROM error_occurrences WHERE trace_id = ANY($1::text[])",
+      [ids],
+    );
+    await client.query(
+      copyOccurrences(`s.trace_id = ANY($2::text[]) AND s.start_time >= (
+        SELECT min(partition_time) - interval '1 day' FROM traces WHERE trace_id = ANY($2::text[]))`),
+      [this.oldestKept(), ids],
+    );
+    return rows.length === STEP_TRACES;
+  }
+
+  /** The newest occurrences not copied yet. False when none are left. */
+  private async olderErrors(client: PoolClient): Promise<boolean> {
+    const { rows } = await client.query<{ upto: string; since: string | null }>(
+      `SELECT e.complete_from::text AS upto,
+              (SELECT start_time::text FROM spans
+                WHERE is_error AND is_occurrence IS NOT FALSE AND start_time < e.complete_from
+                ORDER BY start_time DESC OFFSET ${STEP_TRACES - 1} LIMIT 1) AS since
+         FROM error_occurrence_state e WHERE e.complete_from > 'epoch'`,
+    );
+    const state = rows[0];
+    if (state === undefined) return false;
+    const since = state.since ?? "epoch";
+    await client.query(
+      copyOccurrences(
+        "s.start_time >= $2::timestamptz AND s.start_time < $3::timestamptz",
+      ),
+      [this.oldestKept(), since, state.upto],
+    );
+    await client.query("UPDATE error_occurrence_state SET complete_from = $1", [
+      since,
+    ]);
+    return state.since !== null;
+  }
+
+  /** The start of the oldest day kept. */
+  private oldestKept(): Date {
+    return new Date(this.partitions.acceptedDays().first * DAY_MS);
+  }
+
   private async rollUp(
     client: PoolClient,
     traces: readonly Trace[],
@@ -434,7 +578,7 @@ export class SpanRollups {
     await client.query("SET LOCAL enable_nestloop = off");
     await client.query("SET LOCAL enable_mergejoin = off");
     await client.query("SET LOCAL work_mem = '16MB'");
-    const oldest = new Date(this.partitions.acceptedDays().first * DAY_MS);
+    const oldest = this.oldestKept();
     let part: Trace[] = [];
     let spans = 0;
     const run = () =>

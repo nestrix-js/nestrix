@@ -20,3 +20,5 @@ export const LOGS_LOCK_CLASS = 0x4e53544c;
 export const ERROR_GROUPS_LOCK = 26;
 /** Transaction lock around one step of the span rollups (`span-rollups.ts`, D-136). */
 export const ROLLUP_LOCK = 27;
+/** Transaction lock around one step of the copy of error occurrences (`span-rollups.ts`, D-138). */
+export const OCCURRENCES_LOCK = 29;
