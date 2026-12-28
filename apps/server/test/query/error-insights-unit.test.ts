@@ -93,6 +93,19 @@ describe("assembleInsights", () => {
     ]);
   });
 
+  it("orders releases first seen together by name, however they come", () => {
+    const names = ["b", "c", "a"].map((name) => release(name, 1, 1000));
+    for (const releases of [names, names.toReversed()]) {
+      const r = assembleInsights({
+        now,
+        heatmap: emptyHeatmap(),
+        coveredFromUnixMs: now,
+        releases,
+      });
+      expect(r.releases.map((x) => x.release)).toEqual(["a", "b", "c"]);
+    }
+  });
+
   it("totals the grid and clamps the covered range into the 7 days", () => {
     const h = emptyHeatmap();
     addToHeatmap(h, now - 1000);
