@@ -54,16 +54,15 @@ const runtimeProvider: FactoryProvider = {
 
 @Module({})
 export class NestrixModule implements NestModule {
-  // All optional: a disabled module has no providers.
-  constructor(
-    @Optional() @Inject(NestrixCore) private readonly core?: NestrixCore,
-    @Optional()
-    @Inject(ModulesContainer)
-    private readonly modules?: ModulesContainer,
-    @Optional()
-    @Inject(ApplicationConfig)
-    private readonly config?: ApplicationConfig,
-  ) {}
+  // Optional: a disabled module has no providers. Properties, so that the published types of the
+  // module do not name them.
+  @Optional() @Inject(NestrixCore) private readonly core?: NestrixCore;
+  @Optional()
+  @Inject(ModulesContainer)
+  private readonly modules?: ModulesContainer;
+  @Optional()
+  @Inject(ApplicationConfig)
+  private readonly config?: ApplicationConfig;
 
   /**
    * Registers no middleware: Nest calls this right before it builds the routes, the last moment to
