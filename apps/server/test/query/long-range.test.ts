@@ -72,13 +72,18 @@ describe.skipIf(noDatabase)(`long ranges ${skipReason}`, () => {
     expect(day.windowMinutes).toBe(1440);
     expect(day.bucketMs).toBe(HOUR);
     expect(day.routes[0]).toMatchObject({ count: 4, errors: 1 });
-    expect(day.routes[0]?.series).toHaveLength(24);
+    // Only the hours with requests, each at the start of one of the 24.
+    expect(day.routes[0]?.series.length).toBeLessThanOrEqual(4);
+    for (const p of day.routes[0]?.series ?? []) {
+      expect(p.count).toBeGreaterThan(0);
+      expect((p.timeUnixMs - day.fromUnixMs) % HOUR).toBe(0);
+    }
     expect(day.routes[0]?.series.reduce((n, p) => n + p.count, 0)).toBe(4);
     const week = await server.json<RouteStatsResponse>(
       "/api/v1/routes?windowMinutes=10080",
     );
     expect(week.routes[0]).toMatchObject({ count: 5, errors: 1 });
-    expect(week.routes[0]?.series).toHaveLength(168);
+    expect(week.routes[0]?.series.reduce((n, p) => n + p.count, 0)).toBe(5);
   });
 
   it("routes: a range reads what it covers and says what was read", async () => {

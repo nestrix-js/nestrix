@@ -3,27 +3,39 @@
  * the two sides (the `traces` table by route, method, time or release) and their spans, classifies
  * the spans with the same rules as the overview, Queries and Dependencies queries, and calls the
  * shared computation (`explain-compute.ts`, a byte-identical copy of the embedded dashboard's).
- * At most the newest 2,000 traces per side are read.
+ * Of a side with many traces a sample is read, and the answer says of how many (D-150).
  */
 import { Inject, Injectable } from "@nestjs/common";
 import type { RouteExplainResponse } from "@nestrix-js/protocol";
 import type pg from "pg";
+import { SpanRollups } from "../storage/span-rollups.js";
 import { STORAGE_READ_POOL } from "../storage/storage.module.js";
 import {
   computeExplain,
   type ExplainSideInput,
   type ExplainSpanInput,
   type ExplainTraceInput,
-  MAX_TRACES_PER_SIDE,
+  MIN_TRACES,
 } from "./explain-compute.js";
 import { timeKeyOf } from "./overview-compute.js";
 import { type Scope, scopeSql } from "./scope.js";
 import { TARGET_KEYS, targetOf } from "./targets.js";
 
 const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
 const MAX_RELEASES = 20;
-/** Spans loaded per side: traces are taken newest first until their span counts add up to this. */
+/** About how many traces of a side are read, from all over it (D-150). */
+const SAMPLE = 200;
+/** Fewer when their spans add up to more than this, but not fewer than findings need. */
+const SAMPLE_SPANS = 5_000;
+/** Never more spans than this per side: a job trace can hold tens of thousands. */
 const MAX_SPANS_PER_SIDE = 200_000;
+
+/** The part of a hash a sample is picked by. */
+const HASHES = 2 ** 30;
+/** About the most numbers of traces read to pick a sample, and in how many parts. */
+const MAX_NUMBERS = 10_000;
+const PARTS = 100;
 
 const DEPENDENCY_KIND: Record<string, "http" | "db" | "redis" | "messaging"> = {
   http: "http",
@@ -57,8 +69,17 @@ interface RouteFilter {
   scope: Scope;
 }
 
+interface Side {
+  fromMs?: number;
+  beforeMs?: number;
+  toMs?: number;
+  release?: string;
+}
+
 interface TraceSqlRow {
   trace_id: string;
+  start_time: Date;
+  updated_at: Date;
   start_ms: number | string;
   duration_ms: number | string;
   http_status: number | null;
@@ -86,7 +107,10 @@ const str = (v: unknown): string | undefined =>
 
 @Injectable()
 export class ExplainService {
-  constructor(@Inject(STORAGE_READ_POOL) private readonly pool: pg.Pool) {}
+  constructor(
+    @Inject(STORAGE_READ_POOL) private readonly pool: pg.Pool,
+    private readonly rollups: SpanRollups,
+  ) {}
 
   private async rows<T>(
     text: string,
@@ -113,27 +137,37 @@ export class ExplainService {
       route: req.route,
       scope: req.scope,
     };
-    const [beforeRows, afterRows, releases] = await Promise.all([
+    // While traces stored before the rollups are still added to them, nobody knows how many a side has.
+    const counted = (await this.rollups.fresh()) === 0;
+    const [before, after, releases] = await Promise.all([
       releaseMode
-        ? this.traces(filter, { release: req.releaseA as string })
-        : this.traces(filter, { fromMs: prevFromMs, beforeMs: curFromMs }),
+        ? this.traces(filter, { release: req.releaseA as string }, counted)
+        : this.traces(
+            filter,
+            { fromMs: prevFromMs, beforeMs: curFromMs },
+            counted,
+          ),
       releaseMode
-        ? this.traces(filter, { release: req.releaseB as string })
-        : this.traces(filter, { fromMs: curFromMs, toMs: now }),
+        ? this.traces(filter, { release: req.releaseB as string }, counted)
+        : this.traces(filter, { fromMs: curFromMs, toMs: now }, counted),
       this.releases(filter),
     ]);
-    const spans = await this.spans([...beforeRows, ...afterRows]);
+    const [beforeSpans, afterSpans] = await Promise.all([
+      this.spans(before.rows),
+      this.spans(after.rows),
+    ]);
     const side = (
       label: string,
       from: number,
       to: number,
-      rows: TraceSqlRow[],
+      { rows, total }: { rows: TraceSqlRow[]; total: number },
+      spans: Map<string, ExplainSpanInput[]>,
     ): ExplainSideInput => {
       const traces = rows.map((r) =>
         traceInput(r, spans.get(r.trace_id) ?? []),
       );
       if (!releaseMode)
-        return { label, fromUnixMs: from, toUnixMs: to, traces };
+        return { label, fromUnixMs: from, toUnixMs: to, total, traces };
       let first = Number.POSITIVE_INFINITY;
       let lastAt = 0;
       for (const t of traces) {
@@ -144,6 +178,7 @@ export class ExplainService {
         label,
         fromUnixMs: Number.isFinite(first) ? first : 0,
         toUnixMs: lastAt,
+        total,
         traces,
       };
     };
@@ -155,28 +190,31 @@ export class ExplainService {
         releaseMode ? (req.releaseA as string) : "previous",
         prevFromMs,
         curFromMs,
-        beforeRows,
+        before,
+        beforeSpans,
       ),
       after: side(
         releaseMode ? (req.releaseB as string) : "current",
         curFromMs,
         now,
-        afterRows,
+        after,
+        afterSpans,
       ),
       releases,
     });
   }
 
-  /** The newest traces of the route in one side's range or release. */
+  /**
+   * The traces of the route in one side's range or release: all of them, or about {@link SAMPLE}
+   * when there are more, picked by a hash of their number. So the times when the route was busy
+   * count for more, as in the figures of all its requests. `total` is how many there are.
+   */
   private async traces(
     filter: RouteFilter,
-    side: {
-      fromMs?: number;
-      beforeMs?: number;
-      toMs?: number;
-      release?: string;
-    },
-  ): Promise<TraceSqlRow[]> {
+    side: Side,
+    counted: boolean,
+  ): Promise<{ rows: TraceSqlRow[]; total: number }> {
+    const count = counted ? await this.count(filter, side) : undefined;
     const p = new Params();
     const where = [`http_route = ${p.add(filter.route)}`];
     if (filter.method !== undefined) {
@@ -195,39 +233,94 @@ export class ExplainService {
     if (side.toMs !== undefined) {
       where.push(`start_time <= ${p.add(new Date(side.toMs))}`);
     }
-    const rows = await this.rows<TraceSqlRow>(
-      `SELECT trace_id, (extract(epoch FROM start_time) * 1000)::float8 AS start_ms,
+    const select = `SELECT trace_id, start_time, updated_at, (extract(epoch FROM start_time) * 1000)::float8 AS start_ms,
               (duration_ns::float8 / 1e6) AS duration_ms, http_status, is_error, span_count
-         FROM traces WHERE ${where.join(" AND ")}
-        ORDER BY start_time DESC LIMIT ${MAX_TRACES_PER_SIDE}`,
-      p.values,
-    );
-    // Newest first, until the spans to load would pass the cap (a job trace can hold tens of
-    // thousands of spans, and 2,000 of those do not fit in memory).
+         FROM traces WHERE ${where.join(" AND ")}`;
+    let sql = `${select} ORDER BY start_time DESC LIMIT ${SAMPLE}`;
+    if (count !== undefined && count.traces > SAMPLE) {
+      // The numbers of the route's traces are in an index of their own, so no other trace is read.
+      // They are in order of arrival: the traces that began at the ends of the side have about its
+      // first and last. Of a very busy route the index too is read in parts, from all over the side.
+      const from = p.add(count.first);
+      const before = p.add(new Date(count.last.getTime() + MINUTE_MS));
+      const read = Math.min(1, MAX_NUMBERS / count.traces);
+      const picked = (HASHES * SAMPLE) / (count.traces * read);
+      sql = `SELECT t.* FROM (
+         SELECT (SELECT min(seq) FROM (SELECT seq FROM traces WHERE start_time >= ${from} ORDER BY start_time LIMIT 100) f) AS first,
+                (SELECT max(seq) FROM (SELECT seq FROM traces WHERE start_time < ${before} ORDER BY start_time DESC LIMIT 100) l) AS last
+         OFFSET 0) side
+        CROSS JOIN LATERAL (SELECT first + part::float8 * (last + 1 - first) / ${PARTS} AS since,
+                                   first + (part + ${p.add(read)}::float8) * (last + 1 - first) / ${PARTS} AS until
+                              FROM generate_series(0, ${PARTS - 1}) part) part
+        CROSS JOIN LATERAL (
+         SELECT seq FROM traces
+          WHERE http_route = $1 AND seq >= ceil(part.since)::bigint AND seq < ceil(part.until)::bigint
+            AND hashint8(seq) & ${HASHES - 1} < ${p.add(Math.ceil(picked))}::int
+         OFFSET 0) i
+        CROSS JOIN LATERAL (${select} AND seq = i.seq ORDER BY seq LIMIT 1) t
+        ORDER BY hashint8(i.seq)`;
+    }
+    const rows = await this.rows<TraceSqlRow>(sql, p.values);
+    // The first ones of a sample are from all over the side too, as they are in no order.
     const kept: TraceSqlRow[] = [];
     let spans = 0;
     for (const row of rows) {
       spans += Number(row.span_count);
-      if (spans > MAX_SPANS_PER_SIDE) break;
+      if (
+        spans > (kept.length < MIN_TRACES ? MAX_SPANS_PER_SIDE : SAMPLE_SPANS)
+      )
+        break;
       kept.push(row);
     }
-    return kept;
+    return { rows: kept, total: count?.traces ?? kept.length };
+  }
+
+  /** How many traces of the route a side has, and the minutes of the first and the last. */
+  private async count(
+    filter: RouteFilter,
+    side: Side,
+  ): Promise<{ traces: number; first: Date; last: Date } | undefined> {
+    const p = new Params();
+    const where = this.inMinutes(filter, p);
+    if (side.release !== undefined) {
+      where.push(`release = ${p.add(side.release)}`);
+    }
+    if (side.fromMs !== undefined) {
+      where.push(`minute >= ${p.add(new Date(side.fromMs))}`);
+    }
+    const before = side.beforeMs ?? side.toMs;
+    if (before !== undefined) {
+      where.push(`minute < ${p.add(new Date(before))}`);
+    }
+    const [row] = await this.rows<{
+      traces: number | null;
+      first: Date;
+      last: Date;
+    }>(
+      `SELECT sum(traces)::float8 AS traces, min(minute) AS first, max(minute) AS last
+         FROM trace_minutes WHERE ${where.join(" AND ")}`,
+      p.values,
+    );
+    return row?.traces ? { ...row, traces: row.traces } : undefined;
+  }
+
+  /** The rows of `trace_minutes` (D-136) of the route. */
+  private inMinutes(filter: RouteFilter, p: Params): string[] {
+    const where = [`route = ${p.add(filter.route)}`];
+    if (filter.method !== undefined) {
+      where.push(`method = ${p.add(filter.method)}`);
+    }
+    where.push(...scopeSql(filter.scope, p.add));
+    return where;
   }
 
   /** Releases with stored traces of the route, most recent trace first. */
   private async releases(filter: RouteFilter): Promise<string[]> {
     const p = new Params();
-    const where = [
-      `http_route = ${p.add(filter.route)}`,
-      "release IS NOT NULL",
-    ];
-    if (filter.method !== undefined) {
-      where.push(`http_method = ${p.add(filter.method)}`);
-    }
-    where.push(...scopeSql(filter.scope, p.add));
+    const where = [...this.inMinutes(filter, p), "release IS NOT NULL"];
     const rows = await this.rows<{ release: string }>(
-      `SELECT release FROM traces WHERE ${where.join(" AND ")}
-        GROUP BY release ORDER BY max(start_time) DESC, release LIMIT ${MAX_RELEASES}`,
+      `SELECT release FROM trace_minutes WHERE ${where.join(" AND ")}
+        GROUP BY release ORDER BY max(minute) DESC, release LIMIT ${MAX_RELEASES}`,
       p.values,
     );
     return rows.map((r) => r.release);
@@ -239,15 +332,6 @@ export class ExplainService {
   ): Promise<Map<string, ExplainSpanInput[]>> {
     const out = new Map<string, ExplainSpanInput[]>();
     if (traces.length === 0) return out;
-    const earliest = traces.reduce(
-      (m, t) => Math.min(m, Number(t.start_ms)),
-      Number.POSITIVE_INFINITY,
-    );
-    const p = new Params();
-    const ids = p.add(traces.map((t) => t.trace_id));
-    // Spans start no earlier than the earliest root (less a minute of clock skew); the bound lets
-    // Postgres skip older partitions.
-    const from = p.add(new Date(earliest - MINUTE_MS));
     const wanted = [...TARGET_KEYS, "db.query.text"];
     const names = `ARRAY[${wanted.map((key) => `'${key}'`).join(", ")}]`;
     // Both are null for most spans: 100,000 empty objects cost more than what is in the others.
@@ -259,9 +343,11 @@ export class ExplainService {
       )
       .join(", ");
     const rows = await this.rows<SpanSqlRow>(
-      // Trace by trace: for a list of thousands the planner reads every span of the period instead,
-      // as it takes a trace to have many more spans than it has.
-      `SELECT s.* FROM unnest(${ids}::text[]) AS i(trace_id) CROSS JOIN LATERAL (
+      // Trace by trace: for a list of hundreds the planner reads every span of the period instead,
+      // as it takes a trace to have many more spans than it has. And only the days a trace can have
+      // spans in: from when its root began until it last got any (an hour more, for clocks that
+      // differ), or each is looked for in the index of every later day.
+      `SELECT s.* FROM unnest($1::text[], $2::timestamptz[], $3::timestamptz[]) AS i(trace_id, since, until) CROSS JOIN LATERAL (
          SELECT s.trace_id, s.span_id, s.parent_span_id, s.service_name, s.kind, s.status_code,
                 (s.duration_ns::float8 / 1e6) AS duration_ms, s.class_name, s.method_name,
                 (s.attributes ? 'nestrix.component') AS has_component,
@@ -271,9 +357,19 @@ export class ExplainService {
                           'message', to_jsonb(left(e->'attributes'->>'exception.message', 300))))
                    FROM jsonb_array_elements(s.events) e WHERE e->>'name' = 'exception') END AS exceptions
            FROM spans s
-          WHERE s.trace_id = i.trace_id AND s.start_time >= ${from}
+          WHERE s.trace_id = i.trace_id AND s.start_time >= i.since AND s.start_time < i.until
          OFFSET 0) s`,
-      p.values,
+      [
+        traces.map((t) => t.trace_id),
+        traces.map((t) => new Date(t.start_time.getTime() - HOUR_MS)),
+        traces.map(
+          (t) =>
+            new Date(
+              Math.max(t.start_time.getTime(), t.updated_at.getTime()) +
+                HOUR_MS,
+            ),
+        ),
+      ],
     );
     const byTrace = new Map<string, SpanSqlRow[]>();
     for (const r of rows) {

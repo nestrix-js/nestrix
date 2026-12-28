@@ -114,6 +114,8 @@ export interface ExplainSideInput {
   label: string;
   fromUnixMs: number;
   toUnixMs: number;
+  /** How many traces the side has, when `traces` may be a sample of them. */
+  total?: number;
   traces: ExplainTraceInput[];
 }
 
@@ -238,6 +240,7 @@ function sideData(input: ExplainSideInput): SideData {
       meanMs: 0,
       p95Ms: 0,
       errorRate: 0,
+      ...((input.total ?? 0) > traces.length ? { total: input.total } : {}),
     },
     traces,
     n: traces.length,

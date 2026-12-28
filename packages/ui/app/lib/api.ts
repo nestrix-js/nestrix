@@ -237,8 +237,24 @@ export const triageErrorGroup = (
   );
 export const getErrorInsights = (params: QueryParams = {}) =>
   getJson<ErrorInsightsResponse>("errors/insights", params);
-export const getRoutes = (params: QueryParams = {}) =>
-  getJson<RouteStatsResponse>("routes", params);
+/** With a point for every bucket: the server leaves those without requests out. */
+export const getRoutes = async (params: QueryParams = {}) => {
+  const answer = await getJson<RouteStatsResponse>("routes", params);
+  for (const route of answer.routes) {
+    const points = new Map(route.series.map((p) => [p.timeUnixMs, p]));
+    route.series = [];
+    for (
+      let at = answer.fromUnixMs;
+      at <= answer.toUnixMs;
+      at += answer.bucketMs
+    ) {
+      route.series.push(
+        points.get(at) ?? { timeUnixMs: at, count: 0, errors: 0 },
+      );
+    }
+  }
+  return answer;
+};
 export const getRouteHistogram = (params: QueryParams) =>
   getJson<RouteHistogramResponse>("routes/histogram", params);
 export const getRouteCompare = (params: QueryParams) =>

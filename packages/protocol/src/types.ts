@@ -309,6 +309,10 @@ export interface RouteStats {
   p95Ms: number;
   p99Ms: number;
   maxMs: number;
+  /**
+   * By time. A bucket without requests may be left out (the standalone server does): they are
+   * `bucketMs` apart, from `fromUnixMs` to the one that holds `toUnixMs`.
+   */
   series: RouteSeriesPoint[];
 }
 

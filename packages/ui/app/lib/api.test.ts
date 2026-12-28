@@ -8,6 +8,7 @@ import {
   getMetricCatalog,
   getMetricSeries,
   getRemoteProfiles,
+  getRoutes,
   setActiveEnvironment,
   shouldLogin,
   triageErrorGroup,
@@ -147,5 +148,39 @@ describe("the selected environment (D-101)", () => {
     await triageErrorGroup("reopen", { key: "k" });
     expect(calls[0]?.url.searchParams.has("environment")).toBe(false);
     expect(calls[1]?.body).toEqual({ key: "k" });
+  });
+});
+
+describe("getRoutes", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("puts the buckets without requests back, up to the one the end is in", async () => {
+    vi.stubGlobal("document", {
+      baseURI: "http://h/",
+      getElementById: () => null,
+    });
+    const busy = { timeUnixMs: 120, count: 3, errors: 1, p50Ms: 5, p95Ms: 9 };
+    vi.stubGlobal(
+      "fetch",
+      async () =>
+        new Response(
+          JSON.stringify({
+            windowMinutes: 4,
+            bucketMs: 60,
+            fromUnixMs: 60,
+            toUnixMs: 250,
+            routes: [{ method: "GET", route: "/a", series: [busy] }],
+          }),
+        ),
+    );
+    const answer = await getRoutes();
+    expect(answer.routes[0]?.series).toEqual([
+      { timeUnixMs: 60, count: 0, errors: 0 },
+      busy,
+      { timeUnixMs: 180, count: 0, errors: 0 },
+      { timeUnixMs: 240, count: 0, errors: 0 },
+    ]);
   });
 });

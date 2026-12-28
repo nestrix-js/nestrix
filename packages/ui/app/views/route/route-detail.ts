@@ -269,6 +269,22 @@ export function windowKpis(
   ];
 }
 
+/** How many traces a side has, compared or not. */
+const tracesOf = (side: ExplainSideInfo): number => side.total ?? side.traces;
+
+/** Which traces were compared, for the source line of "What changed". */
+export function comparedNote({
+  before,
+  after,
+}: Pick<RouteExplainResponse, "before" | "after">): string {
+  if (before.total === undefined && after.total === undefined) {
+    return "from up to 2,000 sampled traces per side";
+  }
+  const side = (s: ExplainSideInfo) =>
+    `${s.traces.toLocaleString("en-US")} of ${tracesOf(s).toLocaleString("en-US")}`;
+  return `from a sample of the traces: ${side(before)} before, ${side(after)} after`;
+}
+
 /** Release mode: everything is from the sampled traces of the two releases. */
 export function releaseKpis(data: RouteExplainResponse): RouteKpi[] {
   const { before, after } = data;
@@ -284,12 +300,12 @@ export function releaseKpis(data: RouteExplainResponse): RouteKpi[] {
     {
       id: "traces",
       label: "Sampled traces",
-      value: String(after.traces),
+      value: String(tracesOf(after)),
       delta: has
-        ? formatChange(relativeChange(after.traces, before.traces))
+        ? formatChange(relativeChange(tracesOf(after), tracesOf(before)))
         : "—",
       tone: "neutral",
-      was: String(before.traces),
+      was: String(tracesOf(before)),
       source: "traces",
     },
     {

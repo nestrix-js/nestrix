@@ -27,6 +27,7 @@ import { cn } from "@/lib/utils";
 import {
   barWidth,
   callsTone,
+  comparedNote,
   FINDING_LINK_LABEL,
   findingHref,
   formatCalls,
@@ -41,7 +42,6 @@ import {
 } from "@/views/route/route-detail";
 
 const SAMPLED = "from sampled traces";
-const SAMPLED_CAP = "from up to 2,000 sampled traces per side";
 
 /** `before` to `after`, with the change under it. */
 function Pair({
@@ -99,7 +99,7 @@ export function WhatChangedCard({
     <Section
       title="What changed"
       testId="card-what-changed"
-      source={SAMPLED_CAP}
+      source={comparedNote(data)}
       className="bg-secondary/40"
     >
       <p
