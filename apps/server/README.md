@@ -473,6 +473,10 @@ Migrations follow expand/contract: they only add or relax, so the previous relea
 
 Pull or rebuild the image and restart (see also [Upgrades in the production guide](../../docs-site/guide/production.md#upgrades) for the rolling-upgrade policy). Migrations are applied at start, in order, under a PostgreSQL advisory lock, so several instances starting together are safe; each runs in a transaction, and a migration file changed after it was applied stops the start. There is no downgrade: back up the database before upgrading. With `NESTRIX_SESSION_SECRET` set, admins stay signed in across the restart (see "Admin login").
 
+### Upgrading to the table of error occurrences
+
+Rolling upgrade, no coordinated stop. Migration `0029_error_occurrences.sql` creates empty tables and replaces the function of the triggers of `0027`, so it is quick and ingest does not wait. The occurrences stored before are copied after the start, in the background, newest first (about 5,000 a step); until the copy reaches a page's window, that page reads the spans as before. `SELECT complete_from FROM error_occurrence_state` is `1970-01-01` when it is done.
+
 ### Upgrading to the index of error occurrences
 
 Rolling upgrade, no coordinated stop. Migration `0028_spans_occurrence_index.sql` builds the partial index `spans_occurrences_idx`, so that the Overview and the error pages read the errors they show, not every span an error passed through. As with `0024` below, span ingest waits while it builds (exports wait, or are answered 503 and retried), and the build reads every partition. On a large install build it first, without blocking ingest; the migration then does nothing:

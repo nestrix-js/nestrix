@@ -600,7 +600,7 @@ describe.skipIf(noDatabase)(`error triage ${skipReason}`, () => {
       `SELECT c.relname AS name FROM pg_inherits i
          JOIN pg_class c ON c.oid = i.inhrelid
          JOIN pg_class p ON p.oid = i.inhparent
-        WHERE p.relname IN ('spans', 'traces')`,
+        WHERE p.relname IN ('spans', 'traces', 'error_occurrences')`,
     );
     expect(parts.rows.length).toBeGreaterThan(0);
     for (const { name } of parts.rows) {
