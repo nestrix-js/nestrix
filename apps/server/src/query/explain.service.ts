@@ -233,16 +233,19 @@ export class ExplainService {
     if (side.toMs !== undefined) {
       where.push(`start_time <= ${p.add(new Date(side.toMs))}`);
     }
+    const from = count && p.add(count.first);
+    const before = count && p.add(new Date(count.last.getTime() + MINUTE_MS));
+    // The few traces of a release are not looked for in all the others.
+    if (count) where.push(`start_time >= ${from}`, `start_time < ${before}`);
     const select = `SELECT trace_id, start_time, updated_at, (extract(epoch FROM start_time) * 1000)::float8 AS start_ms,
               (duration_ns::float8 / 1e6) AS duration_ms, http_status, is_error, span_count
          FROM traces WHERE ${where.join(" AND ")}`;
-    let sql = `${select} ORDER BY start_time DESC LIMIT ${SAMPLE}`;
+    // The limit is apart, or PostgreSQL walks the traces of every route by time until it has enough.
+    let sql = `SELECT * FROM (${select} OFFSET 0) t ORDER BY start_time DESC LIMIT ${SAMPLE}`;
     if (count !== undefined && count.traces > SAMPLE) {
       // The numbers of the route's traces are in an index of their own, so no other trace is read.
       // They are in order of arrival: the traces that began at the ends of the side have about its
       // first and last. Of a very busy route the index too is read in parts, from all over the side.
-      const from = p.add(count.first);
-      const before = p.add(new Date(count.last.getTime() + MINUTE_MS));
       const read = Math.min(1, MAX_NUMBERS / count.traces);
       const picked = (HASHES * SAMPLE) / (count.traces * read);
       sql = `SELECT t.* FROM (
