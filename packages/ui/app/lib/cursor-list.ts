@@ -15,6 +15,8 @@ export interface CursorPage<T extends CursorItem> {
   head: string | null;
   older: string | null;
   reset: boolean;
+  /** Set when the server stopped looking before the page was full: up to where it looked. */
+  searchedToUnixMs?: number;
 }
 
 export interface CursorState<T extends CursorItem> {
@@ -23,6 +25,8 @@ export interface CursorState<T extends CursorItem> {
   head: string | null;
   /** Cursor for "load older"; null at the end of the store. */
   older: string | null;
+  /** Up to where the server looked, when it stopped before the last page was full. */
+  searchedToUnixMs?: number | undefined;
   /** False until the first page has arrived. */
   loaded: boolean;
 }
@@ -36,6 +40,7 @@ function replace<T extends CursorItem>(page: CursorPage<T>): CursorState<T> {
     items: dedupe(page.items),
     head: page.head,
     older: page.older,
+    searchedToUnixMs: page.searchedToUnixMs,
     loaded: true,
   };
 }
@@ -85,6 +90,7 @@ export function applyOlder<T extends CursorItem>(
     ...state,
     items: fresh.length > 0 ? [...state.items, ...fresh] : state.items,
     older: page.older,
+    searchedToUnixMs: page.searchedToUnixMs,
   };
 }
 

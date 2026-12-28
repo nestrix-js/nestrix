@@ -92,6 +92,21 @@ describe.skipIf(noDatabase)(`live cursors ${skipReason}`, () => {
         chain = run.catch(() => undefined);
         return run;
       },
+      // The search takes a connection; its first statement is the one after BEGIN.
+      connect: async () => {
+        const client = await realPool.connect();
+        return {
+          query: async (text: string, params?: unknown[]) => {
+            const result = await client.query(text, params);
+            if (first && text !== "BEGIN") {
+              first = false;
+              await write(route, startMs);
+            }
+            return result;
+          },
+          release: () => client.release(),
+        };
+      },
     };
     (service as unknown as { pool: unknown }).pool = wrapper;
     try {
@@ -114,6 +129,21 @@ describe.skipIf(noDatabase)(`live cursors ${skipReason}`, () => {
     });
     const seen = [...page.items, ...next.items].map((t) => t.route);
     expect(seen).toContain("/during-traces");
+  });
+
+  it("traces with a filter: one committed between two steps is returned by the next poll", async () => {
+    const filters = { limit: 50, search: "/during-search" };
+    const page = await withCommitBetween(
+      "/during-search",
+      Date.now() - 1000,
+      () => service.listTraces(filters),
+    );
+    expect(page.items).toEqual([]);
+    const next = await service.listTraces({
+      ...filters,
+      after: page.head ?? undefined,
+    });
+    expect(next.items.map((t) => t.route)).toEqual(["/during-search"]);
   });
 
   it("errors: an error committed during the read is returned by the next poll", async () => {

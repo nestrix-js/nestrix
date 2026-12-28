@@ -204,6 +204,8 @@ export class MockApi {
   sampling: MetaResponse["sampling"] = { owner: "nestrix", rate: 0.25 };
   /** Endpoints answering 500. */
   failing = new Set<Endpoint>();
+  /** Above 0: a page of traces looks through this many at most, as the server's when few match (D-148). */
+  searchStep = 0;
   /** Milliseconds every traces answer is held back. */
   delayMs = 0;
   /** After-polls repeat the item at the cursor too, as a retry or race could. */
@@ -315,7 +317,7 @@ export class MockApi {
   runtimeSamples: RuntimeSample[] = [];
   /** Every request seen, `traces?after=...` and so on, in order. */
   requests: string[] = [];
-  private items: Item[] = []; // newest first
+  items: Item[] = []; // newest first
   private seq = 0;
 
   constructor() {
@@ -331,6 +333,7 @@ export class MockApi {
     this.failing.clear();
     this.delayMs = 0;
     this.overlap = false;
+    this.searchStep = 0;
     this.requests = [];
     this.routeStats = null;
     this.errorGroups = null;
@@ -1240,6 +1243,24 @@ export class MockApi {
       pool = filtered.filter((i) => i.seq >= from);
     }
     // `after` pages are the newest items; `before` and first pages start at the newest of the pool.
+    if (this.searchStep > 0 && !after) {
+      const newest =
+        before && before !== "bad" ? before.seq : this.items.length + 1;
+      const end = newest - this.searchStep;
+      const found = pool.filter((i) => i.seq >= end);
+      const item = this.items.find((i) => i.seq === end);
+      if (found.length < limit && item)
+        return {
+          status: 200,
+          body: {
+            head: this.items[0]?.cursor ?? null,
+            older: item.cursor,
+            reset: false,
+            searchedToUnixMs: item.startTimeUnixMs,
+            items: found,
+          } satisfies TraceListResponse,
+        };
+    }
     const page = pool.slice(0, limit);
     const last = page.at(-1);
     const hasOlder =

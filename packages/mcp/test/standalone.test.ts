@@ -42,6 +42,19 @@ beforeAll(async () => {
         }),
       };
     }
+    if (path === "/api/v1/traces" && url.searchParams.get("user") === "rare") {
+      // Stops twice before the page is full (D-148): nothing found, then one trace, then the rest.
+      const step = Number(url.searchParams.get("before") ?? 0);
+      return {
+        status: 200,
+        body: {
+          ...traceList,
+          items: traceList.items.slice(0, step),
+          older: step < 2 ? String(step + 1) : null,
+          ...(step < 2 && { searchedToUnixMs: 1_790_000_000_000 }),
+        },
+      };
+    }
     if (path === "/api/v1/traces") return { status: 200, body: traceList };
     if (path === "/api/v1/trace") {
       const id = url.searchParams.get("id");
@@ -203,6 +216,24 @@ describe("standalone server", () => {
     expect(out.text).toContain("00000000000000000000000000000001");
     expect(out.text).toContain("ERROR");
     expect(out.text).toContain("route=/orders");
+  });
+
+  it("find_traces asks on while the server stopped before the page was full (D-148)", async () => {
+    const from = mock.seen.length;
+    const out = await mcp.call("find_traces", { user: "rare", limit: 5 });
+    expect(
+      mock.seen
+        .slice(from)
+        .filter((s) => s.url.startsWith("/api/v1/traces"))
+        .map((s) => new URL(s.url, "http://x").searchParams)
+        .map((q) => [q.get("before"), q.get("limit")]),
+    ).toEqual([
+      [null, "5"],
+      ["1", "5"],
+      ["2", "4"],
+    ]);
+    expect(out.text).toContain("3 traces");
+    expect(out.text).not.toContain("More matching traces");
   });
 
   it("find_traces and list_errors send attributes as attr.<key> parameters (D-102)", async () => {
