@@ -38,6 +38,12 @@ export const PARTITIONED_TABLES = [
   // D-144: the Queries page's rollup, and the texts of its statements.
   "statement_minutes",
   "statement_texts",
+  // D-150: written by triggers on `traces`, which look for a day in the last of them.
+  "trace_kinds",
+  "trace_tags",
+  "trace_texts",
+  "trace_kind_minutes",
+  "trace_facts",
   // D-147: made from the minutes above (`hours.ts`), so they are dropped after them.
   "class_hours",
   "class_own_hours",
