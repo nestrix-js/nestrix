@@ -114,18 +114,20 @@ export function releaseCompareSql(
   };
 }
 
-/** The releases seen, most recently stored first. */
+/** The releases seen, latest trace first: from the minutes, as reading every stored trace took seconds. */
 export function releasesSql(scope: Scope): {
   text: string;
   values: unknown[];
 } {
   const values: unknown[] = [];
-  const where = ["release IS NOT NULL", ...scopeSql(scope, adder(values))].join(
-    " AND ",
-  );
+  const where = [
+    "release IS NOT NULL",
+    "traces > 0",
+    ...scopeSql(scope, adder(values)),
+  ].join(" AND ");
   return {
-    text: `SELECT release FROM traces WHERE ${where}
-            GROUP BY release ORDER BY max(seq) DESC LIMIT ${MAX_RELEASES}`,
+    text: `SELECT release FROM trace_minutes WHERE ${where}
+            GROUP BY release ORDER BY max(minute) DESC, release LIMIT ${MAX_RELEASES}`,
     values,
   };
 }
