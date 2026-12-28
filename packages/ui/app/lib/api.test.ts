@@ -156,31 +156,37 @@ describe("getRoutes", () => {
     vi.unstubAllGlobals();
   });
 
-  it("puts the buckets without requests back, up to the one the end is in", async () => {
+  it("puts the buckets without requests back, also the last when the end is its start", async () => {
     vi.stubGlobal("document", {
       baseURI: "http://h/",
       getElementById: () => null,
     });
-    const busy = { timeUnixMs: 120, count: 3, errors: 1, p50Ms: 5, p95Ms: 9 };
+    const busy = {
+      timeUnixMs: 120_000,
+      count: 3,
+      errors: 1,
+      p50Ms: 5,
+      p95Ms: 9,
+    };
     vi.stubGlobal(
       "fetch",
       async () =>
         new Response(
           JSON.stringify({
             windowMinutes: 4,
-            bucketMs: 60,
-            fromUnixMs: 60,
-            toUnixMs: 250,
+            bucketMs: 60_000,
+            fromUnixMs: 60_000,
+            toUnixMs: 240_000,
             routes: [{ method: "GET", route: "/a", series: [busy] }],
           }),
         ),
     );
     const answer = await getRoutes();
     expect(answer.routes[0]?.series).toEqual([
-      { timeUnixMs: 60, count: 0, errors: 0 },
+      { timeUnixMs: 60_000, count: 0, errors: 0 },
       busy,
-      { timeUnixMs: 180, count: 0, errors: 0 },
-      { timeUnixMs: 240, count: 0, errors: 0 },
+      { timeUnixMs: 180_000, count: 0, errors: 0 },
+      { timeUnixMs: 240_000, count: 0, errors: 0 },
     ]);
   });
 });

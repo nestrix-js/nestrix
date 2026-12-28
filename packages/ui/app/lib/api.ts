@@ -240,18 +240,14 @@ export const getErrorInsights = (params: QueryParams = {}) =>
 /** With a point for every bucket: the server leaves those without requests out. */
 export const getRoutes = async (params: QueryParams = {}) => {
   const answer = await getJson<RouteStatsResponse>("routes", params);
+  const { windowMinutes, bucketMs, fromUnixMs } = answer;
+  const buckets = Math.ceil((windowMinutes * 60_000) / bucketMs);
   for (const route of answer.routes) {
     const points = new Map(route.series.map((p) => [p.timeUnixMs, p]));
-    route.series = [];
-    for (
-      let at = answer.fromUnixMs;
-      at <= answer.toUnixMs;
-      at += answer.bucketMs
-    ) {
-      route.series.push(
-        points.get(at) ?? { timeUnixMs: at, count: 0, errors: 0 },
-      );
-    }
+    route.series = Array.from({ length: buckets }, (_, i) => {
+      const timeUnixMs = fromUnixMs + i * bucketMs;
+      return points.get(timeUnixMs) ?? { timeUnixMs, count: 0, errors: 0 };
+    });
   }
   return answer;
 };
