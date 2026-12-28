@@ -171,30 +171,34 @@ export class MetricsService {
     const svc = scopeSql(scope, adder(params))
       .map((c) => `AND ${c}`)
       .join(" ");
-    const services = await this.pool.query<{ service_name: string }>(
-      `SELECT DISTINCT service_name FROM metric_minutes
-        WHERE minute >= $1 AND minute < $2 ${svc} ORDER BY service_name LIMIT 500`,
-      params,
-    );
-    const instances = await this.pool.query<{
-      service_name: string;
+    // Every minute of the range once, for both lists.
+    const { rows } = await this.pool.query<{
+      services: string[] | null;
+      service_name: string | null;
       environment: string | null;
       instance_id: string;
       first_ns: string;
       last_ns: string;
     }>(
-      `SELECT service_name, environment, instance_id, min(time_ns)::text AS first_ns, max(time_ns)::text AS last_ns
-         FROM metric_minutes
-        WHERE minute >= $1 AND minute < $2 ${svc}
-        GROUP BY service_name, environment, instance_id
-        ORDER BY max(time_ns) DESC, service_name, environment NULLS FIRST, instance_id
-        LIMIT ${MAX_INSTANCES_LISTED + 1}`,
+      `WITH i AS MATERIALIZED (
+         SELECT service_name, environment, instance_id, min(time_ns) AS first_ns, max(time_ns) AS last_ns
+           FROM metric_minutes
+          WHERE minute >= $1 AND minute < $2 ${svc}
+          GROUP BY service_name, environment, instance_id)
+       SELECT s.services, l.service_name, l.environment, l.instance_id, l.first_ns::text AS first_ns, l.last_ns::text AS last_ns
+         FROM (SELECT array_agg(service_name) AS services
+                 FROM (SELECT DISTINCT service_name FROM i ORDER BY service_name LIMIT 500) d) s
+         LEFT JOIN (SELECT * FROM i
+                     ORDER BY last_ns DESC, service_name, environment NULLS FIRST, instance_id
+                     LIMIT ${MAX_INSTANCES_LISTED + 1}) l ON true
+        ORDER BY l.last_ns DESC, l.service_name, l.environment NULLS FIRST, l.instance_id`,
       params,
     );
-    const listed: MetricInstance[] = instances.rows
+    const instances = rows.filter((r) => r.service_name !== null);
+    const listed: MetricInstance[] = instances
       .slice(0, MAX_INSTANCES_LISTED)
       .map((r) => ({
-        service: r.service_name,
+        service: String(r.service_name),
         ...(r.environment === null ? {} : { environment: r.environment }),
         instanceId: r.instance_id,
         firstSeenUnixMs: Number(BigInt(r.first_ns) / 1_000_000n),
@@ -208,9 +212,9 @@ export class MetricsService {
       retentionDays: this.config.retentionDays,
       minStepMs: MINUTE_MS,
       metrics: [...METRIC_CATALOG.map(definition), ...(app?.metrics ?? [])],
-      services: services.rows.map((r) => r.service_name),
+      services: rows[0]?.services ?? [],
       instances: listed,
-      instancesTruncated: instances.rows.length > MAX_INSTANCES_LISTED,
+      instancesTruncated: instances.length > MAX_INSTANCES_LISTED,
       ingest: {
         storedPoints: stats?.storedPoints ?? 0,
         overSeriesCap: stats?.overSeriesCap ?? 0,
@@ -252,10 +256,11 @@ export class MetricsService {
       keys: string[];
     }>(
       `WITH s AS (
-         SELECT DISTINCT ON (metric_name, kind, unit, series_key) metric_name, kind, unit, attributes, time_ns
+         -- One series has one set of attributes: its key is made of them.
+         SELECT metric_name, kind, unit, any_value(attributes) AS attributes, max(time_ns) AS time_ns
            FROM metric_minutes
           WHERE minute >= $1 AND minute < $2 ${svc} AND unit IS NOT NULL
-          ORDER BY metric_name, kind, unit, series_key, minute DESC),
+          GROUP BY metric_name, kind, unit, series_key),
        m AS (SELECT metric_name, kind, unit, max(time_ns) AS t FROM s GROUP BY metric_name, kind, unit),
        k AS (SELECT DISTINCT metric_name, kind, unit, jsonb_object_keys(attributes) AS key FROM s)
        SELECT m.metric_name, m.kind, m.unit,
@@ -532,12 +537,14 @@ export class MetricsService {
       minute: Date;
       start_ns: string;
       time_ns: string;
-      bounds: number[];
-      buckets: number[];
+      bounds: string | null;
+      buckets: string | null;
       hist_count: number;
     }>(
+      // The arrays as text: the driver's array parser is most of the time of a long range.
       `SELECT service_name, environment, instance_id, series_key, temporality, minute,
-              start_ns::text AS start_ns, time_ns::text AS time_ns, bounds, buckets, hist_count
+              start_ns::text AS start_ns, time_ns::text AS time_ns, bounds::text AS bounds,
+              buckets::text AS buckets, hist_count
          FROM metric_minutes WHERE ${sql}
         ORDER BY service_name, environment NULLS FIRST, instance_id, series_key, minute
         LIMIT ${MAX_HISTOGRAM_ROWS + 1}`,
@@ -554,8 +561,10 @@ export class MetricsService {
       { bounds: number[]; total: number; sums: (number[] | undefined)[] }
     >();
     const index = new Map(win.timestamps.map((t, k) => [t, k]));
-    let prev: (typeof result.rows)[number] | undefined;
-    for (const row of result.rows) {
+    type Row = (typeof result.rows)[number];
+    let prev: (Omit<Row, "buckets"> & { buckets: number[] }) | undefined;
+    for (const { buckets, ...rest } of result.rows) {
+      const row = { ...rest, buckets: numbersOf(buckets) };
       const last = prev;
       prev = row;
       if (row.minute.getTime() < win.fromMs) continue;
@@ -585,15 +594,14 @@ export class MetricsService {
         Math.floor(row.minute.getTime() / win.stepMs) * win.stepMs,
       );
       if (k === undefined) continue;
-      const key = JSON.stringify(row.bounds);
-      let group = byBounds.get(key);
+      let group = byBounds.get(row.bounds);
       if (group === undefined) {
         group = {
-          bounds: row.bounds,
+          bounds: numbersOf(row.bounds),
           total: 0,
           sums: new Array(win.timestamps.length),
         };
-        byBounds.set(key, group);
+        byBounds.set(row.bounds, group);
       }
       let acc = group.sums[k];
       if (acc === undefined) {
@@ -629,6 +637,13 @@ export class MetricsService {
       }),
     }));
   }
+}
+
+/** The text of a `double precision[]` without nulls: `{1,2.5}`. A row of another kind has none. */
+function numbersOf(array: string | null): number[] {
+  return array === null || array === "{}"
+    ? []
+    : array.slice(1, -1).split(",").map(Number);
 }
 
 /** The `WHERE` of one series request: metric, service, environment, instance, and the time range with lookback. */
