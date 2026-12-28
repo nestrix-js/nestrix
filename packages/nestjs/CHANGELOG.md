@@ -1,5 +1,13 @@
 # @nestrix-js/nestjs
 
+## 0.18.1
+
+### Patch Changes
+
+- [#142](https://github.com/nestrix-js/nestrix/pull/142) [`46fd48f`](https://github.com/nestrix-js/nestrix/commit/46fd48f5cfa120eac727c0c04588571bfca9d1f3) Thanks [@lamberto15](https://github.com/lamberto15)! - Server: the Overview and the route comparison no longer read every stored trace for their list of releases, at each opening and each refresh. The list comes from the per-minute counts: 0.07 s instead of 6 s with a million traces, and the database keeps in memory what the rest of the page needs.
+- Updated dependencies []:
+  - @nestrix-js/ui@0.18.1
+
 ## 0.18.0
 
 ### Minor Changes
