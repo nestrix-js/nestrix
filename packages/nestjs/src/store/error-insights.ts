@@ -51,7 +51,12 @@ export function assembleInsights(input: {
   const fromUnixMs = input.now - INSIGHTS_MS;
   const releases = input.releases
     .filter((r) => r.events > 0 || (r.requests ?? 0) > 0)
-    .sort((a, b) => b.firstSeenUnixMs - a.firstSeenUnixMs)
+    // Releases first seen together keep one order, by name, however they were read.
+    .sort(
+      (a, b) =>
+        b.firstSeenUnixMs - a.firstSeenUnixMs ||
+        (a.release < b.release ? 1 : -1),
+    )
     .slice(0, MAX_RELEASES)
     .reverse()
     .map((r): ErrorReleaseStat => {
