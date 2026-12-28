@@ -617,7 +617,8 @@ export class QueryService {
                            ${TRACE_HAS_ERRORS_SQL} AS has_errors, release, user_id
                       FROM traces
                      ${conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : ""}
-                     ORDER BY seq DESC
+                     -- Not "seq": that is the text of the output column, another order and no index.
+                     ORDER BY traces.seq DESC
                      LIMIT ${params.add(limit + 1)})
                   SELECT h.head_seq::text AS head_seq, p.*
                     FROM head h LEFT JOIN page p ON true
