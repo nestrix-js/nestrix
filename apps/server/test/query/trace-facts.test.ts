@@ -354,6 +354,25 @@ describe.skipIf(noDatabase)(`trace facts (seed ${SEED}) ${skipReason}`, () => {
     await compare();
   });
 
+  it("a user id too long for a b-tree does not stop ingest", async () => {
+    const long = hex(4000);
+    await sink.write(
+      batch("web", [
+        span({
+          traceId: hex(16),
+          startMs: NOW - MIN,
+          durationMs: 1,
+          kind: "server",
+          attributes: { "user.id": long },
+        }),
+      ]),
+    );
+    expect(
+      ids(await service.listTraces({ user: long, limit: 5 })),
+    ).toHaveLength(1);
+    await store([]);
+  });
+
   it("a day of the previous release without the tables does not stop ingest", async () => {
     const day = utcDay(NOW - 9 * DAY);
     await db.pool.query(

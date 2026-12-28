@@ -36,8 +36,9 @@ CREATE TABLE trace_tags (
   indexed_attributes jsonb,
   PRIMARY KEY (day, id)
 ) PARTITION BY RANGE (day);
--- For an app where they are different in every trace.
-CREATE INDEX trace_tags_user_idx ON trace_tags (user_id);
+-- For an app where they are different in every trace. A hash: a b-tree refuses a long value, and so
+-- would ingest.
+CREATE INDEX trace_tags_user_idx ON trace_tags USING hash (user_id);
 CREATE INDEX trace_tags_attributes_idx ON trace_tags USING gin (indexed_attributes jsonb_path_ops);
 
 CREATE TABLE trace_texts (
