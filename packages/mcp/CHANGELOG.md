@@ -1,5 +1,11 @@
 # @nestrix-js/mcp
 
+## 0.18.4
+
+### Patch Changes
+
+- [#161](https://github.com/nestrix-js/nestrix/pull/161) [`4e96ee0`](https://github.com/nestrix-js/nestrix/commit/4e96ee052533052bcc30bea6a75bb75b577ad026) Thanks [@lamberto15](https://github.com/lamberto15)! - Server and dashboard: the request list with filters that few requests match, such as one service and **Failed only**, no longer reads every stored trace. The server looks from the newest to the oldest and stops after about a second with what it found; the list then says up to when it looked, and **Load older** goes on from there. In the query API such a page of `traces` has `searchedToUnixMs`, can have fewer items than `limit`, and is not the last one while `older` is set. The MCP tools go on by themselves.
+
 ## 0.18.3
 
 No changes in this release.

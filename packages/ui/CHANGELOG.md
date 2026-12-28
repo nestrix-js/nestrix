@@ -1,5 +1,21 @@
 # @nestrix-js/ui
 
+## 0.18.4
+
+### Patch Changes
+
+- [#154](https://github.com/nestrix-js/nestrix/pull/154) [`5f799e7`](https://github.com/nestrix-js/nestrix/commit/5f799e72a15ae2556d7d64d2b84a9096f3207e5a) Thanks [@lamberto15](https://github.com/lamberto15)! - Dashboard: moving between pages shows the last answer at once and refreshes it behind. The Overview, the Errors page and the menu share one request instead of three, the Metrics page keeps its charts when the minute changes, and pointing at a page in the menu already asks for it. When a refresh fails, a notice says so and from when the shown data is.
+
+- [#165](https://github.com/nestrix-js/nestrix/pull/165) [`c60cb29`](https://github.com/nestrix-js/nestrix/commit/c60cb298e9e7e5af21079724e357b144eb8f002d) Thanks [@lamberto15](https://github.com/lamberto15)! - Server: the pages that were still slow over days on a store of 20 million spans answer in about a second or less after a restart, and in under half a second after that: the list of errors, "why did this route change", the charts of histogram metrics, and the logs of an environment that wrote little lately. They took 2 to 15 seconds after a restart. "Why did this route change" now compares a sample of about 200 traces from all over each side instead of the newest 2,000, and says of how many (`total` in the answer): the newest 2,000 of a busy route were its last few minutes, whatever the window. An error in fewer than about one request in a hundred can be missing from the sample. Migration `0033` adds two empty columns to `metric_hours` and blocks nothing; the hours of histograms stored before are added up again in the background, within a minute or so.
+  
+  API: the `series` of `GET /api/v1/routes` leaves out the buckets without requests, which made the answer megabytes for hundreds of routes over 7 days. A client that draws it puts them back: `windowMinutes` and `bucketMs` say how many there are, from `fromUnixMs` on. The dashboard does so.
+
+- [#161](https://github.com/nestrix-js/nestrix/pull/161) [`4e96ee0`](https://github.com/nestrix-js/nestrix/commit/4e96ee052533052bcc30bea6a75bb75b577ad026) Thanks [@lamberto15](https://github.com/lamberto15)! - Server and dashboard: the request list with filters that few requests match, such as one service and **Failed only**, no longer reads every stored trace. The server looks from the newest to the oldest and stops after about a second with what it found; the list then says up to when it looked, and **Load older** goes on from there. In the query API such a page of `traces` has `searchedToUnixMs`, can have fewer items than `limit`, and is not the last one while `older` is set. The MCP tools go on by themselves.
+
+- [#166](https://github.com/nestrix-js/nestrix/pull/166) [`d532fba`](https://github.com/nestrix-js/nestrix/commit/d532fba894d71be4fd43592d6c875a9250d5146f) Thanks [@lamberto15](https://github.com/lamberto15)! - Dashboard: the timeline above the request list no longer fails when the list is filtered by a longest duration. It leaves that filter out, as it does the shortest.
+
+- [#168](https://github.com/nestrix-js/nestrix/pull/168) [`20e7741`](https://github.com/nestrix-js/nestrix/commit/20e77416be786d51e330ede3fc05d6ea959d6a90) Thanks [@lamberto15](https://github.com/lamberto15)! - Dashboard: a long time range is written as "7 days" or "24 hours", not as "10080 minutes", and the timeline above the request list has whole numbers beside it, each once.
+
 ## 0.18.3
 
 No changes in this release.
