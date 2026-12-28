@@ -52,7 +52,7 @@ import { pollInterval, usePaused } from "@/lib/live";
 import { DEFAULT_WINDOW, errorGroupsQuery } from "@/lib/page-queries";
 import { attributeFilterParsers, attributeParams } from "@/lib/params";
 import { useService } from "@/lib/service";
-import { windowChoices, windowLabel } from "@/lib/windows";
+import { windowChoices, windowLabel, windowText } from "@/lib/windows";
 import {
   bucketTotals,
   type GroupState,
@@ -216,7 +216,7 @@ function GroupRow({
         <TableCell>
           <Sparkline
             values={group.series}
-            label={`${group.count} in the last ${windowMinutes} minutes`}
+            label={`${group.count} in the last ${windowText(windowMinutes)}`}
           />
         </TableCell>
         <TableCell>
@@ -639,7 +639,7 @@ export function ErrorGroups({ viewToggle }: { viewToggle: React.ReactNode }) {
       />
       <PageNote testId="groups-note">
         Grouped from the stored traces, which are sampled: counts cover the
-        errors in stored traces, last {shownWindow} minutes, not every error
+        errors in stored traces, last {windowText(shownWindow)}, not every error
         that happened.
       </PageNote>
 
@@ -792,8 +792,8 @@ export function ErrorGroups({ viewToggle }: { viewToggle: React.ReactNode }) {
             <EmptyState
               title={
                 triageView === "active"
-                  ? `No errors in the last ${shownWindow} minutes.`
-                  : `No ${triageView === "all" ? "" : `${triageView} `}error groups in the last ${shownWindow} minutes.`
+                  ? `No errors in the last ${windowText(shownWindow)}.`
+                  : `No ${triageView === "all" ? "" : `${triageView} `}error groups in the last ${windowText(shownWindow)}.`
               }
               testId="error-groups"
             >

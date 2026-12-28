@@ -21,6 +21,7 @@ import { formatDuration } from "@/lib/format";
 import { pollInterval, usePaused } from "@/lib/live";
 import { routeCompareQuery } from "@/lib/page-queries";
 import { cn } from "@/lib/utils";
+import { windowText } from "@/lib/windows";
 import {
   type CompareSortKey,
   formatDeltaCount,
@@ -251,7 +252,7 @@ export function ComparePanel({
 
       <PageNote testId="compare-note">
         {mode === "window"
-          ? `The last ${windowMinutes} minutes against the ${windowMinutes} minutes before${
+          ? `The last ${windowText(windowMinutes)} against the ${windowText(windowMinutes)} before${
               page === "stats" ? "" : ", counted before sampling"
             }.`
           : "Built from the stored traces, which are sampled: counts are of kept requests, not all requests."}

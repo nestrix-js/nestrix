@@ -39,7 +39,7 @@ import {
 import { routeWindowParser, stringParser } from "@/lib/params";
 import { useService } from "@/lib/service";
 import { cn, SELECTED_ROW } from "@/lib/utils";
-import { windowChoices, windowLabel } from "@/lib/windows";
+import { windowChoices, windowLabel, windowText } from "@/lib/windows";
 import {
   type RouteDetailScope,
   routeDetailHref,
@@ -414,7 +414,7 @@ export function RoutesPage() {
                   deltaTitle={changes.requests.title}
                   series={summary.requestSeries}
                   seriesColor="--chart-1"
-                  seriesLabel={`Requests per minute over the last ${shownWindow} minutes`}
+                  seriesLabel={`Requests per minute over the last ${windowText(shownWindow)}`}
                   source="counted before sampling"
                 />
                 <StatTile
@@ -431,7 +431,7 @@ export function RoutesPage() {
                   deltaTitle={changes.errorRate.title}
                   series={summary.errorSeries}
                   seriesColor="--destructive"
-                  seriesLabel={`Errors per minute over the last ${shownWindow} minutes`}
+                  seriesLabel={`Errors per minute over the last ${windowText(shownWindow)}`}
                   source="5xx or thrown · counted before sampling"
                 />
                 <StatTile
@@ -459,7 +459,7 @@ export function RoutesPage() {
               <Section
                 testId="card-top-p95"
                 title="Slowest by p95"
-                description={`Top ${top.length} by p95 over the last ${shownWindow} minutes`}
+                description={`Top ${top.length} by p95 over the last ${windowText(shownWindow)}`}
                 source="counted before sampling"
               >
                 <BarChart
@@ -545,7 +545,7 @@ export function RoutesPage() {
             </Section>
           ) : (
             <EmptyState
-              title={`No requests in the last ${shownWindow} minutes.`}
+              title={`No requests in the last ${windowText(shownWindow)}.`}
             >
               Routes appear here as the app handles requests.
             </EmptyState>
@@ -560,7 +560,7 @@ export function RoutesPage() {
             routes.length > 0 && (
               <p className="text-sm text-muted-foreground">
                 Select a route to see its latency and traffic over the last{" "}
-                {shownWindow} minutes.
+                {windowText(shownWindow)}.
               </p>
             )
           )}

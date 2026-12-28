@@ -7,6 +7,7 @@ import { ErrorState } from "@/components/kit/states";
 import { getRouteHistogram } from "@/lib/api";
 import { formatDuration } from "@/lib/format";
 import { pollInterval, usePaused } from "@/lib/live";
+import { windowText } from "@/lib/windows";
 import { HistogramChart, type Marker } from "@/views/routes/histogram-chart";
 import {
   bucketFilter,
@@ -102,7 +103,7 @@ export function RouteHistogram({
       {h !== undefined &&
         (h.count === 0 ? (
           <p className="text-sm text-muted-foreground">
-            No requests of this route in the last {windowMinutes} minutes.
+            No requests of this route in the last {windowText(windowMinutes)}.
           </p>
         ) : (
           <>

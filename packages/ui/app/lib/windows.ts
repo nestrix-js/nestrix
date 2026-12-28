@@ -7,6 +7,14 @@ export function windowLabel(minutes: number): string {
   return `${minutes} min`;
 }
 
+/** The same in a sentence: "60 minutes", "24 hours", "7 days". */
+export function windowText(minutes: number): string {
+  return windowLabel(minutes)
+    .replace(/ min$/, " minutes")
+    .replace(/ h$/, " hours")
+    .replace(/ d$/, " days");
+}
+
 /**
  * The windows a time picker offers: those `MetaResponse.statistics.windowMinutesOptions` lists
  * (15 and 60 until the meta answer arrives and when embedded; the standalone server adds 6 h to

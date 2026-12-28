@@ -31,7 +31,7 @@ import { DEFAULT_WINDOW, queriesQuery } from "@/lib/page-queries";
 import { routeWindowParser, stringParser } from "@/lib/params";
 import { useService } from "@/lib/service";
 import { cn } from "@/lib/utils";
-import { windowChoices, windowLabel } from "@/lib/windows";
+import { windowChoices, windowLabel, windowText } from "@/lib/windows";
 import {
   callsPerTrace,
   DEFAULT_SORT,
@@ -522,8 +522,8 @@ export function QueriesPage() {
                 query.q !== null
                   ? "No statement in this window contains that text."
                   : nplus
-                    ? `No statement ran 3 or more times in one trace in the last ${shownWindow} minutes.`
-                    : `No database or cache queries in the last ${shownWindow} minutes.`
+                    ? `No statement ran 3 or more times in one trace in the last ${windowText(shownWindow)}.`
+                    : `No database or cache queries in the last ${windowText(shownWindow)}.`
               }
             >
               {nplus || query.q !== null

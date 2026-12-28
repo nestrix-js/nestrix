@@ -7,10 +7,10 @@ import type {
   RouteStats,
 } from "@nestrix-js/protocol";
 import { TIME_KINDS } from "@/components/kit/category-style";
-
 import type { Tone } from "@/components/kit/format";
 import type { QueryParams } from "@/lib/api";
 import { formatDuration } from "@/lib/format";
+import { windowLabel } from "@/lib/windows";
 import {
   formatChange,
   formatErrorPercent,
@@ -394,7 +394,10 @@ export function sideNames(data: {
     (data.after.toUnixMs - data.after.fromUnixMs) / 60_000,
   );
   return minutes > 0
-    ? { before: `Previous ${minutes} min`, after: `Last ${minutes} min` }
+    ? {
+        before: `Previous ${windowLabel(minutes)}`,
+        after: `Last ${windowLabel(minutes)}`,
+      }
     : { before: "Previous window", after: "Current window" };
 }
 

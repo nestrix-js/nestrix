@@ -2,6 +2,7 @@ import type { TraceTimelineResponse } from "@nestrix-js/protocol";
 import { useEffect, useRef } from "react";
 import uPlot from "uplot";
 
+import { gridTicks } from "@/components/kit/chart-axis";
 import { Swatch } from "@/components/kit/donut";
 import { Section } from "@/components/kit/section";
 import { ErrorState } from "@/components/kit/states";
@@ -12,6 +13,7 @@ import {
   valueAxis,
 } from "@/components/kit/uplot-preset";
 import { Button } from "@/components/ui/button";
+import { windowText } from "@/lib/windows";
 import {
   formatClock,
   rangeOfBuckets,
@@ -94,7 +96,7 @@ export function RequestTimeline({
           {
             ...valueAxis((v) => String(Math.round(v)), 36),
             ticks: { show: false },
-            splits: (_u, _a, _min, max) => [0, max / 2, max],
+            splits: (_u, _a, _min, max) => [0, ...gridTicks(max, true)],
           },
         ],
         scales: {
@@ -208,7 +210,7 @@ export function RequestTimeline({
       title="Requests over time"
       description={
         data
-          ? `${sampled} sampled requests in ${data.windowMinutes} min. Drag over the chart, or click a bar, to filter the list by time.`
+          ? `${sampled.toLocaleString("en-US")} sampled requests in ${windowText(data.windowMinutes)}. Drag over the chart, or click a bar, to filter the list by time.`
           : "Drag over the chart, or click a bar, to filter the list by time."
       }
       source="from sampled traces"

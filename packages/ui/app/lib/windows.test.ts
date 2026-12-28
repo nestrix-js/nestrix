@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { windowChoices, windowLabel } from "@/lib/windows";
+import { windowChoices, windowLabel, windowText } from "@/lib/windows";
 
 describe("windows", () => {
   it("labels windows in the largest whole unit", () => {
@@ -10,6 +10,16 @@ describe("windows", () => {
       "24 h",
       "7 d",
       "30 d",
+    ]);
+  });
+
+  it("writes them out in a sentence", () => {
+    expect([15, 60, 360, 1440, 10_080].map(windowText)).toEqual([
+      "15 minutes",
+      "60 minutes",
+      "6 hours",
+      "24 hours",
+      "7 days",
     ]);
   });
 
