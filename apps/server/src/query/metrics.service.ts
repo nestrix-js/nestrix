@@ -534,29 +534,50 @@ export class MetricsService {
     const params: unknown[] = [
       new Date(win.fromMs - win.stepMs - MAX_GAP_SECONDS * 1000),
       new Date(win.toMs),
+      win.stepMs,
     ];
-    const result = await this.pool.query<{
-      service_name: string;
-      environment: string | null;
-      instance_id: string;
-      series_key: string;
+    // A cumulative row counts what it has more than the one before, so what the rows of a run add in a
+    // step is its last row there less the last one of the step before: the others are not sent. A run
+    // ends at a gap (the next one `begins` with a row that only the later ones are compared with) and
+    // at a restart (whose rows count from 0). A delta row is its own increase.
+    const near = `time_ns - before_ns BETWEEN 1 AND ${MAX_GAP_SECONDS * 1_000_000_000}`;
+    const sql = `SELECT series::text AS series, run::text AS run, begins, temporality, minute,
+              bounds::text AS bounds, buckets::text AS buckets
+         FROM (SELECT *, count(*) FILTER (WHERE apart) OVER w AS run,
+                      lead(apart) OVER w AS next_apart, lead(step) OVER w AS next_step
+                 FROM (SELECT *, (${near}) IS NOT TRUE AS begins,
+                              (${near} AND start_ns = before_start AND hist_count >= before_count) IS NOT TRUE AS apart
+                         FROM (SELECT *, (extract(epoch FROM minute) * 1000)::bigint / $3::bigint AS step,
+                                      lag(time_ns) OVER w AS before_ns, lag(start_ns) OVER w AS before_start,
+                                      lag(hist_count) OVER w AS before_count
+                                 FROM (SELECT hash_record_extended((service_name, environment, instance_id, series_key), 0) AS series,
+                                              temporality, minute, start_ns, time_ns, bounds, buckets, hist_count
+                                         FROM metric_minutes
+                                        WHERE minute >= $1 AND minute < $2 AND ${f.conditions(params).join(" AND ")}) m
+                               WINDOW w AS (PARTITION BY series ORDER BY minute)) a) b
+               WINDOW w AS (PARTITION BY series ORDER BY minute)) c
+        WHERE temporality = 'delta' OR begins OR next_apart IS NOT FALSE OR next_step <> step
+        ORDER BY c.series, c.minute
+        LIMIT ${MAX_HISTOGRAM_ROWS + 1}`;
+    const client = await this.pool.connect();
+    let result: pg.QueryResult<{
+      series: string;
+      run: string;
+      begins: boolean;
       temporality: string;
       minute: Date;
-      start_ns: string;
-      time_ns: string;
+      // The arrays as text: the driver's array parser is most of the time of a long range.
       bounds: string | null;
       buckets: string | null;
-      hist_count: number;
-    }>(
-      // The arrays as text: the driver's array parser is most of the time of a long range.
-      `SELECT service_name, environment, instance_id, series_key, temporality, minute,
-              start_ns::text AS start_ns, time_ns::text AS time_ns, bounds::text AS bounds,
-              buckets::text AS buckets, hist_count
-         FROM metric_minutes WHERE minute >= $1 AND minute < $2 AND ${f.conditions(params).join(" AND ")}
-        ORDER BY service_name, environment NULLS FIRST, instance_id, series_key, minute
-        LIMIT ${MAX_HISTOGRAM_ROWS + 1}`,
-      params,
-    );
+    }>;
+    try {
+      // The rows of a week are sorted with their arrays: on disk that is half of the time.
+      await client.query("BEGIN; SET LOCAL work_mem = '32MB'");
+      result = await client.query(sql, params);
+    } finally {
+      await client.query("ROLLBACK").catch(() => {});
+      client.release();
+    }
     if (result.rows.length > MAX_HISTOGRAM_ROWS) {
       throw new MetricsParamError(
         "The range holds too many histogram rows. Filter by service or instance, or use a shorter range.",
@@ -575,25 +596,14 @@ export class MetricsService {
       const last = prev;
       prev = row;
       if (row.minute.getTime() < win.fromMs) continue;
-      const contiguous =
-        last !== undefined &&
-        last.service_name === row.service_name &&
-        last.environment === row.environment &&
-        last.instance_id === row.instance_id &&
-        last.series_key === row.series_key;
-      let inc: number[] | null = null;
-      if (row.temporality === "delta") {
-        inc = row.buckets;
-      } else if (contiguous) {
-        const dt = Number(BigInt(row.time_ns) - BigInt(last.time_ns)) / 1e9;
-        if (dt > 0 && dt <= MAX_GAP_SECONDS) {
-          const reset =
-            row.start_ns !== last.start_ns ||
-            row.hist_count < last.hist_count ||
-            row.buckets.some((c, i) => c < (last.buckets[i] ?? 0));
-          inc = reset
-            ? row.buckets
-            : row.buckets.map((c, i) => c - (last.buckets[i] ?? 0));
+      let inc: number[] | null = row.buckets;
+      if (row.temporality !== "delta") {
+        if (row.begins) inc = null;
+        else if (last?.series === row.series && last.run === row.run) {
+          const before = last.buckets;
+          // A bucket that went down is a restart the other columns do not show.
+          if (row.buckets.every((c, i) => c >= (before[i] ?? 0)))
+            inc = row.buckets.map((c, i) => c - (before[i] ?? 0));
         }
       }
       if (inc === null || row.bounds === null) continue;

@@ -140,13 +140,21 @@ export class LogSearchService {
     }
     if (typeof v.traceId === "string")
       where.push(`l.trace_id = ${add(v.traceId)}`);
-    if (typeof v.text === "string") {
+    if (typeof v.text === "string" && v.match === "substring") {
+      const like = (text: string) =>
+        `ILIKE ${add(likePattern(text))} ESCAPE '\\'`;
+      // Lowercasing each line by the rules of its language is most of a scan. ASCII text needs only
+      // "C", which knows A to Z; it no longer finds an `İ` or a Kelvin sign by `i` or `k` (D-149).
+      // Of another text the longest part in ASCII is looked for first: few lines have it.
+      const ascii = (v.text.match(/[\x20-\x7e]+/g) ?? []).reduce(
+        (a, b) => (b.length > a.length ? b : a),
+        "",
+      );
+      if (ascii !== "") where.push(`l.body COLLATE "C" ${like(ascii)}`);
+      if (ascii !== v.text) where.push(`l.body ${like(v.text)}`);
+    } else if (typeof v.text === "string") {
       where.push(
-        v.match === "substring"
-          ? // Lowercasing each line by the rules of its language is most of a scan. ASCII text needs only
-            // "C", which knows A to Z; it no longer finds an `İ` or a Kelvin sign by `i` or `k` (D-149).
-            `l.body ${/^[\x20-\x7e]*$/.test(v.text) ? 'COLLATE "C" ' : ""}ILIKE ${add(likePattern(v.text))} ESCAPE '\\'`
-          : `to_tsvector('simple', l.body) @@ websearch_to_tsquery('simple', ${add(v.text)})`,
+        `to_tsvector('simple', l.body) @@ websearch_to_tsquery('simple', ${add(v.text)})`,
       );
     }
     if (typeof v.before === "string") {

@@ -11,6 +11,7 @@ import type {
   MetricSeriesResponse,
 } from "@nestrix-js/protocol";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { histogramQuantile } from "../../src/query/metrics.service.js";
 import { auth, JSON_TYPE, post } from "../ingest/helpers.js";
 import {
   createTestDb,
@@ -264,6 +265,54 @@ describe.skipIf(noDatabase)(`metrics ${skipReason}`, () => {
     expect(p95).toBeGreaterThan(0.1);
     expect(p95).toBeLessThanOrEqual(1);
     expect(s.series[0]?.values[0]).toBeNull();
+  });
+
+  it("a histogram's steps add up its minutes, over a restart and a gap", async () => {
+    // Two instances for 40 minutes: `r` restarts at minute 13 and at 21, where a step begins; `g` is
+    // silent from minute 5 to 17 (more than 10 minutes: what it counted meanwhile is left out).
+    const added = (i: number) => [1 + (i % 7), (i * 3) % 5, i % 3];
+    const step = 7;
+    const sums = Array.from({ length: 6 }, () => [0, 0, 0]);
+    const count = (i: number, counts: number[]) => {
+      const into = sums[Math.floor(i / step)] as number[];
+      counts.forEach((c, k) => {
+        into[k] = (into[k] ?? 0) + c;
+      });
+    };
+    const from = Math.floor(BASE / (step * MIN)) * step * MIN;
+    let r = [0, 0, 0];
+    let g = [0, 0, 0];
+    let start = from - MIN;
+    for (let i = 0; i < 40; i++) {
+      const t = from + i * MIN + 5_000;
+      if (i === 13 || i === 21) {
+        r = [0, 0, 0];
+        start = t - 1_000;
+      }
+      r = r.map((c, k) => c + (added(i)[k] as number));
+      g = g.map((c, k) => c + 2 * (added(i)[k] as number));
+      if (i > 0) count(i, added(i));
+      await send(resource("r", [histogram(t, start, r)], "hist"));
+      if (i >= 5 && i < 17) continue;
+      if (i > 0 && i !== 17)
+        count(
+          i,
+          added(i).map((c) => 2 * c),
+        );
+      await send(resource("g", [histogram(t, from - MIN, g)], "hist"));
+    }
+    const s = await server.json<MetricSeriesResponse>(
+      `/api/v1/metrics/series?metric=http.server.request.duration&service=hist&fromUnixMs=${from}&toUnixMs=${from + 42 * MIN}&stepMs=${step * MIN}`,
+    );
+    expect(s.timestamps).toHaveLength(6);
+    for (const [k, q] of [0.5, 0.95, 0.99].entries()) {
+      sums.forEach((counts, i) => {
+        expect(s.series[k]?.values[i], `${q} of step ${i}`).toBeCloseTo(
+          histogramQuantile([0.1, 1], counts, q) as number,
+          9,
+        );
+      });
+    }
   });
 
   it("answers 400 for a bad request and names the parameter", async () => {
