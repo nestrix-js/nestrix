@@ -1464,7 +1464,12 @@ export class QueryService {
     releaseB: string,
     scope: Scope,
   ): Promise<RouteReleaseCompareResponse> {
-    const q = releaseCompareSql(releaseA, releaseB, scope);
+    const q = releaseCompareSql(
+      releaseA,
+      releaseB,
+      scope,
+      await this.factsComplete(),
+    );
     const [rows, releases] = await Promise.all([
       this.rows<ReleaseRow>(q.text, q.values),
       this.releases(scope),
@@ -1780,9 +1785,17 @@ export class QueryService {
     );
   }
 
+  /** False while traces stored before the upgrade are missing in `trace_facts` (D-150). */
+  private async factsComplete(): Promise<boolean> {
+    const state = await this.rows<{ from_trace: string }>(
+      "SELECT from_trace::text AS from_trace FROM trace_facts_state",
+    );
+    return state[0]?.from_trace === "0";
+  }
+
   /**
    * The same from `trace_kind_minutes` when the filters are all on the kind (in whole minutes), else
-   * from `trace_facts`. `undefined` while traces stored before the upgrade are missing there.
+   * from `trace_facts`. `undefined` while traces are missing there.
    */
   private async factsTimeline(
     v: Values,
@@ -1790,10 +1803,7 @@ export class QueryService {
     to: number,
     bucketMs: number,
   ): Promise<TimelineRow[] | undefined> {
-    const state = await this.rows<{ from_trace: string }>(
-      "SELECT from_trace::text AS from_trace FROM trace_facts_state",
-    );
-    if (state[0]?.from_trace !== "0") return undefined;
+    if (!(await this.factsComplete())) return undefined;
     const params = new Params();
     const unused = () => "";
     const byKind =
