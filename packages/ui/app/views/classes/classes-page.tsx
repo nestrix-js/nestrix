@@ -32,7 +32,7 @@ import { classesQuery, DEFAULT_WINDOW } from "@/lib/page-queries";
 import { routeWindowParser, stringParser } from "@/lib/params";
 import { useService } from "@/lib/service";
 import { cn } from "@/lib/utils";
-import { windowChoices, windowLabel } from "@/lib/windows";
+import { windowChoices, windowLabel, windowText } from "@/lib/windows";
 import { classChanges, rowAvgChange } from "@/views/classes/class-changes";
 import {
   formatShare,
@@ -255,7 +255,7 @@ export function ClassesPage() {
           testId="methods-no-data-in-range"
           title="No method spans from this service in the selected range."
         >
-          {`The service has sent method spans before, but none in the last ${shownWindow} minutes. Widen the range with the window buttons above.`}
+          {`The service has sent method spans before, but none in the last ${windowText(shownWindow)}. Widen the range with the window buttons above.`}
         </EmptyState>
       )}
 
@@ -534,8 +534,8 @@ export function ClassesPage() {
               testId="classes"
               title={
                 query.class !== null
-                  ? `No calls of ${query.class} in the last ${shownWindow} minutes.`
-                  : `No method calls in the last ${shownWindow} minutes.`
+                  ? `No calls of ${query.class} in the last ${windowText(shownWindow)}.`
+                  : `No method calls in the last ${windowText(shownWindow)}.`
               }
             >
               Classes appear here once their methods are called.

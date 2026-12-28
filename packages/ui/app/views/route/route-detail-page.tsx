@@ -25,6 +25,7 @@ import {
 import { routeWindowParser, stringParser } from "@/lib/params";
 import { useService } from "@/lib/service";
 import { useNow } from "@/lib/use-now";
+import { windowText } from "@/lib/windows";
 import {
   explainParams,
   noTraces,
@@ -314,7 +315,7 @@ export function RouteDetailPage() {
           Nestrix has no sampled trace of {label} in{" "}
           {data.mode === "release"
             ? "these releases"
-            : `the last ${windowMinutes * 2} minutes`}
+            : `the last ${windowText(windowMinutes * 2)}`}
           . The route may not exist, may be named differently, or may not have
           been called since the traces were kept.
         </EmptyState>
@@ -374,7 +375,7 @@ export function RouteDetailPage() {
             <Section
               title="Latency distribution"
               testId="card-histogram"
-              source={`Last ${windowMinutes} minutes, counted before sampling${
+              source={`Last ${windowText(windowMinutes)}, counted before sampling${
                 data.mode === "release" ? " (the window, not the releases)" : ""
               }`}
             >

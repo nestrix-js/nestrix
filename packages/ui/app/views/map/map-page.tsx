@@ -43,7 +43,7 @@ import { DEFAULT_WINDOW, mapQuery } from "@/lib/page-queries";
 import { routeWindowParser } from "@/lib/params";
 import { useService } from "@/lib/service";
 import { cn } from "@/lib/utils";
-import { windowChoices, windowLabel } from "@/lib/windows";
+import { windowChoices, windowLabel, windowText } from "@/lib/windows";
 import { edgeP95Change, mapChanges } from "@/views/map/map-changes";
 import {
   type ErrorLevel,
@@ -379,7 +379,7 @@ export function MapPage() {
         (layout.edges.length === 0 ? (
           <EmptyState
             testId="map-empty"
-            title={`No calls to other services in the last ${shownWindow} minutes.`}
+            title={`No calls to other services in the last ${windowText(shownWindow)}.`}
           >
             Calls to databases, caches, queues and other services appear here as
             the app makes them.

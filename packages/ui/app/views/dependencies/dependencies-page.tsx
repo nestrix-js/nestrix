@@ -46,7 +46,7 @@ import { DEFAULT_WINDOW, dependenciesQuery } from "@/lib/page-queries";
 import { routeWindowParser, stringParser } from "@/lib/params";
 import { useService } from "@/lib/service";
 import { cn } from "@/lib/utils";
-import { windowChoices, windowLabel } from "@/lib/windows";
+import { windowChoices, windowLabel, windowText } from "@/lib/windows";
 import {
   dependencyChanges,
   rowP95Change,
@@ -342,8 +342,8 @@ export function DependenciesPage() {
         (rows.length === 0 ? (
           <EmptyState testId="dependencies-empty" title="No outbound calls">
             {query.name !== null
-              ? `No calls to ${query.name} in the last ${shownWindow} minutes.`
-              : `No outbound calls in the last ${shownWindow} minutes. Databases, caches, HTTP services and queues the app calls appear here as it handles requests.`}
+              ? `No calls to ${query.name} in the last ${windowText(shownWindow)}.`
+              : `No outbound calls in the last ${windowText(shownWindow)}. Databases, caches, HTTP services and queues the app calls appear here as it handles requests.`}
           </EmptyState>
         ) : (
           <>
