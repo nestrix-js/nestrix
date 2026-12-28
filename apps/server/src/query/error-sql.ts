@@ -81,6 +81,18 @@ export function occurrenceSql(s: string, from?: string): string {
 }
 
 /**
+ * The trace of `s`, a span or a `stored` occurrence, has these indexed attribute values (D-102):
+ * `attributes` is the bind parameter of a JSON object. An occurrence has those of its trace beside it
+ * (D-152), but for a row of a release before migration 0034.
+ */
+export function attributesSql(attributes: string, stored: boolean): string {
+  const ofTrace = `EXISTS (SELECT 1 FROM traces t WHERE t.trace_id = s.trace_id AND t.indexed_attributes @> ${attributes}::jsonb)`;
+  return stored
+    ? `(s.root_attributes @> ${attributes}::jsonb OR (s.root_attributes IS NULL AND ${ofTrace}))`
+    : ofTrace;
+}
+
+/**
  * `traces.has_errors` with the fallback for rows stored before migration 0012 (`NULL`: any error
  * span), or the root's own error (D-94). Written exactly as the predicate of the partial index
  * `traces_has_errors_seq_idx` (migration 0013), so the planner can use it.
@@ -111,9 +123,9 @@ export function occurrencesSql(
               s.http_route, s.http_method, s.http_status, s.service_name, s.environment,
               s.ingest_seq::text AS ingest_seq,
               t.http_route AS root_route, t.http_method AS root_method, t.http_status AS root_status,
-              t.release AS root_release
+              t.release AS root_release, t.indexed_attributes AS root_attributes
          FROM page s
-         LEFT JOIN (SELECT trace_id, http_route, http_method, http_status, release FROM traces
+         LEFT JOIN (SELECT trace_id, http_route, http_method, http_status, release, indexed_attributes FROM traces
                      WHERE trace_id = ANY (ARRAY(SELECT DISTINCT trace_id FROM page))) t ON t.trace_id = s.trace_id
         ORDER BY ${order}`;
 }

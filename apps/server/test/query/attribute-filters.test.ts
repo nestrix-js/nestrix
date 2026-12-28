@@ -13,9 +13,10 @@ import type {
   TraceListResponse,
   TraceTimelineResponse,
 } from "@nestrix-js/protocol";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { loadConfig } from "../../src/config.js";
 import type { IngestSpan } from "../../src/ingest/model.js";
+import { SpanRollups } from "../../src/storage/span-rollups.js";
 import { PostgresIngestSink } from "../../src/storage/writer.js";
 import {
   batch,
@@ -234,6 +235,87 @@ describe.skipIf(noDatabase)(`attribute filters ${skipReason}`, () => {
     expect(groups.groups.map((g) => g.pattern)).toEqual(["stock missing"]);
     const all = await server.json<ErrorGroupsResponse>("/api/v1/errors/groups");
     expect(all.groups).toHaveLength(2);
+  });
+
+  it("filters errors by the attributes beside them, and by the trace of an error without (D-152)", async () => {
+    const answers = async (tenant: string) => [
+      (
+        await server.json<ErrorListResponse>(
+          `/api/v1/errors?attr.tenant.id=${tenant}`,
+        )
+      ).items.map((e) => e.traceId),
+      (
+        await server.json<ErrorGroupsResponse>(
+          `/api/v1/errors/groups?attr.tenant.id=${tenant}`,
+        )
+      ).groups.map((g) => `${g.pattern} ${g.count}`),
+    ];
+    const both = async () => [await answers("acme"), await answers("globex")];
+    // The first run after the start copies what was stored: whether it has begun is chance.
+    await vi.waitFor(
+      async () =>
+        expect(await server.app.get(SpanRollups).freshErrors()).toBe(0),
+      { timeout: 10_000 },
+    );
+    const expected = await both();
+    expect(expected.flat(2)).toHaveLength(4);
+    const stored = await db.pool.query(
+      `SELECT o.trace_id, o.root_attributes, coalesce(t.indexed_attributes, '{}') AS of_trace
+         FROM error_occurrences o JOIN traces t USING (trace_id)`,
+    );
+    expect(stored.rows.length).toBeGreaterThan(1);
+    for (const row of stored.rows)
+      expect(row.root_attributes).toEqual(row.of_trace);
+    // A row of a release before migration 0034.
+    await db.pool.query(
+      "UPDATE error_occurrences SET root_attributes = NULL WHERE trace_id = $1",
+      [tid(2)],
+    );
+    expect(await both()).toEqual(expected);
+    // As right after the upgrade: nothing is copied yet.
+    await db.pool.query("TRUNCATE error_occurrences");
+    expect((await both()).flat(2)).toEqual([]);
+    await db.pool.query(
+      "UPDATE error_occurrence_state SET complete_from = 'infinity'",
+    );
+    expect(await both()).toEqual(expected);
+  });
+
+  it("an attribute that comes after the error is beside it too (D-152)", async () => {
+    const traceId = tid(40);
+    const failed = span({
+      traceId,
+      startMs: NOW - 5_000,
+      durationMs: 1,
+      status: ERROR,
+    });
+    const sink = server.app.get(PostgresIngestSink);
+    await sink.write(batch("shop", [failed]));
+    const attributes = async () => {
+      await server.app.get(SpanRollups).freshErrors();
+      const { rows } = await db.pool.query(
+        "SELECT root_attributes FROM error_occurrences WHERE trace_id = $1",
+        [traceId],
+      );
+      return rows.map((r) => r.root_attributes);
+    };
+    await vi.waitFor(async () => expect(await attributes()).toEqual([{}]), {
+      timeout: 10_000,
+    });
+    await sink.write(
+      batch("shop", [
+        span({
+          traceId,
+          startMs: NOW - 4_000,
+          durationMs: 1,
+          attributes: { "tenant.id": "late" },
+        }),
+      ]),
+    );
+    await vi.waitFor(
+      async () => expect(await attributes()).toEqual([{ "tenant.id": "late" }]),
+      { timeout: 10_000 },
+    );
   });
 
   it("answers 400 for a key that is not indexed, a fifth filter, a long value, a repeated key", async () => {

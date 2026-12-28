@@ -270,7 +270,9 @@ describe.skipIf(noDatabase)(`span rollups ${skipReason}`, () => {
       storedOccurrencesSql("", order, 1e6),
     );
     expect(stored.length).toBeGreaterThan(50);
-    expect(stored).toEqual(raw.map(({ ingest_seq: _, ...row }) => row));
+    expect(stored).toEqual(
+      raw.map(({ ingest_seq: _, root_attributes: __, ...row }) => row),
+    );
   };
   /** `statement_minutes` gives the Queries page what a read of the spans gives (D-144). */
   const compareStatements = async () => {

@@ -515,6 +515,8 @@ Rolling upgrade, no coordinated stop. Migration `0030_statement_minutes.sql` cre
 
 Rolling upgrade, no coordinated stop. Migration `0029_error_occurrences.sql` creates empty tables and replaces the function of the triggers of `0027`, so it is quick and ingest does not wait. The occurrences stored before are copied after the start, in the background, newest first (about 5,000 a step); until the copy reaches a page's window, that page reads the spans as before. `SELECT complete_from FROM error_occurrence_state` is `1970-01-01` when it is done.
 
+Migration `0034_error_attributes.sql` adds a column to that table for the filter by an attribute (D-152) and empties it, so that the same copy fills it again. It is quick too, and ingest does not use that table. Until the copy is done the error pages read the spans, which can take some seconds the first time. Measured with PostgreSQL and the server on 1 CPU: 10,700 errors in 74 seconds.
+
 ### Upgrading to the index of error occurrences
 
 Rolling upgrade, no coordinated stop. Migration `0028_spans_occurrence_index.sql` builds the partial index `spans_occurrences_idx`, so that the Overview and the error pages read the errors they show, not every span an error passed through. As with `0024` below, span ingest waits while it builds (exports wait, or are answered 503 and retried), and the build reads every partition. On a large install build it first, without blocking ingest; the migration then does nothing:

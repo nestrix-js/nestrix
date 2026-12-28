@@ -89,27 +89,41 @@ export const MAX_RELEASES = 20;
 
 /**
  * Per route and release, the count, error count and nearest-rank p50 and p95 (`percentile_disc`,
- * the embedded dashboard's definition) of the HTTP traces of `releaseA` and `releaseB`.
+ * the embedded dashboard's definition) of the HTTP traces of `releaseA` and `releaseB`: from
+ * `traces`, or from `trace_facts` (D-152) when `facts` has all of them.
  */
 export function releaseCompareSql(
   releaseA: string,
   releaseB: string,
   scope: Scope,
+  facts = false,
 ): { text: string; values: unknown[] } {
   const values: unknown[] = [[releaseA, releaseB]];
-  const serviceFilter = scopeSql(scope, adder(values))
-    .map((c) => `AND ${c}`)
-    .join(" ");
-  return {
-    text: `SELECT release, http_method AS method, http_route AS route,
-                  count(*)::int AS count,
+  const where = [
+    "release = ANY($1::text[])",
+    "trace_type = 'http'",
+    "http_route IS NOT NULL",
+    "http_method IS NOT NULL",
+    ...scopeSql(scope, adder(values)),
+  ].join(" AND ");
+  const figures = `count(*)::int AS count,
                   (count(*) FILTER (WHERE is_error))::int AS errors,
                   (percentile_disc(0.5) WITHIN GROUP (ORDER BY duration_ns))::float8 / 1e6 AS p50_ms,
-                  (percentile_disc(0.95) WITHIN GROUP (ORDER BY duration_ns))::float8 / 1e6 AS p95_ms
-             FROM traces
-            WHERE release = ANY($1::text[]) AND trace_type = 'http'
-                  AND http_route IS NOT NULL AND http_method IS NOT NULL ${serviceFilter}
-            GROUP BY release, http_method, http_route`,
+                  (percentile_disc(0.95) WITHIN GROUP (ORDER BY duration_ns))::float8 / 1e6 AS p95_ms`;
+  return {
+    text: facts
+      ? // Grouped by a number: sorting that many rows by three texts takes longer than the rest.
+        `WITH kinds AS MATERIALIZED (
+           SELECT DISTINCT ON (id) id, is_error, release, http_method AS method, http_route AS route,
+                  dense_rank() OVER (ORDER BY release, http_method, http_route) AS side
+             FROM trace_kinds WHERE ${where}
+         )
+         SELECT * FROM (SELECT side, ${figures}
+                          FROM trace_facts f JOIN kinds k ON k.id = f.kind GROUP BY side) s
+           JOIN (SELECT DISTINCT side, release, method, route FROM kinds) n USING (side)`
+      : `SELECT release, http_method AS method, http_route AS route, ${figures}
+           FROM traces WHERE ${where}
+          GROUP BY release, http_method, http_route`,
     values,
   };
 }

@@ -85,6 +85,7 @@ import {
   type ReleaseCount,
 } from "./error-insights.js";
 import {
+  attributesSql,
   countedOccurrencesSql,
   occurrenceSql,
   occurrencesSql,
@@ -823,13 +824,8 @@ export class QueryService {
     const limit = v.limit as number;
     const params = new Params();
     const where = scopeSql(scopeOf(v), params.add, "s");
-    // D-102: the error's trace has these indexed attribute values.
-    const attributes = attributesJson(v);
-    if (attributes !== undefined) {
-      where.push(
-        `EXISTS (SELECT 1 FROM traces t WHERE t.trace_id = s.trace_id AND t.indexed_attributes @> ${params.add(attributes)}::jsonb)`,
-      );
-    }
+    const json = attributesJson(v);
+    const attributes = json === undefined ? undefined : params.add(json);
     const position = (cursor: ErrorPosition, operator: "<" | ">"): string =>
       `(s.start_time, s.trace_id, s.span_id) ${operator} (${params.add(cursor.ts)}::timestamptz, ${params.add(cursor.traceId)}, ${params.add(cursor.spanId)})`;
 
@@ -863,13 +859,23 @@ export class QueryService {
     const stored = !afterSeq && (await this.rollups.freshErrors()) === 0;
     const route = v.route === undefined ? undefined : params.add(v.route);
     const size = params.add(limit + 1);
-    const read = (table: string, conditions: readonly string[]) =>
+    const read = (
+      table: "spans" | "error_occurrences",
+      conditions: readonly string[],
+    ) =>
       `(SELECT s.trace_id, s.span_id, s.name, s.kind, s.status_message, s.events,
                s.start_ns::text AS start_ns, s.end_ns::text AS end_ns,
                s.http_route, s.http_method, s.http_status,
                ${TS_SQL.replace("%s", "s.start_time")} AS ts, s.start_time AS order_time
           FROM ${table} s
-         WHERE ${[...conditions, ...where, ...(cursorCondition ? [cursorCondition] : [])].join(" AND ")}
+         WHERE ${[
+           ...conditions,
+           ...where,
+           ...(attributes === undefined
+             ? []
+             : [attributesSql(attributes, table === "error_occurrences")]),
+           ...(cursorCondition ? [cursorCondition] : []),
+         ].join(" AND ")}
          ORDER BY s.start_time DESC, s.trace_id DESC, s.span_id DESC LIMIT ${size})`;
     // Error occurrences only: propagated and expected exceptions are not counted (D-93, D-94).
     const fromSpans = (...conditions: string[]) =>
@@ -1121,15 +1127,11 @@ export class QueryService {
       );
     }
     where.push(...scopeSql(scope, params.add, "s"));
-    // D-102: the error's trace has these indexed attribute values (a JSON object, a bind parameter).
     if (options.attributes !== undefined) {
-      where.push(
-        `t.indexed_attributes @> ${params.add(options.attributes)}::jsonb`,
-      );
+      where.push(attributesSql(params.add(options.attributes), stored));
     }
     const dir = options.ascending === true ? "ASC" : "DESC";
-    const rest = `${options.attributes === undefined ? "" : "JOIN traces t ON t.trace_id = s.trace_id"}
-          WHERE ${where.join(" AND ")}`;
+    const rest = `WHERE ${where.join(" AND ")}`;
     const order = `s.start_time ${dir}, s.trace_id ${dir}, s.span_id ${dir}`;
     if (stored && options.counted !== undefined) {
       const counted = await this.rows<CountedRow>(
@@ -1464,7 +1466,12 @@ export class QueryService {
     releaseB: string,
     scope: Scope,
   ): Promise<RouteReleaseCompareResponse> {
-    const q = releaseCompareSql(releaseA, releaseB, scope);
+    const q = releaseCompareSql(
+      releaseA,
+      releaseB,
+      scope,
+      await this.factsComplete(),
+    );
     const [rows, releases] = await Promise.all([
       this.rows<ReleaseRow>(q.text, q.values),
       this.releases(scope),
@@ -1780,9 +1787,17 @@ export class QueryService {
     );
   }
 
+  /** False while traces stored before the upgrade are missing in `trace_facts` (D-150). */
+  private async factsComplete(): Promise<boolean> {
+    const state = await this.rows<{ from_trace: string }>(
+      "SELECT from_trace::text AS from_trace FROM trace_facts_state",
+    );
+    return state[0]?.from_trace === "0";
+  }
+
   /**
    * The same from `trace_kind_minutes` when the filters are all on the kind (in whole minutes), else
-   * from `trace_facts`. `undefined` while traces stored before the upgrade are missing there.
+   * from `trace_facts`. `undefined` while traces are missing there.
    */
   private async factsTimeline(
     v: Values,
@@ -1790,10 +1805,7 @@ export class QueryService {
     to: number,
     bucketMs: number,
   ): Promise<TimelineRow[] | undefined> {
-    const state = await this.rows<{ from_trace: string }>(
-      "SELECT from_trace::text AS from_trace FROM trace_facts_state",
-    );
-    if (state[0]?.from_trace !== "0") return undefined;
+    if (!(await this.factsComplete())) return undefined;
     const params = new Params();
     const unused = () => "";
     const byKind =

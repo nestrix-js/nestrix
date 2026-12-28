@@ -311,6 +311,59 @@ describe.skipIf(noDatabase)(`trace facts (seed ${SEED}) ${skipReason}`, () => {
     expect(wrong).toEqual([]);
   });
 
+  /** Two releases per route (D-152), against the rows of `traces`. */
+  const compareReleases = async () => {
+    for (const scope of [{}, { service: "web" }, { environment: "unset" }]) {
+      const { mode, routes } = await service.releaseCompare(
+        "1.0.0",
+        "1.0.1",
+        scope,
+      );
+      expect(mode).toBe("release");
+      const side = (release: string, method: string, route: string) => {
+        const of = expected({ type: "http", release, route, ...scope })
+          .filter((r) => r.http_method === method)
+          .sort((a, b) => a.duration_ms - b.duration_ms);
+        const rank = (p: number) =>
+          of.length === 0
+            ? 0
+            : Math.round(
+                (of[Math.ceil(of.length * p) - 1] as Row).duration_ms * 1e3,
+              ) / 1e3;
+        return {
+          count: of.length,
+          errors: of.filter((r) => r.is_error).length,
+          p50Ms: rank(0.5),
+          p95Ms: rank(0.95),
+        };
+      };
+      for (const r of routes)
+        expect(r).toMatchObject({
+          before: side("1.0.0", r.method, r.route),
+          after: side("1.0.1", r.method, r.route),
+        });
+      const total = expected({ type: "http", ...scope }).filter(
+        (r) => r.release !== null && r.http_route !== null,
+      ).length;
+      expect(
+        routes.reduce((n, r) => n + r.before.count + r.after.count, 0),
+      ).toBe(total);
+      if (!("environment" in scope)) expect(total).toBeGreaterThan(50);
+    }
+  };
+
+  it("compares two releases from the facts as from the traces", async () => {
+    const read = vi.spyOn(
+      service as unknown as { rows(text: string): Promise<unknown> },
+      "rows",
+    );
+    await compareReleases();
+    expect(
+      read.mock.calls.some(([q]) => q.includes("FROM trace_facts f")),
+    ).toBe(true);
+    read.mockRestore();
+  });
+
   it("live updates: what came after the head, and only that", async () => {
     const head = (await service.listTraces({ limit: 1 })).head as string;
     const before = new Set(rows.map((r) => r.trace_id));
@@ -351,6 +404,7 @@ describe.skipIf(noDatabase)(`trace facts (seed ${SEED}) ${skipReason}`, () => {
       [Math.floor((await from()) / 2)],
     );
     await compare();
+    await compareReleases();
     while (await step());
     expect(await from()).toBe(0);
     await compare();

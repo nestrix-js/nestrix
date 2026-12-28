@@ -432,6 +432,7 @@ const OCCURRENCE_COLUMNS: Record<string, string> = {
   root_method: "root_method",
   root_status: "root_status",
   root_release: "root_release",
+  root_attributes: "coalesce(root_attributes, '{}')",
 };
 /** Copies the occurrences among the spans `where` that started on a day that is kept (`$1`). */
 const copyOccurrences = (where: string) =>
