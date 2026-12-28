@@ -36,6 +36,7 @@ import {
   createTestDb,
   hex,
   noDatabase,
+  random,
   type SpanInit,
   skipReason,
   span,
@@ -50,16 +51,6 @@ const FROM = new Date(NOW - 60 * MIN);
 const TO = new Date(NOW + 60 * MIN);
 const SEED = Number(process.env.ROLLUP_SEED ?? Date.now() % 1e9);
 
-/** mulberry32: a failed run is repeated with its seed. */
-function random(seed: number): () => number {
-  let a = seed;
-  return () => {
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32;
-  };
-}
 const rnd = random(SEED);
 const int = (n: number) => Math.floor(rnd() * n);
 const pick = <T>(of: readonly T[]) => of[int(of.length)] as T;

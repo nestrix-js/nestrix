@@ -10,6 +10,7 @@
 import type { OverviewStatusMix, QuerySort } from "@nestrix-js/protocol";
 import type pg from "pg";
 import { estimateQuantile, HISTOGRAM_BUCKETS } from "../storage/histogram.js";
+import { type MinuteTable, minuteRows } from "../storage/hours.js";
 import { ROLLUP_KINDS } from "../storage/span-rollups.js";
 import type { KindRow, RouteKinds, SpanFacts } from "./overview-compute.js";
 import { MAX_EXAMPLES, type StatementRow } from "./queries-sql.js";
@@ -76,6 +77,20 @@ function rangeSql(
   ];
 }
 
+/** A `FROM` item with the rows of `table` in the range, whole hours as one row each (D-147). */
+function rowsSql(
+  table: MinuteTable,
+  q: { fromMs: number; toMs: number; scope?: Scope | undefined },
+  p: Params,
+): string {
+  return minuteRows(
+    table,
+    { fromMs: q.fromMs, toMs: q.toMs + 1 },
+    scopeSql(q.scope ?? {}, p.add),
+    p.add,
+  );
+}
+
 /** The start of a row's bucket, Unix ms (see `RouteRollupQuery.bucketMs`). */
 function bucketSql(
   q: { fromMs: number; bucketMs: number; originMs?: number },
@@ -125,17 +140,16 @@ export interface ClassRollupRow {
   maxMs: number;
 }
 
-/** Sums of `class_minutes` per (class, method, kind) over `fromMs <= minute <= toMs`. */
+/** Sums of the methods' calls per (class, method, kind) over `fromMs <= minute <= toMs`. */
 export async function classRollups(
   db: pg.Pool | pg.PoolClient,
   q: { fromMs: number; toMs: number; scope?: Scope | undefined },
 ): Promise<ClassRollupRow[]> {
   const p = new Params();
-  const where = rangeSql(q, p);
   const { rows } = await db.query<Record<string, unknown>>(
     `SELECT class_name, method_name, class_kind, sum(count)::float8 AS count,
             sum(errors)::float8 AS errors, sum(total_ms) AS total_ms, max(max_ms) AS max_ms
-       FROM class_minutes WHERE ${where.join(" AND ")}
+       FROM ${rowsSql("class_minutes", q, p)}
       GROUP BY 1, 2, 3`,
     p.values,
   );
@@ -171,7 +185,7 @@ export async function classOwnTimes(
     own_avg_ms: number;
   }>(
     `SELECT class_name, method_name, sum(own_ms) / sum(calls) AS own_avg_ms
-       FROM class_own_minutes WHERE ${rangeSql(q, p).join(" AND ")}
+       FROM ${rowsSql("class_own_minutes", q, p)}
       GROUP BY 1, 2 HAVING sum(calls) > 0`,
     p.values,
   );

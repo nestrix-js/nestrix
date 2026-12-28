@@ -342,7 +342,7 @@ export type ProfileIdParamsSpec = typeof profileIdParams;
  * `GET <path>/api/v1/metrics/series` (issue #18, standalone server with `NESTRIX_METRICS=on`).
  * `metric` is required (a catalog name; another is a `400`). `fromUnixMs`/`toUnixMs` default to the
  * last hour; `toUnixMs` must be after `fromUnixMs`. `stepMs` defaults to the smallest whole minute
- * that gives at most 360 buckets; at most 1,440 buckets. `by=instance` returns one series per
+ * that gives at most 360 buckets, above 15 minutes to whole hours (D-147); at most 1,440 buckets. `by=instance` returns one series per
  * instance (at most 20, most data first) instead of one across instances; not for histograms.
  * `environment` as on the other routes (D-101).
  */

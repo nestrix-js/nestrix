@@ -52,6 +52,7 @@ Run `apps/server/scripts/footprint-load.mjs` against a fresh server and read the
 | `traces` | 20 000 | 15.9 MB | 795 bytes |
 | `logs` (trace logs) | 40 000 | 21.0 MB | 525 bytes |
 | `route_minutes`, `class_minutes` (rollups) | one row per route or class per minute | 0.1 MB each | not per span |
+| `class_hours`, `class_own_hours`, `metric_hours` | one row per method or metric series per hour | about 1% of their minutes (measured on 7 days of them) | not per span |
 | Whole database, growth over the empty one | | 117 MB | **5.9 KB per trace**, about **980 bytes per span** with its share of trace row and logs |
 
 (The empty database is 9.6 MB.) So the shape above costs about 1 KB per span all in. Your spans will differ: more attributes, longer statements or messages, or no logs move it. Measure your own with the script, or take the formula below and a safety factor.

@@ -65,6 +65,7 @@ describe.skipIf(noDatabase)(`migrations ${skipReason}`, () => {
       "0028_spans_occurrence_index.sql",
       "0029_error_occurrences.sql",
       "0030_statement_minutes.sql",
+      "0031_hours.sql",
     ];
     const applied = [...a.applied, ...b.applied];
     expect(applied).toEqual(all);
@@ -188,6 +189,7 @@ describe.skipIf(noDatabase)(
       await rm(join(dir, "0028_spans_occurrence_index.sql"));
       await rm(join(dir, "0029_error_occurrences.sql"));
       await rm(join(dir, "0030_statement_minutes.sql"));
+      await rm(join(dir, "0031_hours.sql"));
       expect((await runMigrations(db.pool, dir)).applied.at(-1)).toBe(
         "0021_logs_search.sql",
       );
@@ -237,6 +239,7 @@ describe.skipIf(noDatabase)(
         "0028_spans_occurrence_index.sql",
         "0029_error_occurrences.sql",
         "0030_statement_minutes.sql",
+        "0031_hours.sql",
       ]);
       const after = await db.pool.query(
         "SELECT indexname FROM pg_indexes WHERE tablename = $1 ORDER BY 1",
@@ -287,6 +290,7 @@ describe.skipIf(noDatabase)(
       await rm(join(dir, "0028_spans_occurrence_index.sql"));
       await rm(join(dir, "0029_error_occurrences.sql"));
       await rm(join(dir, "0030_statement_minutes.sql"));
+      await rm(join(dir, "0031_hours.sql"));
       expect((await runMigrations(db.pool, dir)).applied.at(-1)).toBe(
         "0022_logs_search_indexes.sql",
       );
@@ -334,6 +338,7 @@ describe.skipIf(noDatabase)(
         "0028_spans_occurrence_index.sql",
         "0029_error_occurrences.sql",
         "0030_statement_minutes.sql",
+        "0031_hours.sql",
       ]);
       expect(await indexes()).toEqual(before);
       const parent = await db.pool.query<{ indisvalid: boolean }>(
@@ -369,6 +374,7 @@ describe.skipIf(noDatabase)(
         await rm(join(dir, "0028_spans_occurrence_index.sql"));
         await rm(join(dir, "0029_error_occurrences.sql"));
         await rm(join(dir, "0030_statement_minutes.sql"));
+        await rm(join(dir, "0031_hours.sql"));
         await runMigrations(db2.pool, dir);
         const day = utcDay(Date.now());
         await addPartition(db2.pool, "spans", day);
