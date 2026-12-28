@@ -128,7 +128,7 @@ describe.skipIf(noDatabase)(`environments ${skipReason}`, () => {
       });
     }
     const totals = (environment: string | null) =>
-      rangeTotals(db.pool, "api", environment, null, NOW - 5 * MIN, NOW);
+      rangeTotals(db.pool, "api", environment, null, NOW - 5 * MIN, NOW, true);
     expect((await totals("staging")).errors).toBe(5);
     expect((await totals("production")).count).toBe(100);
     expect((await totals("unset")).count).toBe(100);

@@ -219,10 +219,12 @@ export async function callRollups(
       service: "to_service",
       environment: "to_environment",
     }).join(" AND ") || "true";
+  // The example of the slowest call: as the largest text of its time (16 characters) and its trace,
+  // because an ordered aggregate sorts all rows, through the disk.
   const { rows } = await db.query<Record<string, unknown>>(
     `SELECT ${bucketSql(q, p)} AS b, service_name, to_service, target, sum(calls)::float8 AS calls,
             sum(errors)::float8 AS errors, sum(total_ms) AS total_ms, max(max_ms) AS max_ms,
-            (array_agg(example ORDER BY max_ms DESC))[1] AS example, ${HIST_SUMS}
+            substr(max(to_char(max_ms, 'FM000000000000.000') || example COLLATE "C"), 17) AS example, ${HIST_SUMS}
        FROM call_minutes
       WHERE ${range.join(" AND ")}
         AND CASE WHEN to_service IS NULL THEN ${caller} ELSE ${q.services === true ? `(${caller} OR ${callee()})` : "false"} END

@@ -50,6 +50,7 @@ export function windowTotals(
   db: Pool | PoolClient,
   rule: MetricRule,
   nowMs: number,
+  histogram: boolean,
 ): Promise<WindowTotals> {
   return rangeTotals(
     db,
@@ -58,10 +59,15 @@ export function windowTotals(
     rule.route,
     nowMs - rule.windowMinutes * 60_000,
     nowMs,
+    histogram,
   );
 }
 
-/** Sums of `route_minutes` with `fromMs < minute <= toMs` for a service (an environment and a route, any method). */
+/**
+ * Sums of `route_minutes` with `fromMs < minute <= toMs` for a service (an environment and a route,
+ * any method). Without `histogram` it stays zeros: its 30 sums are most of the time of a long range,
+ * and only latency needs them.
+ */
 export async function rangeTotals(
   db: Pool | PoolClient,
   serviceName: string,
@@ -69,6 +75,7 @@ export async function rangeTotals(
   route: string | null,
   fromMs: number,
   toMs: number,
+  histogram: boolean,
 ): Promise<WindowTotals> {
   const params: unknown[] = [serviceName, new Date(fromMs), new Date(toMs)];
   const add = (v: unknown) => {
@@ -88,7 +95,7 @@ export async function rangeTotals(
   }>(
     // One sum per bucket: unnesting every row's array cost seconds over a long SLO window.
     `SELECT sum(count)::bigint AS count, sum(errors)::bigint AS errors, max(max_ms) AS max_ms,
-            ARRAY[${HISTOGRAM_SUMS}] AS hist
+            ${histogram ? `ARRAY[${HISTOGRAM_SUMS}]` : "NULL"} AS hist
        FROM route_minutes
       WHERE service_name = $1 AND minute > $2 AND minute <= $3 ${routeClause}`,
     params,
@@ -111,12 +118,12 @@ export const METRICS: Record<
   MetricFn
 > = {
   async error_rate(db, rule, nowMs) {
-    const t = await windowTotals(db, rule, nowMs);
+    const t = await windowTotals(db, rule, nowMs, false);
     if (t.count < rule.minRequests || t.count === 0) return null;
     return t.errors / t.count;
   },
   async p95_ms(db, rule, nowMs) {
-    const t = await windowTotals(db, rule, nowMs);
+    const t = await windowTotals(db, rule, nowMs, true);
     if (t.count < rule.minRequests || t.count === 0) return null;
     return estimateQuantile(t.hist, t.count, 0.95, t.maxMs);
   } /**
@@ -138,6 +145,7 @@ export const METRICS: Record<
       slo.route,
       nowMs - rule.windowMinutes * 60_000,
       nowMs,
+      slo.kind === "latency",
     );
     if (t.count < rule.minRequests || t.count === 0) return null;
     return badFraction(slo, t) / (1 - slo.objective);
