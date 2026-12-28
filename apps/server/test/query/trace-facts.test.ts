@@ -275,6 +275,8 @@ describe.skipIf(noDatabase)(`trace facts (seed ${SEED}) ${skipReason}`, () => {
     service = server.app.get(QueryService);
     // The steps are taken here, one by one.
     await server.app.get(SpanRollups).stop();
+    // Nor is `trace_minutes` kept here: without its state the timeline does not read it.
+    await db.pool.query("TRUNCATE rollup_state");
     partitions = new PartitionManager(db.pool, { retentionDays: 30 });
     await partitions.start();
     const rollups = new SpanRollups(db.pool, partitions);
