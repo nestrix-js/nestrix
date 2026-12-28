@@ -655,6 +655,8 @@ When your app owns the SDK, the export variables are your SDK's business, not Ne
 - **Microservice messages.** See [Microservices](#microservices).
 - **Your own spans.** See [Custom spans](#custom-spans).
 
+**Timers, and work that goes on after the end.** Node.js keeps the active span for whatever a request or a job starts: a `setInterval()` that renews a lock, a promise nobody awaits. What starts within 10 seconds of the end of the trace's first span in this process (the request, the job) still belongs to the trace, such as an audit row written after the response. What starts later gets a trace of its own, linked to the span it came from, and `sampleRate` decides on it anew. While the request or the job runs, everything stays in its trace. So a timer that only runs a query makes a trace of that one query at each run; put it in a method or in `withSpan()` to give the trace a name. Long work that nobody awaits is cut up in the same way, one trace for each method or query it starts after those 10 seconds; run it in `withSpan(name, fn, { root: true })` to keep it in one trace. With an OpenTelemetry SDK of your own, such work stays in the trace it came from, unless it is started with `root: true`.
+
 Server spans carry no `client.address` (the caller's IP is personal data), `server.address` or `server.port`. Client spans record `server.address` and `server.port` of the host they call.
 
 Known limit: on `@nestjs/platform-node`, the `Content-Type` and `Content-Length` response headers are missing from server spans, because that adapter hands them to Node in a way public API cannot read.

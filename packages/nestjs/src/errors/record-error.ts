@@ -19,6 +19,7 @@ import {
 import { ATTR_ERROR_TYPE } from "@opentelemetry/semantic-conventions";
 import { diagnostics } from "../diagnostics.js";
 import { getStateFromContext, maybeFault } from "../http/request-state.js";
+import { localRootNoted } from "../local-root.js";
 import { isTailRecording } from "../tail-sampling.js";
 import { endNestrixSpan, startNestrixSpan } from "../trace-limit.js";
 import {
@@ -128,12 +129,13 @@ export function recordError(
       return;
     }
     // An unsampled trace records nothing, as every other span of it, unless it is still recorded
-    // for the tail decision (D-100).
+    // for the tail decision (D-100), or has ended: late work is a trace of its own (D-146).
     if (
       activeContext !== undefined &&
       (activeContext.traceFlags & TraceFlags.SAMPLED) === 0 &&
       isSpanContextValid(activeContext) &&
-      !isTailRecording(activeContext.traceId)
+      !isTailRecording(activeContext.traceId) &&
+      localRootNoted(active)?.ended !== true
     ) {
       return;
     }

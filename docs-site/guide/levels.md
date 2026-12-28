@@ -16,6 +16,8 @@ One server span per request, named `METHOD /route/template` (or just `METHOD` wh
 
 Server spans carry no `client.address`: the caller's IP is personal data.
 
+**Timers, and work that goes on after the end.** What a request or a job starts within 10 seconds of its end, such as an audit row written after the response, is still in its trace. What starts later, such as the runs of a `setInterval()` that nobody cleared, gets a trace of its own each time, linked to the span it came from. Run long work that nobody awaits in `withSpan(name, fn, { root: true })` to keep it in one trace. When your app owns the OpenTelemetry SDK, such work stays in the trace it came from.
+
 ## Level 2: method spans
 
 Pass Nestrix's `instrument` object to `NestFactory.create`. This is Nest's own `instrument` option, which hands every instance to a decorator as it is created.

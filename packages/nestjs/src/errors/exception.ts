@@ -532,8 +532,9 @@ export const LOCAL_ROOT_KEY = createContextKey(
 );
 
 /**
- * `ctx` (which holds `span`), marked with `span` as its local root when `parent` has no valid span
- * or a remote one. Never throws: on a failure `ctx` is returned as is.
+ * `ctx` (which holds `span`), marked with `span` as its local root when `parent` has no valid span,
+ * a remote one, or one of another trace (late work, D-146). Never throws: on a failure `ctx` is
+ * returned as is.
  */
 export function withLocalRoot(
   parent: Context,
@@ -546,7 +547,8 @@ export function withLocalRoot(
       sc !== undefined &&
       sc.isRemote !== true &&
       sc.traceId !== INVALID_TRACEID &&
-      sc.spanId !== INVALID_SPANID;
+      sc.spanId !== INVALID_SPANID &&
+      sc.traceId === span.spanContext().traceId;
     return local ? ctx : ctx.setValue(LOCAL_ROOT_KEY, span);
   } catch (error) {
     diagnostics.countFailure("errors.local-root", error);
