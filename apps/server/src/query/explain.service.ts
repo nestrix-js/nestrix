@@ -77,8 +77,8 @@ interface SpanSqlRow {
   class_name: string | null;
   method_name: string | null;
   has_component: boolean;
-  a: Record<string, unknown>;
-  exceptions: { type?: unknown; message?: unknown }[];
+  a: Record<string, unknown> | null;
+  exceptions: { type?: unknown; message?: unknown }[] | null;
 }
 
 const str = (v: unknown): string | undefined =>
@@ -248,7 +248,10 @@ export class ExplainService {
     // Spans start no earlier than the earliest root (less a minute of clock skew); the bound lets
     // Postgres skip older partitions.
     const from = p.add(new Date(earliest - MINUTE_MS));
-    const keys = [...TARGET_KEYS, "db.query.text"]
+    const wanted = [...TARGET_KEYS, "db.query.text"];
+    const names = `ARRAY[${wanted.map((key) => `'${key}'`).join(", ")}]`;
+    // Both are null for most spans: 100,000 empty objects cost more than what is in the others.
+    const keys = wanted
       .map((key) =>
         key === "url.full"
           ? `'url.full', to_jsonb(substring(s.attributes->>'url.full' from '^[A-Za-z][A-Za-z0-9+.-]*://[^/?#]*'))`
@@ -256,17 +259,20 @@ export class ExplainService {
       )
       .join(", ");
     const rows = await this.rows<SpanSqlRow>(
-      `SELECT s.trace_id, s.span_id, s.parent_span_id, s.service_name, s.kind, s.status_code,
-              (s.duration_ns::float8 / 1e6) AS duration_ms, s.class_name, s.method_name,
-              (s.attributes ? 'nestrix.component') AS has_component,
-              jsonb_strip_nulls(jsonb_build_object(${keys})) AS a,
-              (SELECT coalesce(jsonb_agg(jsonb_build_object(
-                        'type', e->'attributes'->'exception.type',
-                        'message', to_jsonb(left(e->'attributes'->>'exception.message', 300)))),
-                      '[]'::jsonb)
-                 FROM jsonb_array_elements(s.events) e WHERE e->>'name' = 'exception') AS exceptions
-         FROM spans s
-        WHERE s.trace_id = ANY(${ids}) AND s.start_time >= ${from}`,
+      // Trace by trace: for a list of thousands the planner reads every span of the period instead,
+      // as it takes a trace to have many more spans than it has.
+      `SELECT s.* FROM unnest(${ids}::text[]) AS i(trace_id) CROSS JOIN LATERAL (
+         SELECT s.trace_id, s.span_id, s.parent_span_id, s.service_name, s.kind, s.status_code,
+                (s.duration_ns::float8 / 1e6) AS duration_ms, s.class_name, s.method_name,
+                (s.attributes ? 'nestrix.component') AS has_component,
+                CASE WHEN s.attributes ?| ${names} THEN jsonb_strip_nulls(jsonb_build_object(${keys})) END AS a,
+                CASE WHEN s.events <> '[]' THEN (SELECT jsonb_agg(jsonb_build_object(
+                          'type', e->'attributes'->'exception.type',
+                          'message', to_jsonb(left(e->'attributes'->>'exception.message', 300))))
+                   FROM jsonb_array_elements(s.events) e WHERE e->>'name' = 'exception') END AS exceptions
+           FROM spans s
+          WHERE s.trace_id = i.trace_id AND s.start_time >= ${from}
+         OFFSET 0) s`,
       p.values,
     );
     const byTrace = new Map<string, SpanSqlRow[]>();
