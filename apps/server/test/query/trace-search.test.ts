@@ -43,17 +43,18 @@ describe.skipIf(noDatabase)(`trace search ${skipReason}`, () => {
     await db.pool.query(
       `INSERT INTO resources (hash, service_name, attributes) VALUES ('x', 'web', '{}')`,
     );
-    // Few jobs, few errors, and both together about once in 4,000.
+    // Few of the rare service, few errors, and both together about once in 4,000. Both
+    // are also on each side of the end of a step.
     await db.pool.query(
       `INSERT INTO traces (trace_id, partition_time, seq, root_span_id, resource_id, service_name, name, kind,
           start_time, start_ns, duration_ns, http_method, http_route, is_error, trace_type, span_count,
           error_count, services, span_names, has_job, has_errors)
         SELECT md5(i::text), at, i, left(md5(i::text), 16), (SELECT min(id) FROM resources), svc, 'GET /' || svc,
                'server', at, (extract(epoch FROM at) * 1e9)::bigint, 5000000, 'GET', '/' || svc, false, 'http', 1,
-               (i % 61 = 0)::int, ARRAY[svc], ARRAY['GET /' || svc], false, i % 61 = 0
+               err::int, ARRAY[svc], ARRAY['GET /' || svc], false, err
           FROM (SELECT i, to_timestamp($1::float8 / 1000 + i) AS at,
-                       CASE WHEN i % 67 = 0 THEN 'rare' ELSE 'web' END AS svc
-                  FROM generate_series(1, $2::int) i) t`,
+                       CASE WHEN i % 67 = 0 OR edge THEN 'rare' ELSE 'web' END AS svc, i % 61 = 0 OR edge AS err
+                  FROM generate_series(1, $2::int) i, LATERAL (SELECT i % 20000 IN (10000, 10001) AS edge) e) t`,
       [start, TRACES],
     );
     await db.pool.query("ANALYZE traces");
@@ -106,21 +107,21 @@ describe.skipIf(noDatabase)(`trace search ${skipReason}`, () => {
     [{ service: "rare", method: "POST" }, "false"],
   ])("%j: the pages are what one read gives", async (filters, where) => {
     const all = await expected(where);
-    const quick = await pages({ limit: 7, ...filters });
+    const quick = await pages({ limit: 10, ...filters });
     expect(ids(quick)).toEqual(all);
     // A page that is not full is the last one.
-    expect(quick.slice(0, -1).every((p) => p.items.length === 7)).toBe(true);
+    expect(quick.slice(0, -1).every((p) => p.items.length === 10)).toBe(true);
     expect(quick.every((p) => p.searchedToUnixMs === undefined)).toBe(true);
 
     slowClock();
-    const slow = await pages({ limit: 7, ...filters });
+    const slow = await pages({ limit: 10, ...filters });
     expect(ids(slow)).toEqual(all);
     expect(slow.length).toBeGreaterThanOrEqual(5);
   });
 
   it("says up to where it looked when the time is up", async () => {
     slowClock();
-    const none = { service: "rare", method: "POST", limit: 7 };
+    const none = { service: "rare", method: "POST", limit: 10 };
     const list = await pages(none);
     expect(list.map((p) => p.items.length)).toEqual([0, 0, 0, 0, 0]);
     // Steps of 20,000 from the newest; the last one reaches the oldest trace.
