@@ -3,14 +3,16 @@
  * searches it by service, level, text and time, in stable cursor pages, with drops counted.
  */
 import "reflect-metadata";
+import { readFile } from "node:fs/promises";
 import type { LogSearchResponse } from "@nestrix-js/protocol";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type {
   IngestLogBatch,
   IngestLogRecord,
 } from "../../src/ingest/model.js";
 import {
   decodeLogCursor,
+  LogSearchService,
   likePattern,
 } from "../../src/query/log-search.service.js";
 import { PostgresIngestSink } from "../../src/storage/writer.js";
@@ -252,6 +254,110 @@ describe.skipIf(noDatabase)(`log search, all mode ${skipReason}`, () => {
     );
     expect(p2.items.map((i) => i.level)).toEqual(["WARN", "ERROR"]);
     expect(p2.older).toBeNull();
+  });
+
+  describe("a part of a word (D-149)", () => {
+    const bodies = [
+      "ERR-23505 in Customers.Service",
+      "err-23505 at 100% of C:\\temp",
+      "naïve Error in the CAFÉ",
+      "error 23_505 in the café",
+      "İstanbul is up",
+    ];
+    const found = async (text: string) =>
+      (
+        await search(
+          `?service=parts&match=substring&text=${encodeURIComponent(text)}`,
+        )
+      ).items
+        .map((i) => i.message)
+        .sort();
+    /** The statement of before D-149. */
+    const before = async (text: string) =>
+      (
+        await db.pool.query<{ body: string }>(
+          "SELECT body FROM logs WHERE service_name = 'parts' AND body ILIKE $1 ESCAPE '\\'",
+          [likePattern(text)],
+        )
+      ).rows
+        .map((r) => r.body)
+        .sort();
+
+    beforeAll(async () => {
+      await sink.writeLogs(
+        batch(
+          bodies.map((body, i) => line(i, { body })),
+          "parts",
+        ),
+      );
+    });
+
+    it("finds what it found before, in ASCII and with an accent", async () => {
+      const texts = {
+        "rr-235": 2,
+        "ERS.SERV": 1,
+        "0% OF": 1,
+        "3_5": 1,
+        ":\\TEMP": 1,
+        "ROR IN THE CAF": 1,
+        nowhere: 0,
+        // Not ASCII: by the rules of the language, as before.
+        "in the CAFÉ": 2,
+        caFé: 2,
+        NAÏVE: 1,
+        İstan: 1,
+      };
+      for (const [text, lines] of Object.entries(texts)) {
+        const answer = await found(text);
+        expect(answer, text).toHaveLength(lines);
+        expect(answer, text).toEqual(await before(text));
+      }
+    });
+
+    it("does not find `İ` by an ASCII `i`, which it did before", async () => {
+      expect(await before("istanbul")).toEqual(["İstanbul is up"]);
+      expect(await found("istanbul")).toEqual([]);
+      expect(await found("stanbul")).toEqual(["İstanbul is up"]);
+    });
+
+    it("can use the index of the README", async () => {
+      const readme = await readFile(
+        new URL("../../README.md", import.meta.url),
+        "utf8",
+      );
+      const sql = /CREATE EXTENSION[^;]+;[^;]+logs_body_trgm_idx[^;]+;/.exec(
+        readme,
+      )?.[0];
+      await db.pool.query(sql as string);
+      const run = vi.spyOn(
+        LogSearchService.prototype as unknown as {
+          run(sql: string, values: unknown[]): Promise<unknown[]>;
+        },
+        "run",
+      );
+      const answer = await search("?match=substring&text=Rs.serv");
+      const [statement, values] = run.mock.lastCall ?? [];
+      run.mockRestore();
+      expect(answer.items.map((i) => i.message)).toEqual([
+        "ERR-23505 in Customers.Service",
+      ]);
+      const client = await db.pool.connect();
+      try {
+        // A table this small is read whole, and in order, unless told otherwise.
+        await client.query(
+          "SET enable_seqscan = off; SET enable_indexscan = off",
+        );
+        const { rows } = await client.query<{ "QUERY PLAN": string }>(
+          `EXPLAIN ${statement}`,
+          values,
+        );
+        expect(rows.map((r) => r["QUERY PLAN"]).join("\n")).toMatch(
+          /Bitmap Index Scan on logs_p\d+_body_idx/,
+        );
+      } finally {
+        client.release(true);
+      }
+    });
   });
 
   it("scopes by environment like every query (D-101), trace-less lines included", async () => {

@@ -308,6 +308,30 @@ ALTER INDEX logs_body_fts_idx ATTACH PARTITION logs_pYYYYMMDD_body_fts_idx;
 
 Partitions created afterwards inherit the indexes.
 
+#### An index for parts of words (optional)
+
+`match=substring` reads every line of its time range, about 0.7 s for a million lines. PostgreSQL's `pg_trgm` extension has an index for it. Nestrix does not create it, because every stored line pays for it. If you search for parts of ids or file names often, create it yourself; the search then uses it, and new days get it too:
+
+```sql
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+CREATE INDEX logs_body_trgm_idx ON logs USING gin (body COLLATE "C" gin_trgm_ops);
+```
+
+Keep `COLLATE "C"`: without it the search cannot use the index. The owner of the database can run both, where the server has the extension (the official images and most managed databases do).
+
+Measured with a million lines of 120 characters over 7 days, on 1 CPU and 1 GB:
+
+| | without | with |
+| --- | --- | --- |
+| A part of an id, 7 days, nothing cached / cached | 751 / 651 ms | 51 / 7 ms |
+| Storing 500 lines | 50 to 55 ms | 78 to 87 ms |
+| Write-ahead log for them | 1.5 to 1.7 MB | 2.9 to 4.2 MB |
+| Disk for a line, with all its indexes | 1,357 bytes | 1,584 bytes |
+
+- **Building it blocks log writes,** for about 30 s for each million lines stored: a log export waits, or answers 503 and is retried. Searches and span ingest go on. To build it without that, make it for each partition as above, with `CREATE INDEX CONCURRENTLY logs_pYYYYMMDD_body_trgm_idx ON logs_pYYYYMMDD USING gin (body COLLATE "C" gin_trgm_ops)`, then the index `ON ONLY logs`, then `ATTACH PARTITION` for each.
+- **It helps** a text with three letters or digits in a row and no letter outside ASCII. Others read every line, as without it.
+- **To remove it:** `DROP INDEX logs_body_trgm_idx;`, and `DROP EXTENSION pg_trgm;` if nothing else uses it.
+
 ### Traces and trace logs only
 
 Log records sent to `/v1/logs` are kept only when they carry a trace id, in the `logs` table: time, severity, the body as text (cut to 8,192 characters), the `nestrix.log.context` attribute, the span id and the resource's `service.name`. Other attributes are not stored. At most 200 lines are kept per trace (later ones are dropped), and they are partitioned by day and removed by the same retention as spans. The trace view lists them next to the waterfall (`GET /api/v1/trace/logs?id=`). A Nestrix app sends them with `logs.export` (and `NestrixLogger`) and the same endpoint as its traces:

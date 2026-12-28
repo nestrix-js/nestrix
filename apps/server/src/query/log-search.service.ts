@@ -8,7 +8,8 @@
  * - Window: `fromUnixMs` (default: 24 hours before now) to `toUnixMs` (default: open). The `time`
  *   column (the partition key) bounds the scan, so partitions outside the window are not read.
  * - `text`: `match=words` is PostgreSQL full text search (`to_tsvector('simple', body)`, GIN
- *   index, `websearch_to_tsquery`); `match=substring` is a case-insensitive ILIKE over the window.
+ *   index, `websearch_to_tsquery`); `match=substring` is a case-insensitive ILIKE over the window
+ *   (D-149: by the "C" collation for ASCII text; the README has an optional index for it).
  * - Paging: cursor on `(time_ns, trace_id, record_hash)`, the index order, so pages are stable
  *   while lines arrive. Cursor `l<time_ns>.<trace id or ->.<record hash>`; one that cannot be
  *   decoded is a 400.
@@ -142,7 +143,9 @@ export class LogSearchService {
     if (typeof v.text === "string") {
       where.push(
         v.match === "substring"
-          ? `l.body ILIKE ${add(likePattern(v.text))} ESCAPE '\\'`
+          ? // Lowercasing each line by the rules of its language is most of a scan. ASCII text needs only
+            // "C", which knows A to Z; it no longer finds an `İ` or a Kelvin sign by `i` or `k` (D-149).
+            `l.body ${/^[\x20-\x7e]*$/.test(v.text) ? 'COLLATE "C" ' : ""}ILIKE ${add(likePattern(v.text))} ESCAPE '\\'`
           : `to_tsvector('simple', l.body) @@ websearch_to_tsquery('simple', ${add(v.text)})`,
       );
     }
