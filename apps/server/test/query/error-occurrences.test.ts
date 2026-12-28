@@ -89,6 +89,12 @@ function child(
 describe.skipIf(noDatabase)(`error occurrences ${skipReason}`, () => {
   let db: TestDb;
   let server: QueryServer;
+  /** Spans changed in place, as no writer does: their traces have to be copied again (D-138). */
+  const changed = () =>
+    db.pool.query(
+      `INSERT INTO error_occurrence_queue (seq, trace_id)
+       SELECT DISTINCT 1, trace_id FROM spans ON CONFLICT DO NOTHING`,
+    );
 
   beforeAll(async () => {
     db = await createTestDb("erroccur");
@@ -200,6 +206,7 @@ describe.skipIf(noDatabase)(`error occurrences ${skipReason}`, () => {
     await db.pool.query(
       "UPDATE spans SET is_occurrence = NULL, error_key = NULL",
     );
+    await changed();
     try {
       const after = await server.json<ErrorListResponse>(
         "/api/v1/errors?limit=200",
@@ -250,6 +257,7 @@ describe.skipIf(noDatabase)(`error occurrences ${skipReason}`, () => {
       "UPDATE spans SET is_occurrence = NULL, error_key = NULL WHERE trace_id = $1 AND span_id = $2",
       [tid(9), sid(9, 1)],
     );
+    await changed();
     const list = await server.json<ErrorListResponse>(
       "/api/v1/errors?limit=200",
     );
@@ -266,6 +274,7 @@ describe.skipIf(noDatabase)(`error occurrences ${skipReason}`, () => {
         WHERE trace_id = $1 AND span_id = $2`,
       [tid(9), sid(9)],
     );
+    await changed();
     const again = await server.json<ErrorListResponse>(
       "/api/v1/errors?limit=200",
     );

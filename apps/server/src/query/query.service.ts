@@ -822,14 +822,7 @@ export class QueryService {
   async listErrors(v: Values): Promise<ErrorListResponse> {
     const limit = v.limit as number;
     const params = new Params();
-    // Error occurrences only: propagated and expected exceptions are not counted (D-93, D-94).
-    const where: string[] = [occurrenceSql("s")];
-    where.push(...scopeSql(scopeOf(v), params.add, "s"));
-    if (v.route !== undefined) {
-      where.push(
-        `EXISTS (SELECT 1 FROM traces t WHERE t.trace_id = s.trace_id AND t.http_route = ${params.add(v.route)})`,
-      );
-    }
+    const where = scopeSql(scopeOf(v), params.add, "s");
     // D-102: the error's trace has these indexed attribute values.
     const attributes = attributesJson(v);
     if (attributes !== undefined) {
@@ -864,13 +857,38 @@ export class QueryService {
         else cursorCondition = position(at, ">");
       }
     }
-    const conditions = cursorCondition ? [...where, cursorCondition] : where;
-    const select = `SELECT s.trace_id, s.span_id, s.name, s.kind, s.status_message, s.events,
-                           s.start_ns::text AS start_ns, s.end_ns::text AS end_ns,
-                           s.http_route, s.http_method, s.http_status,
-                           ${TS_SQL.replace("%s", "s.start_time")} AS ts, s.start_time AS order_time
-                      FROM spans s`;
-    const order = "ORDER BY s.start_time DESC, s.trace_id DESC, s.span_id DESC";
+    // Every occurrence is in its own narrow table (D-138), but for those of the traces in the queue,
+    // which are read from the spans in the same statement: the head below covers them too. Not a
+    // poll, which goes by `ingest_seq`, nor while the occurrences stored before are still copied.
+    const stored = !afterSeq && (await this.rollups.freshErrors()) === 0;
+    const route = v.route === undefined ? undefined : params.add(v.route);
+    const size = params.add(limit + 1);
+    const read = (table: string, conditions: readonly string[]) =>
+      `(SELECT s.trace_id, s.span_id, s.name, s.kind, s.status_message, s.events,
+               s.start_ns::text AS start_ns, s.end_ns::text AS end_ns,
+               s.http_route, s.http_method, s.http_status,
+               ${TS_SQL.replace("%s", "s.start_time")} AS ts, s.start_time AS order_time
+          FROM ${table} s
+         WHERE ${[...conditions, ...where, ...(cursorCondition ? [cursorCondition] : [])].join(" AND ")}
+         ORDER BY s.start_time DESC, s.trace_id DESC, s.span_id DESC LIMIT ${size})`;
+    // Error occurrences only: propagated and expected exceptions are not counted (D-93, D-94).
+    const fromSpans = (...conditions: string[]) =>
+      read("spans", [
+        occurrenceSql("s"),
+        ...conditions,
+        ...(route === undefined
+          ? []
+          : [
+              `EXISTS (SELECT 1 FROM traces t WHERE t.trace_id = s.trace_id AND t.http_route = ${route})`,
+            ]),
+      ]);
+    const queued = "(SELECT trace_id FROM error_occurrence_queue)";
+    const pageSql = stored
+      ? `${read("error_occurrences", [
+          `s.trace_id NOT IN ${queued}`,
+          ...(route === undefined ? [] : [`s.root_route = ${route}`]),
+        ])} UNION ALL ${fromSpans(`s.trace_id = ANY (ARRAY${queued})`)}`
+      : fromSpans();
     // The page and the head in one statement, so one snapshot (audit): an error committed while
     // the list is read is on the page or after the head. The head is in ingest order (D-114): the
     // newest `ingest_seq` among error occurrences, `0` when every stored one predates migration
@@ -891,9 +909,7 @@ export class QueryService {
                 (SELECT s.ingest_seq FROM spans s
                   WHERE ${occurrenceSql("s")} AND s.ingest_seq IS NOT NULL
                   ORDER BY s.ingest_seq DESC LIMIT 1)::text AS head_seq),
-       page AS (
-         ${select}
-          WHERE ${conditions.join(" AND ")} ${order} LIMIT ${params.add(limit + 1)})
+       page AS (${pageSql})
        SELECT h.head_any, h.head_seq, p.*
          FROM head h
          LEFT JOIN page p ON true
