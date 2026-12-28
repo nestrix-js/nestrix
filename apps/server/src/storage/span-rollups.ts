@@ -487,7 +487,6 @@ export class SpanRollups {
     const startedAt = Date.now();
     let more = false;
     for (const run of [
-      () => this.addOlderFacts(),
       ...[MINUTES, STATEMENTS].map((rollup) => async () => {
         await this.addNew(rollup);
         await this.step(rollup.lock, async (c) =>
@@ -500,6 +499,8 @@ export class SpanRollups {
         return this.addOlderErrors();
       },
       () => this.addHour(),
+      // Last: until the first run has made the rollups' state, a page on a new database is empty.
+      () => this.addOlderFacts(),
     ]) {
       if (this.stopped) return;
       try {
