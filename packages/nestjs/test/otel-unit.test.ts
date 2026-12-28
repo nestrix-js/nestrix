@@ -2,52 +2,26 @@
 // OpenTelemetry global (the setup fault is injected before registration; asserted).
 import { trace } from "@opentelemetry/api";
 import { type ExportResult, ExportResultCode } from "@opentelemetry/core";
-import type {
-  ReadableSpan,
-  SpanExporter,
-  SpanProcessor,
-} from "@opentelemetry/sdk-trace";
+import type { ReadableSpan, SpanProcessor } from "@opentelemetry/sdk-trace";
 import { describe, expect, it } from "vitest";
 import type { RedactableSpan, RedactHook } from "../src/options.js";
 import { describeForeignRouteHook } from "../src/otel/detect.js";
+import { createExportGate, settle } from "../src/otel/export-gate.js";
 import {
   batchExportTimeout,
   createDropCountingMeterProvider,
   guardProcessor,
 } from "../src/otel/pipeline.js";
 import {
-  createRedactingExporter,
-  settle,
-} from "../src/otel/redacting-exporter.js";
-import {
   buildResource,
   parseResourceAttributesEnv,
 } from "../src/otel/resource.js";
 import { setupTelemetry } from "../src/otel/setup.js";
 import type { TelemetryConfig } from "../src/otel/types.js";
-import { recordingDiagnostics } from "./otel-helpers.js";
+import { encodeAll, recordingDiagnostics } from "./otel-helpers.js";
+import { fakeSpan as makeSpan } from "./store-helpers.js";
 
-function counters() {
-  return {
-    exportedSpans: 0,
-    exportFailedSpans: 0,
-    redactDroppedSpans: 0,
-    redactFailedSpans: 0,
-  };
-}
-
-const fakeSpan = {
-  name: "n",
-  kind: 0,
-  spanContext: () => ({
-    traceId: "a".repeat(32),
-    spanId: "b".repeat(16),
-    traceFlags: 1,
-  }),
-  attributes: { a: "1" },
-  status: { code: 0 },
-  events: [],
-} as unknown as ReadableSpan;
+const fakeSpan = makeSpan({ trace: 1, name: "n", attributes: { a: "1" } });
 
 describe("parseResourceAttributesEnv", () => {
   it("parses and percent-decodes", () => {
@@ -175,120 +149,87 @@ describe("guardProcessor (fault injection)", () => {
   });
 });
 
-describe("createRedactingExporter (fault injection)", () => {
-  function results() {
+describe("the exporter behind the gate (fault injection)", () => {
+  function setup(
+    send: (done: (r: ExportResult) => void) => void,
+    transform?: (items: number[]) => number[],
+  ) {
+    const d = recordingDiagnostics();
+    const failed: number[][] = [];
+    const gate = createExportGate<number>(
+      {
+        export: (_items, done) => send(done),
+        shutdown: () => Promise.reject(new Error("x")),
+      },
+      { diagnostics: d, transform, onFailed: (items) => failed.push(items) },
+    );
     const got: ExportResult[] = [];
-    return { got, cb: (r: ExportResult) => got.push(r) };
+    return { d, failed, gate, got, cb: (r: ExportResult) => got.push(r) };
   }
 
-  it("a synchronous throw from the inner exporter fails the batch once (counted; the processor is answered SUCCESS)", () => {
-    const d = recordingDiagnostics();
-    const c = counters();
-    const exporter = createRedactingExporter(
-      {
-        export() {
-          throw new Error("serializer");
-        },
-        shutdown: () => Promise.resolve(),
-      },
-      { scrub: undefined, redact: undefined, counters: c, diagnostics: d },
-    );
-    const { got, cb } = results();
-    exporter.export([fakeSpan], cb);
-    expect(got).toHaveLength(1);
-    // The batch processor is never told an export failed (redacting-exporter.ts).
-    expect(got[0]?.code).toBe(ExportResultCode.SUCCESS);
-    expect(c.exportFailedSpans).toBe(1);
+  it("a synchronous throw from the exporter fails the batch once (counted; the processor is answered SUCCESS)", () => {
+    const { d, failed, gate, got, cb } = setup(() => {
+      throw new Error("serializer");
+    });
+    gate.export([1], cb);
+    // The batch processor is never told an export failed (export-gate.ts).
+    expect(got).toEqual([{ code: ExportResultCode.SUCCESS }]);
+    expect(failed).toEqual([[1]]);
     expect(d.failures[0]?.where).toBe("otel.exporter.export");
   });
 
-  it("calls back exactly once even if the inner exporter calls twice, and survives a throwing callback", () => {
-    const d = recordingDiagnostics();
-    const c = counters();
-    const exporter = createRedactingExporter(
-      {
-        export(_spans, done) {
-          done({ code: ExportResultCode.SUCCESS });
-          done({ code: ExportResultCode.FAILED });
-        },
-        shutdown: () => Promise.resolve(),
-      },
-      { scrub: undefined, redact: undefined, counters: c, diagnostics: d },
-    );
-    const { got, cb } = results();
-    exporter.export([fakeSpan], cb);
+  it("calls back exactly once even if the exporter calls twice, and survives a throwing callback", () => {
+    const { d, failed, gate, got, cb } = setup((done) => {
+      done({ code: ExportResultCode.SUCCESS });
+      done({ code: ExportResultCode.FAILED });
+    });
+    gate.export([1], cb);
     expect(got.map((r) => r.code)).toEqual([ExportResultCode.SUCCESS]);
+    expect(failed).toEqual([]);
     expect(() =>
-      exporter.export([fakeSpan], () => {
+      gate.export([1], () => {
         throw new Error("callback");
       }),
     ).not.toThrow();
     expect(d.failures.map((f) => f.where)).toEqual(["otel.exporter.callback"]);
   });
 
-  it("passes spans through untouched without hooks; an all-dropped batch succeeds without calling the exporter", () => {
-    const seen: ReadableSpan[][] = [];
-    const inner: SpanExporter = {
-      export(spans, done) {
-        seen.push(spans);
-        done({ code: ExportResultCode.SUCCESS });
-      },
-      shutdown: () => Promise.reject(new Error("x")),
-    };
-    const d = recordingDiagnostics();
-    const plain = createRedactingExporter(inner, {
-      scrub: undefined,
-      redact: undefined,
-      counters: counters(),
-      diagnostics: d,
-    });
-    const batch = [fakeSpan];
-    plain.export(batch, () => {});
-    expect(seen[0]).toBe(batch);
-
-    const c = counters();
-    const dropping = createRedactingExporter(inner, {
-      scrub: undefined,
-      redact: () => false,
-      counters: c,
-      diagnostics: d,
-    });
-    const { got, cb } = results();
-    dropping.export([fakeSpan], cb);
-    expect(seen).toHaveLength(1);
+  it("a batch with nothing left succeeds without calling the exporter; a failing shutdown resolves", async () => {
+    let sent = 0;
+    const { gate, got, cb } = setup(
+      () => sent++,
+      () => [],
+    );
+    gate.export([1], cb);
+    expect(sent).toBe(0);
     expect(got[0]?.code).toBe(ExportResultCode.SUCCESS);
-    expect(c.redactDroppedSpans).toBe(1);
-    return expect(plain.shutdown()).resolves.toBeUndefined();
+    await expect(gate.shutdown()).resolves.toBeUndefined();
   });
 });
 
-describe("createRedactingExporter: async hooks and status", () => {
-  function run(
-    redact: (span: RedactableSpan) => unknown,
-    span: ReadableSpan = fakeSpan,
-  ) {
-    const seen: ReadableSpan[] = [];
-    const c = counters();
-    const d = recordingDiagnostics();
-    const exporter = createRedactingExporter(
-      {
-        export(spans, done) {
-          seen.push(...spans);
-          done({ code: ExportResultCode.SUCCESS });
-        },
-        shutdown: () => Promise.resolve(),
+describe("the span encoder (fault injection)", () => {
+  it("a span the hook drops is counted; one that cannot be read is left out", () => {
+    const dropped = encodeAll([fakeSpan], { redact: () => false });
+    expect(dropped.exported).toEqual([]);
+    expect(dropped.counters.redactDroppedSpans).toBe(1);
+
+    const unreadable = {
+      ...fakeSpan,
+      get startTime(): never {
+        throw new Error("unreadable");
       },
-      {
-        scrub: undefined,
-        redact: redact as RedactHook,
-        counters: c,
-        diagnostics: d,
-      },
-    );
-    const results: ExportResult[] = [];
-    exporter.export([span], (r) => results.push(r));
-    return { seen, c, d, results };
-  }
+    };
+    const written = encodeAll([fakeSpan, unreadable, fakeSpan]);
+    expect(written.exported.map((s) => s.name)).toEqual(["n", "n"]);
+    expect(written.diagnostics.failures.map((f) => f.where)).toEqual([
+      "otel.exporter.write",
+    ]);
+  });
+});
+
+describe("the redact hook: async hooks and status", () => {
+  const run = (redact: (span: RedactableSpan) => unknown, span = fakeSpan) =>
+    encodeAll([span], { redact: redact as RedactHook });
 
   it("a hook returning a promise drops the span (fail closed), counts it and logs once; a rejection stays handled", async () => {
     const unhandled: unknown[] = [];
@@ -299,26 +240,27 @@ describe("createRedactingExporter: async hooks and status", () => {
         span.attributes.a = "REDACTED";
         throw new Error("async hook fault");
       });
-      expect(rejecting.seen).toEqual([]);
-      expect(rejecting.c.redactFailedSpans).toBe(1);
-      expect(rejecting.results[0]?.code).toBe(ExportResultCode.SUCCESS);
-      expect(rejecting.d.logs.get("otel.redact.async")).toMatch(/synchronous/);
+      expect(rejecting.exported).toEqual([]);
+      expect(rejecting.counters.redactFailedSpans).toBe(1);
+      expect(rejecting.diagnostics.logs.get("otel.redact.async")).toMatch(
+        /synchronous/,
+      );
 
       const resolving = run(async () => true);
-      expect(resolving.seen).toEqual([]);
-      expect(resolving.c.redactFailedSpans).toBe(1);
+      expect(resolving.exported).toEqual([]);
+      expect(resolving.counters.redactFailedSpans).toBe(1);
 
       // biome-ignore lint/suspicious/noThenProperty: a non-promise thenable is the case under test.
       const thenable = run(() => ({ then: () => undefined }));
-      expect(thenable.seen).toEqual([]);
+      expect(thenable.exported).toEqual([]);
       const throwingThen = run(() => ({
         // biome-ignore lint/suspicious/noThenProperty: a `then` getter that throws is the case under test.
         get then() {
           throw new Error("then getter");
         },
       }));
-      expect(throwingThen.seen).toEqual([]);
-      expect(throwingThen.c.redactFailedSpans).toBe(1);
+      expect(throwingThen.exported).toEqual([]);
+      expect(throwingThen.counters.redactFailedSpans).toBe(1);
 
       await new Promise((r) => setTimeout(r, 20));
       expect(unhandled).toEqual([]);
@@ -337,13 +279,16 @@ describe("createRedactingExporter: async hooks and status", () => {
       delete span.status.message;
       return undefined;
     }, failed);
-    expect(deleted.seen[0]?.status).toEqual({ code: 2 });
+    expect(deleted.exported[0]?.status).toEqual({ code: 2 });
 
     const rewritten = run((span) => {
       span.status.message = "[hidden]";
       return undefined;
     }, failed);
-    expect(rewritten.seen[0]?.status).toEqual({ code: 2, message: "[hidden]" });
+    expect(rewritten.exported[0]?.status).toEqual({
+      code: 2,
+      message: "[hidden]",
+    });
     // The original span was not touched.
     expect(failed.status).toEqual({ code: 2, message: "password=hunter2" });
 
@@ -351,15 +296,15 @@ describe("createRedactingExporter: async hooks and status", () => {
       span.status.code = 7;
       return undefined;
     }, failed);
-    expect(badCode.seen).toEqual([]);
-    expect(badCode.c.redactFailedSpans).toBe(1);
+    expect(badCode.exported).toEqual([]);
+    expect(badCode.counters.redactFailedSpans).toBe(1);
 
     const replaced = run((span) => {
       (span as { status: unknown }).status = "gone";
       return undefined;
     }, failed);
-    expect(replaced.seen).toEqual([]);
-    expect(replaced.c.redactFailedSpans).toBe(1);
+    expect(replaced.exported).toEqual([]);
+    expect(replaced.counters.redactFailedSpans).toBe(1);
   });
 });
 

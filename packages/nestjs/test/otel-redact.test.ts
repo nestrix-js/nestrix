@@ -11,24 +11,24 @@ import {
 } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
 import { trace } from "@opentelemetry/api";
-import type { ReadableSpan, SpanExporter } from "@opentelemetry/sdk-trace";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { RedactableSpan } from "../src/options.js";
-import { createRedactingExporter } from "../src/otel/redacting-exporter.js";
 import { setupTelemetry } from "../src/otel/setup.js";
 import type { TelemetryHandle } from "../src/otel/types.js";
 import {
+  attributeScrubber,
   buildRedactedQueryKeys,
-  isScrubbedName,
   scrubSpanAttributes,
 } from "../src/privacy.js";
 import {
   config,
+  encodeAll,
   otlp,
   type Receiver,
   recordingDiagnostics,
   startReceiver,
 } from "./otel-helpers.js";
+import { fakeSpan } from "./store-helpers.js";
 
 let receiver: Receiver;
 const diagnostics = recordingDiagnostics();
@@ -185,60 +185,52 @@ describe("redaction in the owned pipeline", () => {
   });
 });
 
-it("without a hook, copies only the spans Nestrix's own rules can change (D-132)", () => {
-  const exported: ReadableSpan[] = [];
-  const counters = {
-    exportedSpans: 0,
-    exportFailedSpans: 0,
-    redactDroppedSpans: 0,
-    redactFailedSpans: 0,
-  };
-  const span = (attributes: object, events: object[] = []) =>
-    ({
-      name: "s",
-      kind: 0,
-      status: { code: 0 },
-      attributes,
-      events,
-      links: [],
-      spanContext: () => ({}),
-    }) as unknown as ReadableSpan;
-  const plain = span({ "code.function.name": "A.b", n: 1 });
-  const inner: SpanExporter = {
-    export: (spans, done) => {
-      exported.push(...spans);
-      done({ code: 0 });
-    },
-    shutdown: async () => {},
-  };
-  createRedactingExporter(inner, {
-    scrub: (s) => scrubSpanAttributes(s, buildRedactedQueryKeys([])),
-    scrubs: isScrubbedName,
-    redact: undefined,
-    counters,
-    diagnostics: recordingDiagnostics(),
-  }).export(
-    [
-      plain,
-      span({ "url.full": "https://me:pw@x.test/?token=abc" }),
-      span({ "http.request.header.authorization": ["Bearer abc"] }),
-      span({}, [{ name: "e", attributes: { "url.query": "token=abc" } }]),
-      span({
+it("without a hook, writes what Nestrix's own rules leave, with or without the per-attribute shortcut", () => {
+  const spans = [
+    fakeSpan({ trace: 1, attributes: { "code.function.name": "A.b", n: 1 } }),
+    fakeSpan({
+      trace: 1,
+      attributes: { "url.full": "https://me:pw@x.test/?token=abc" },
+    }),
+    fakeSpan({
+      trace: 1,
+      attributes: { "http.request.header.authorization": ["Bearer abc"] },
+    }),
+    fakeSpan({
+      trace: 1,
+      events: [{ name: "e", attributes: { "url.query": "token=abc" } }],
+    }),
+    fakeSpan({ trace: 1, attributes: { odd: { nested: "abc" }, kept: [1] } }),
+    fakeSpan({
+      trace: 1,
+      attributes: {
         get broken() {
           throw new Error("unreadable");
         },
-      }),
-    ],
-    () => {},
-  );
-  expect(exported[0]).toBe(plain);
-  expect(exported).toHaveLength(4);
-  expect(JSON.stringify(exported)).not.toMatch(/abc|pw/);
-  expect(counters.redactFailedSpans).toBe(1);
+      },
+    }),
+  ];
+  const keys = buildRedactedQueryKeys([]);
+  const scrub = (s: RedactableSpan) => scrubSpanAttributes(s, keys);
+  const slow = encodeAll(spans, { scrub });
+  const fast = encodeAll(spans, {
+    scrub,
+    scrubAttribute: attributeScrubber(keys),
+  });
+  expect(fast.exported).toEqual(slow.exported);
+  expect(fast.exported).toHaveLength(5);
+  expect(fast.exported[0]?.attributes).toEqual({
+    "code.function.name": "A.b",
+    n: 1,
+  });
+  expect(fast.exported[4]?.attributes).toEqual({ kept: [1] });
+  expect(JSON.stringify(fast.exported)).not.toMatch(/abc|pw/);
+  expect(slow.counters.redactFailedSpans).toBe(1);
+  expect(slow.diagnostics.failures).toHaveLength(1);
+  expect(fast.diagnostics.failures).toHaveLength(1);
 });
 
-it("with a hook, copies only the spans the hook changed (D-132)", () => {
-  const exported: ReadableSpan[] = [];
+it("with a hook, writes what the hook left and never touches the span", () => {
   const edits: Record<string, (s: RedactableSpan) => void> = {
     nothing: () => {},
     value: (s) => {
@@ -258,50 +250,22 @@ it("with a hook, copies only the spans the hook changed (D-132)", () => {
       s.status.message = "x";
     },
   };
-  const spans = Object.keys(edits).map(
-    (name) =>
-      ({
+  const make = () =>
+    Object.keys(edits).map((name, i) =>
+      fakeSpan({
+        trace: 1,
+        id: `${i}`.padStart(16, "a"),
         name,
-        kind: 0,
         status: { code: 2, message: "abc" },
         attributes:
           name === "list"
             ? { list: ["abc"] }
             : { secret: name === "status" ? "s" : "abc" },
-        events: [],
-        links: [],
-        spanContext: () => ({}),
-      }) as unknown as ReadableSpan,
-  );
-  createRedactingExporter(
-    {
-      export: (batch, done) => {
-        exported.push(...batch);
-        done({ code: 0 });
-      },
-      shutdown: async () => {},
-    },
-    {
-      scrub: undefined,
-      scrubs: undefined,
-      redact: (s) => edits[s.name]?.(s),
-      counters: {
-        exportedSpans: 0,
-        exportFailedSpans: 0,
-        redactDroppedSpans: 0,
-        redactFailedSpans: 0,
-      },
-      diagnostics: recordingDiagnostics(),
-    },
-  ).export(spans, () => {});
-  expect(exported.map((s, i) => s === spans[i])).toEqual([
-    true,
-    false,
-    false,
-    false,
-    false,
-    false,
-  ]);
+      }),
+    );
+  const spans = make();
+  const { exported } = encodeAll(spans, { redact: (s) => edits[s.name]?.(s) });
+  expect(JSON.stringify(spans)).toBe(JSON.stringify(make()));
   const seen = exported.map((s) => [s.attributes, s.status.message]);
   expect(seen).toEqual([
     [{ secret: "abc" }, "abc"],

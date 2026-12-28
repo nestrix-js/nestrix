@@ -53,11 +53,13 @@ import {
   buildHeaderAllowlist,
   buildRedactedPathParams,
   buildRedactedQueryKeys,
-  collectHeaderAttributes,
   DEFAULT_REQUEST_HEADERS,
   DEFAULT_RESPONSE_HEADERS,
   type HeadersInput,
-  headerAttributes,
+  type HeaderValue,
+  type PickedHeader,
+  pickedHeaders,
+  pickHeader,
   REQUEST_HEADER_PREFIX,
   RESPONSE_HEADER_PREFIX,
   redactPathParams,
@@ -228,7 +230,7 @@ interface RawResponse {
   writableEnded?: unknown;
   writableFinished?: unknown;
   closed?: unknown;
-  getHeaders?: () => HeadersInput;
+  getHeader?: (name: string) => HeaderValue;
 }
 
 /** The parts of an adapter Nestrix calls. All three built-in adapters have them (nest-hooks §2). */
@@ -303,8 +305,10 @@ export function wasAborted(rawReq: RawRequest, rawRes: RawResponse): boolean {
 
 export class HttpServerInstrumentation {
   private readonly ignore: readonly UrlMatcher[];
-  private readonly requestHeaders: ReadonlySet<string>;
-  private readonly responseHeaders: ReadonlySet<string>;
+  private readonly requestHeaders: readonly PickedHeader[];
+  private readonly responseHeaders: readonly PickedHeader[];
+  /** Span names by route, then by method. */
+  private readonly names = new Map<string, Record<string, string>>();
   private readonly queryKeys: ReadonlySet<string>;
   private readonly pathParams: ReadonlySet<string>;
   private readonly recordTemplate: boolean;
@@ -319,13 +323,19 @@ export class HttpServerInstrumentation {
     private readonly metrics?: HttpRequestMetrics,
   ) {
     this.ignore = options.ignore.paths;
-    this.requestHeaders = buildHeaderAllowlist(
-      DEFAULT_REQUEST_HEADERS,
-      options.http.requestHeaders,
+    this.requestHeaders = pickedHeaders(
+      buildHeaderAllowlist(
+        DEFAULT_REQUEST_HEADERS,
+        options.http.requestHeaders,
+      ),
+      REQUEST_HEADER_PREFIX,
     );
-    this.responseHeaders = buildHeaderAllowlist(
-      DEFAULT_RESPONSE_HEADERS,
-      options.http.responseHeaders,
+    this.responseHeaders = pickedHeaders(
+      buildHeaderAllowlist(
+        DEFAULT_RESPONSE_HEADERS,
+        options.http.responseHeaders,
+      ),
+      RESPONSE_HEADER_PREFIX,
     );
     this.queryKeys = buildRedactedQueryKeys(options.http.redactQueryKeys);
     this.pathParams = buildRedactedPathParams(options.http.redactPathParams);
@@ -430,18 +440,16 @@ export class HttpServerInstrumentation {
       attributes[ATTR_NETWORK_PROTOCOL_VERSION] = rawReq.httpVersion;
     }
     const headers = rawReq.headers;
-    if (headers && typeof headers === "object" && !Array.isArray(headers)) {
-      const ua = (headers as Record<string, unknown>)["user-agent"];
+    if (headers && typeof headers === "object") {
+      // Node's own object: one key per header, lowercase.
+      const byName = headers as Record<string, HeaderValue>;
+      const ua = byName["user-agent"];
       if (typeof ua === "string") attributes[ATTR_USER_AGENT_ORIGINAL] = ua;
+      for (const header of this.requestHeaders) {
+        const value = pickHeader(header, byName[header.name]);
+        if (value !== undefined) attributes[header.attribute] = value;
+      }
     }
-    // Straight into `attributes`: the prefixed keys never exist there yet, so this equals
-    // assigning `headerAttributes(...)` without the intermediate object (P2-15).
-    collectHeaderAttributes(
-      headers,
-      this.requestHeaders,
-      REQUEST_HEADER_PREFIX,
-      attributes,
-    );
 
     const parent = propagation.extract(
       context.active(),
@@ -467,7 +475,7 @@ export class HttpServerInstrumentation {
         dashboard !== undefined || this.metrics !== undefined
           ? performance.now()
           : 0,
-      path,
+      path: path === target ? path : flatString(path),
     };
     if (this.context !== undefined) {
       // D-102: read once, at `close` or when the handler queues a job (trace-attributes.ts).
@@ -486,7 +494,7 @@ export class HttpServerInstrumentation {
     const responseHeadersSource =
       res !== null &&
       typeof res === "object" &&
-      typeof (res as RawResponse).getHeaders === "function"
+      typeof (res as RawResponse).getHeader === "function"
         ? (res as RawResponse)
         : rawRes;
     // The `user` function gets the request object the adapter passed to the hook (Fastify's
@@ -692,12 +700,13 @@ export class HttpServerInstrumentation {
       const raw = state.path;
       if (raw === undefined) return;
       if (state.route !== undefined) {
+        const shown = redactPathParams(raw, state.route, this.pathParams);
         state.span.setAttribute(
           ATTR_URL_PATH,
-          flatString(redactPathParams(raw, state.route, this.pathParams)),
+          shown === raw ? raw : flatString(shown),
         );
       } else if (status !== undefined && (status < 400 || status === 404)) {
-        state.span.setAttribute(ATTR_URL_PATH, flatString(raw));
+        state.span.setAttribute(ATTR_URL_PATH, raw);
       }
     } catch (error) {
       this.diagnostics.countFailure("http.url-path", error);
@@ -709,6 +718,16 @@ export class HttpServerInstrumentation {
         // Counted above; `finish` still ends the span.
       }
     }
+  }
+
+  private nameOf(method: string, route: string): string {
+    let ofRoute = this.names.get(route);
+    if (ofRoute === undefined) {
+      ofRoute = {};
+      this.names.set(route, ofRoute);
+    }
+    ofRoute[method] ??= flatString(`${method} ${route}`);
+    return ofRoute[method];
   }
 
   private isIgnored(path: string): boolean {
@@ -763,14 +782,12 @@ export class HttpServerInstrumentation {
       if (status !== undefined) {
         span.setAttribute(ATTR_HTTP_RESPONSE_STATUS_CODE, status);
         try {
-          const headers = headersSource.getHeaders?.();
-          const attrs = headerAttributes(
-            headers,
-            this.responseHeaders,
-            RESPONSE_HEADER_PREFIX,
-          );
-          for (const key of Object.keys(attrs)) {
-            span.setAttribute(key, (attrs[key] as string[]).map(flatString));
+          for (const header of this.responseHeaders) {
+            const value = pickHeader(
+              header,
+              headersSource.getHeader?.(header.name),
+            );
+            if (value !== undefined) span.setAttribute(header.attribute, value);
           }
         } catch (error) {
           this.diagnostics.countFailure("http.response-headers", error);
@@ -779,7 +796,7 @@ export class HttpServerInstrumentation {
 
       if (route !== undefined) {
         span.setAttribute(ATTR_HTTP_ROUTE, route);
-        span.updateName(flatString(`${state.baseName} ${route}`));
+        span.updateName(this.nameOf(state.baseName, route));
       }
 
       if (wasAborted(rawReq, rawRes)) {

@@ -240,7 +240,12 @@ process.on("message", async (message) => {
     globalThis.gc();
     process.send({ type: "gc" });
   } else if (message.type === "cpu") {
-    process.send({ type: "cpu", ...process.cpuUsage() });
+    const thread = process.threadCpuUsage();
+    process.send({
+      type: "cpu",
+      ...process.cpuUsage(),
+      thread: thread.user + thread.system,
+    });
   } else if (message.type === "profile-start") {
     session = new Session();
     session.connect();

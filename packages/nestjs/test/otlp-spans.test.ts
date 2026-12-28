@@ -4,7 +4,11 @@ import { ProtobufTraceSerializer } from "@opentelemetry/otlp-transformer";
 import { resourceFromAttributes } from "@opentelemetry/resources";
 import type { ReadableSpan } from "@opentelemetry/sdk-trace";
 import { describe, expect, it } from "vitest";
-import { readResponse, writeSpans } from "../src/otel/otlp-spans.js";
+import {
+  encodeSpan,
+  readResponse,
+  writeBatch,
+} from "../src/otel/otlp-spans.js";
 import { readTraceRequest } from "./otlp-protobuf.js";
 
 const TRACE = "0af7651916cd43dd8448eb211c80319c";
@@ -51,13 +55,8 @@ function withoutDefaults(value: unknown): unknown {
   return out;
 }
 
-const ours = (
-  spans: ReadableSpan[],
-  onSkipped: (error: unknown) => void = (error) => {
-    throw error;
-  },
-) =>
-  readTraceRequest(writeSpans(spans, (bytes) => Buffer.from(bytes), onSkipped));
+const ours = (spans: ReadableSpan[]) =>
+  readTraceRequest(writeBatch(spans.map((one) => encodeSpan(one))));
 
 function expectSame(spans: ReadableSpan[]): void {
   const theirs = ProtobufTraceSerializer.serializeRequest(spans);
@@ -66,7 +65,7 @@ function expectSame(spans: ReadableSpan[]): void {
   );
 }
 
-describe("writeSpans", () => {
+describe("encodeSpan and writeBatch", () => {
   it("writes every kind of value", () => {
     const attributes = {
       empty: "",
@@ -125,13 +124,50 @@ describe("writeSpans", () => {
     ]);
   });
 
-  it("leaves out a span it cannot write, not the batch", () => {
-    const skipped: unknown[] = [];
-    const bad = span({ attributes: undefined as never });
-    const batch = [span({ name: "a" }), bad, span({ name: "b" })];
-    const request = ours(batch, (error) => skipped.push(error));
-    expect(request).toEqual(ours([batch[0], batch[2]] as ReadableSpan[]));
-    expect(skipped).toHaveLength(1);
+  it("keeps nothing of a span it cannot write", () => {
+    const before = encodeSpan(span({ name: "a" }));
+    const bad = {
+      a: 1,
+      toString: () => "",
+      get b() {
+        throw new Error("unreadable");
+      },
+    };
+    expect(() => encodeSpan(span({ attributes: bad as never }))).toThrow();
+    const after = encodeSpan(span({ name: "b" }));
+    expect(after.start).toBe(before.end);
+    expect(readTraceRequest(writeBatch([before, after]))).toEqual(
+      ours([span({ name: "a" }), span({ name: "b" })]),
+    );
+  });
+
+  it("leaves out or changes what the filter says", () => {
+    const attributes = { secret: "x", kept: 1, gone: "y" };
+    const filter = (name: string, value: unknown) =>
+      name === "secret" ? "REDACTED" : name === "gone" ? undefined : value;
+    const one = encodeSpan(span({ attributes }), filter);
+    expect(readTraceRequest(writeBatch([one]))).toEqual(
+      ours([span({ attributes: { secret: "REDACTED", kept: 1 } })]),
+    );
+  });
+
+  it("writes counts as attributes, on small and large spans and in any order", () => {
+    const sizes = [0, 100, 20_000, 300_000, 5];
+    const attributes = (i: number) => ({ text: "x".repeat(sizes[i] ?? 0) });
+    const spans = sizes.map((_, i) =>
+      encodeSpan(span({ attributes: attributes(i) }), undefined, { lost: i }),
+    );
+    expect(readTraceRequest(writeBatch(spans))).toEqual(
+      ours(
+        sizes.map((_, i) =>
+          span({ attributes: { ...attributes(i), lost: i } }),
+        ),
+      ),
+    );
+    const mixed = [2, 0, 1].map((i) => encodeSpan(span({ name: `${i}` })));
+    expect(readTraceRequest(writeBatch([...mixed].reverse()))).toEqual(
+      ours([1, 0, 2].map((i) => span({ name: `${i}` }))),
+    );
   });
 
   it("writes parents, flags, state, status, events and links", () => {

@@ -13,6 +13,8 @@
  * `tap` whose error callback is guarded: values, completion and the error itself (same object)
  * pass through unchanged. Guards run before interceptors, so their exceptions are not seen here
  * (level 1, D-47).
+ *
+ * With `NestrixInstrument` an app mostly runs without it: `handlers.ts` (D-142).
  */
 import {
   type CallHandler,
@@ -21,18 +23,13 @@ import {
   Injectable,
   type NestInterceptor,
 } from "@nestjs/common";
-import { ATTR_CODE_FUNCTION_NAME } from "@opentelemetry/semantic-conventions";
 import { type Observable, tap } from "rxjs";
 import { diagnostics } from "../diagnostics.js";
-import {
-  exceptionStatus,
-  exceptionType,
-  recordExceptionEvent,
-} from "../errors/exception.js";
 import { flatString } from "../flat-string.js";
 import { interceptRpc } from "../microservices/server.js";
 import type { ResolvedOptions } from "../resolve-options.js";
 import { NESTRIX_OPTIONS } from "../tokens.js";
+import { noteException, noteHandler } from "./handled.js";
 import {
   getStateForRequest,
   maybeFault,
@@ -40,21 +37,6 @@ import {
 } from "./request-state.js";
 
 export { exceptionStatus, exceptionType } from "../errors/exception.js";
-
-function recordException(state: RequestState, error: unknown): void {
-  try {
-    maybeFault("interceptor-error");
-    if (state.exception !== undefined) return; // first exception wins; one per request
-    state.exception = {
-      status: exceptionStatus(error),
-      type: exceptionType(error),
-    };
-    // Marked propagated when a method span below already recorded the same error (D-93).
-    recordExceptionEvent(state.span, error, { root: true });
-  } catch (failure) {
-    diagnostics.countFailure("http.interceptor-error", failure);
-  }
-}
 
 /**
  * The request of an HTTP context. `getArgByIndex(0)` is what `switchToHttp().getRequest()` returns,
@@ -88,15 +70,14 @@ export class NestrixInterceptor implements NestInterceptor {
       if (context.getType() === "http") {
         state = getStateForRequest(requestOf(context));
         if (state) {
-          state.reached = true;
           const className = context.getClass()?.name;
           const handlerName = context.getHandler()?.name;
-          if (className && handlerName) {
-            state.span.setAttribute(
-              ATTR_CODE_FUNCTION_NAME,
-              flatString(`${className}.${handlerName}`),
-            );
-          }
+          noteHandler(
+            state,
+            className && handlerName
+              ? flatString(`${className}.${handlerName}`)
+              : undefined,
+          );
         }
       }
     } catch (error) {
@@ -108,7 +89,7 @@ export class NestrixInterceptor implements NestInterceptor {
     const found = state;
     try {
       return stream.pipe(
-        tap({ error: (error: unknown) => recordException(found, error) }),
+        tap({ error: (error: unknown) => noteException(found, error) }),
       );
     } catch (error) {
       diagnostics.countFailure("http.interceptor", error);

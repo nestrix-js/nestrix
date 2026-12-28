@@ -7,6 +7,11 @@
 // decorated earlier waits for it (D-140). While Nestrix is known to be off in this process
 // (`switchedOff`), nothing is wrapped or waits (D-99).
 import { diagnostics } from "../diagnostics.js";
+import {
+  isHttpHandler,
+  PATTERN_METADATA,
+  watchHandler,
+} from "../http/handlers.js";
 import { isDisabledByEnv } from "../kill-switch.js";
 import type { ClassMatcher } from "../options.js";
 import {
@@ -40,7 +45,12 @@ interface MethodsConfig {
 export interface ClassPlan extends PlanSwitch {
   readonly ctor: unknown;
   readonly methods: ReadonlyArray<
-    readonly [name: string, wrapper: Fn, entry: EntryKind | undefined]
+    readonly [
+      name: string,
+      wrapper: Fn,
+      entry: EntryKind | undefined,
+      handler: boolean,
+    ]
   >;
 }
 
@@ -85,6 +95,7 @@ function decideAll(plan: ClassPlan): void {
     decide(c, plan.ctor, plan.className, plan.kind),
   );
   plan.on = on.length > 0;
+  plan.handlers = plan.kind === "controller" && configs.some((c) => c.enabled);
   plan.entriesOnly = plan.on && on.every((c) => c.entriesOnly);
   plan.minDurationMs = plan.on
     ? Math.min(...on.map((c) => c.minDurationMs))
@@ -95,11 +106,12 @@ function redecideAll(): void {
   for (const plan of livePlans()) decideAll(plan);
 }
 
-/** Wraps the methods that get spans now. `false`: it left some out. */
+/** Wraps the HTTP handlers and the methods that get spans now. `false`: it left some out. */
 function install(instance: object, plan: ClassPlan): boolean {
-  if (plan.on && Object.isExtensible(instance)) {
-    for (const [method, w, entry] of plan.methods) {
-      if (plan.entriesOnly && entry === undefined) continue;
+  if ((plan.on || plan.handlers) && Object.isExtensible(instance)) {
+    for (const [method, w, entry, handler] of plan.methods) {
+      const traced = plan.on && !(plan.entriesOnly && entry === undefined);
+      if (!traced && !(handler && plan.handlers)) continue;
       // A class field of that name, or an earlier decoration (the same instance arrives again for
       // `useExisting`): leave it.
       if (Object.hasOwn(instance, method)) continue;
@@ -139,6 +151,8 @@ function installWaiting(): void {
 let notIncluded = new WeakSet<object>();
 /** Nestrix's own classes (`NestrixCore`, `NestrixInterceptor`): never wrapped. */
 const internal = new WeakSet<object>();
+/** Instances of those that came through the decorator: their app uses it. */
+const decoratedOwn = new WeakSet<object>();
 
 /** Registers Nestrix's own classes, which are never wrapped. Never throws. */
 export function markNestrixInternal(...classes: unknown[]): void {
@@ -215,15 +229,18 @@ function buildPlan(proto: object, ctor: unknown): ClassPlan | null {
     kind,
     on: false,
     entriesOnly: false,
+    handlers: false,
     minDurationMs: 0,
     methods,
   };
   for (const [method, fn] of listMethods(proto)) {
     try {
       const entry = entryKind(kind, method, fn);
-      const w = makeWrapper(plan, proto, method, fn, entry);
+      const handler = kind === "controller" && isHttpHandler(fn);
+      const w = makeWrapper(plan, proto, method, fn, entry, handler);
       copyFunctionShape(fn, w);
-      methods.push([method, w, entry]);
+      if (handler) watchHandler(proto, method, w, `${name}.${method}`);
+      methods.push([method, w, entry, handler]);
     } catch (error) {
       // Leave this method unwrapped rather than install a wrapper that lost metadata.
       diagnostics.countFailure("methods.wrap", error);
@@ -282,6 +299,7 @@ export function nestrixInstanceDecorator(instance: unknown): unknown {
     const proto = Object.getPrototypeOf(instance) as object | null;
     // Plain objects (value providers, `{ ... }` factory results) have no class to wrap.
     if (proto === null || proto === Object.prototype) return instance;
+    if (internal.has(instance.constructor)) decoratedOwn.add(instance);
     const plan = planFor(proto);
     if (plan === null) return instance;
     // "Off now" is not "off for good": a second app's own class can be decorated before that app's
@@ -359,6 +377,53 @@ export function configureMethods(
       diagnostics.countFailure("methods.dispose", error);
     }
   };
+}
+
+/**
+ * Whether every HTTP handler of the app has a wrapper that does the interceptor's work, and nothing
+ * else needs the interceptor: a message handler does (`microservices/server.ts`). `core` is the
+ * app's own `NestrixCore`. Never throws.
+ */
+export function handlersWatched(
+  core: object,
+  modules: Iterable<{ controllers: ReadonlyMap<unknown, unknown> }>,
+): boolean {
+  try {
+    if (!decoratedOwn.has(core) || config?.enabled !== true) return false;
+    for (const { controllers } of modules) {
+      for (const controller of controllers.keys()) {
+        if (typeof controller !== "function") return false;
+        if (!isWatched(controller.prototype as object)) return false;
+      }
+    }
+    return true;
+  } catch (error) {
+    diagnostics.countFailure("methods.handlers", error);
+    return false;
+  }
+}
+
+function isWatched(prototype: object): boolean {
+  const plan = planFor(prototype);
+  const watched = new Set<string>();
+  for (const [name, , , handler] of plan?.methods ?? []) {
+    if (handler) watched.add(name);
+  }
+  for (
+    let p: object | null = prototype;
+    p !== null && p !== Object.prototype;
+    p = Object.getPrototypeOf(p)
+  ) {
+    for (const name of Object.getOwnPropertyNames(p)) {
+      const value = Object.getOwnPropertyDescriptor(p, name)?.value as unknown;
+      if (name === "constructor" || typeof value !== "function") continue;
+      if (Reflect.getMetadata(PATTERN_METADATA, value) !== undefined) {
+        return false;
+      }
+      if (isHttpHandler(value) && !watched.has(name)) return false;
+    }
+  }
+  return true;
 }
 
 /**

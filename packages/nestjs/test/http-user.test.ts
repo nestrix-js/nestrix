@@ -253,7 +253,7 @@ describe("user option (unit)", () => {
       statusCode: 200,
       writableEnded: true,
       writableFinished: true,
-      getHeaders: () => ({}),
+      getHeader: () => undefined,
     });
     const req = {
       method: "GET",
@@ -309,7 +309,7 @@ describe("user option (unit)", () => {
     const { req, res } = exchange();
     // As Fastify passes it: a wrapper whose `raw` is the Node request.
     const wrapper = { raw: req, user: { id: "alice" } };
-    const reply = { raw: res, getHeaders: () => ({}) };
+    const reply = { raw: res, getHeader: () => undefined };
     instrumentation.requestHook(wrapper, reply, vi.fn());
     res.emit("close");
     res.emit("close");

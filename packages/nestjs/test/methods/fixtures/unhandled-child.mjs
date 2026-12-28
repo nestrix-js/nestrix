@@ -1,10 +1,10 @@
 // Run by wrap.test.ts in a child process (Vitest intercepts unhandled rejections): counts
 // 'unhandledRejection' events for an ignored rejected promise, unwrapped and through a level 2
-// wrapper. Loaded with `--import ../../fixtures/ts-hooks.mjs` so `src/*.ts` runs directly.
+// wrapper. Runs the built package: Node's type stripping does not take the interceptor's decorators.
 import {
   configureMethods,
   nestrixInstanceDecorator,
-} from "../../../src/methods/registry.ts";
+} from "../../../dist/methods/registry.js";
 
 class Failing {
   async fail() {

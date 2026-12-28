@@ -362,18 +362,12 @@ describe("the SAMPLED fast path", () => {
 
 describe("unhandled rejections (child process)", () => {
   it("an ignored rejected promise is still reported as unhandled, exactly once", async () => {
-    const fixtures = fileURLToPath(new URL("../fixtures/", import.meta.url));
     const child = fileURLToPath(
       new URL("./fixtures/unhandled-child.mjs", import.meta.url),
     );
-    const strip = (process.features as { typescript?: unknown }).typescript
-      ? []
-      : ["--experimental-strip-types"];
-    const { stdout } = await promisify(execFile)(
-      process.execPath,
-      [...strip, "--no-warnings", "--import", `${fixtures}ts-hooks.mjs`, child],
-      { timeout: 20_000 },
-    );
+    const { stdout } = await promisify(execFile)(process.execPath, [child], {
+      timeout: 20_000,
+    });
     const counts = JSON.parse(stdout.trim().split("\n").at(-1) as string);
     expect(counts).toEqual({ unwrapped: 1, wrapped: 1 });
   });

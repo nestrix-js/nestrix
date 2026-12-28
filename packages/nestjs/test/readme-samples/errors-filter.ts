@@ -17,7 +17,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
   catch(exception: unknown, args: ArgumentsHost): void {
     const status =
       exception instanceof HttpException ? exception.getStatus() : 500;
-    // Guards and middleware throw before Nestrix's interceptor: report 5xx here.
+    // Nestrix may not have seen it (middleware, guards): report 5xx here.
     if (status >= 500)
       recordError(exception, { "app.error_code": "E_INTERNAL" });
     const response = args.switchToHttp().getResponse();

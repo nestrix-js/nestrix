@@ -25,6 +25,7 @@ import {
   withLocalRoot,
 } from "../errors/exception.js";
 import { flatString } from "../flat-string.js";
+import { handlerCalled } from "../http/handled.js";
 import { SUPPRESS_TRACING_KEY } from "../outbound/rules.js";
 import { shareAttributes } from "../shared-attributes.js";
 import { isTailRecording } from "../tail-sampling.js";
@@ -55,6 +56,8 @@ export interface PlanSwitch {
   on: boolean;
   /** `methods: 'entry'`: only calls that start work of their own get a span (D-139). */
   entriesOnly: boolean;
+  /** Its HTTP handlers tell the request that it reached them (http/handlers.ts). */
+  handlers: boolean;
   /** `methods.minDurationMs`; `0`: every call gets a span. */
   minDurationMs: number;
 }
@@ -264,6 +267,7 @@ interface Wrapped {
   readonly method: string;
   readonly original: Fn;
   readonly entry: EntryKind | undefined;
+  readonly handler: boolean;
   readonly spanName: string;
   readonly attributes: Attributes;
 }
@@ -335,6 +339,7 @@ function isEntry({ entry }: Wrapped, args: unknown[]): boolean {
 function invoke(wrapped: Wrapped, self: unknown, args: unknown[]): unknown {
   const { plan, method, spanName, attributes } = wrapped;
   const fn = target(wrapped);
+  if (wrapped.handler && plan.handlers) handlerCalled(spanName);
   if (!plan.on || (plan.entriesOnly && !isEntry(wrapped, args))) {
     return Reflect.apply(fn, self, args);
   }
@@ -515,6 +520,7 @@ export function makeWrapper(
   method: string,
   original: Fn,
   entry: EntryKind | undefined,
+  handler: boolean,
 ): Fn {
   const spanName = flatString(`${plan.className}.${method}`);
   const attributes: Attributes = {
@@ -531,6 +537,7 @@ export function makeWrapper(
     method,
     original,
     entry,
+    handler,
     spanName,
     // Frozen: every span of the method shares it instead of copying it (otel/tracer.ts).
     attributes: shareAttributes(attributes),

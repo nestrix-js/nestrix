@@ -32,10 +32,8 @@
  * Imports `@opentelemetry/api` only (rule 5).
  */
 import {
-  type Attributes,
   context,
   createNoopMeter,
-  type Histogram,
   type Meter,
   type MeterProvider,
   metrics,
@@ -45,6 +43,17 @@ import {
   trace,
 } from "@opentelemetry/api";
 import type { Diagnostics } from "../diagnostics.js";
+import {
+  ATTR_DB_CLIENT_CONNECTION_POOL_NAME,
+  METER_NAME,
+  POOL_WAIT,
+} from "../metrics/constants.js";
+import {
+  type DurationRecorder,
+  ownHistograms,
+  poolAttributes,
+  recorderOn,
+} from "../metrics/durations.js";
 import { TRACER_NAME } from "../outbound/rules.js";
 import { endNestrixSpan, startNestrixSpan } from "../trace-limit.js";
 import {
@@ -57,13 +66,6 @@ import {
 
 type Fn = (this: unknown, ...args: unknown[]) => unknown;
 
-/**
- * The meter name, the same as metrics/binding.ts's `METER_NAME` and the tracer's. Not imported
- * from there: this file is loaded by pg's integration, and binding.ts pulls in the runtime
- * metrics.
- */
-const METER_NAME = TRACER_NAME;
-
 let noopMeterPrototype: object | null | undefined;
 
 /** Whether `meter` is the API's no-op meter (as metrics/binding.ts `isNoopMeter`). */
@@ -74,13 +76,9 @@ function isNoopMeter(meter: unknown): boolean {
 }
 
 /** Semantic-convention names (incubating; 1.45.0). */
-export const METRIC_DB_CLIENT_CONNECTION_WAIT_TIME =
-  "db.client.connection.wait_time";
 export const METRIC_DB_CLIENT_CONNECTION_COUNT = "db.client.connection.count";
 export const METRIC_DB_CLIENT_CONNECTION_PENDING_REQUESTS =
   "db.client.connection.pending_requests";
-export const ATTR_DB_CLIENT_CONNECTION_POOL_NAME =
-  "db.client.connection.pool.name";
 export const ATTR_DB_CLIENT_CONNECTION_STATE = "db.client.connection.state";
 
 /** The span for a wait at or above the threshold. */
@@ -88,14 +86,6 @@ export const PG_POOL_CONNECT_SPAN = "pg.pool.connect";
 
 /** Default `integrations.pg.poolWaitThresholdMillis`. */
 export const DEFAULT_POOL_WAIT_THRESHOLD_MILLIS = 5;
-
-/**
- * Histogram buckets in seconds. Pool waits are bimodal: sub-millisecond with a free client, then
- * from a few milliseconds (a new connection) to the connection timeout under exhaustion.
- */
-export const POOL_WAIT_BUCKETS: readonly number[] = Object.freeze([
-  0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10,
-]);
 
 /** Pools tracked for the count gauges; past this, new pools are not tracked (counted once). */
 const MAX_TRACKED_POOLS = 256;
@@ -248,7 +238,7 @@ export function resetPgPoolsForTests(): void {
 
 const UNBOUND = Symbol("unbound");
 let boundProvider: MeterProvider | typeof UNBOUND = UNBOUND;
-let histogram: Histogram | undefined;
+let waits: DurationRecorder<string> | undefined;
 let observables:
   | { count: ObservableUpDownCounter; pending: ObservableUpDownCounter }
   | undefined;
@@ -325,7 +315,7 @@ function totals(): Totals {
 }
 
 function unbind(): void {
-  histogram = undefined;
+  waits = undefined;
   boundProvider = UNBOUND;
   const o = observables;
   observables = undefined;
@@ -337,23 +327,20 @@ function unbind(): void {
   }
 }
 
-/** The histogram on the current global provider, rebinding when it changed. Never throws. */
-function waitHistogram(): Histogram | undefined {
+/** Where waits go with the current global provider, rebinding when it changed. Never throws. */
+function waitRecorder(): DurationRecorder<string> | undefined {
   try {
     if (config?.metrics !== true) return undefined;
     const provider = metrics.getMeterProvider();
-    if (provider === boundProvider) return histogram;
+    if (provider === boundProvider) return waits;
     unbind();
     // Remembered first: a provider that throws below is not retried on every call.
     boundProvider = provider;
     const meter: Meter = provider.getMeter(METER_NAME);
     if (isNoopMeter(meter)) return undefined;
-    histogram = meter.createHistogram(METRIC_DB_CLIENT_CONNECTION_WAIT_TIME, {
-      description:
-        "The time it took to obtain an open connection from the pool.",
-      unit: "s",
-      advice: { explicitBucketBoundaries: [...POOL_WAIT_BUCKETS] },
-    });
+    waits =
+      ownHistograms.get(provider)?.poolWaits ??
+      recorderOn(meter, POOL_WAIT, poolAttributes);
     const countInstrument = meter.createObservableUpDownCounter(
       METRIC_DB_CLIENT_CONNECTION_COUNT,
       {
@@ -373,10 +360,10 @@ function waitHistogram(): Histogram | undefined {
     countInstrument.addCallback(observeCount);
     pending.addCallback(observePending);
     observables = { count: countInstrument, pending };
-    return histogram;
+    return waits;
   } catch (error) {
     countFailure("integrations.pg.pool.bind", error);
-    return histogram;
+    return waits;
   }
 }
 
@@ -397,7 +384,7 @@ function planConnect(pool: unknown): SettleConnect | undefined {
   let record = false;
   if (c.metrics) {
     record = track(pool);
-    waitHistogram(); // binds the count instruments on first use
+    waitRecorder(); // binds the count instruments on first use
   }
   let settled = false;
   return (error, client) => {
@@ -409,10 +396,7 @@ function planConnect(pool: unknown): SettleConnect | undefined {
       const endedAt = performance.now();
       const waitMillis = endedAt - startedAt;
       const name = nameFor(pool, client);
-      const attributes: Attributes = {
-        [ATTR_DB_CLIENT_CONNECTION_POOL_NAME]: name,
-      };
-      if (record) waitHistogram()?.record(waitMillis / 1000, attributes);
+      if (record) waitRecorder()?.record(waitMillis / 1000, name);
       const threshold = c.waitThresholdMillis;
       if (
         !free &&
@@ -427,7 +411,7 @@ function planConnect(pool: unknown): SettleConnect | undefined {
           PG_POOL_CONNECT_SPAN,
           {
             kind: SpanKind.INTERNAL,
-            attributes,
+            attributes: poolAttributes(name),
             startTime: origin + startedAt,
           },
           parent,
