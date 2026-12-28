@@ -655,6 +655,13 @@ When your app owns the SDK, the export variables are your SDK's business, not Ne
 - **Microservice messages.** See [Microservices](#microservices).
 - **Your own spans.** See [Custom spans](#custom-spans).
 
+**Timers, and work that goes on after the end.** Node.js keeps the active span for whatever a request or a job starts, so a `setInterval()` that renews a lock would add spans to that trace for as long as the app runs. Such work leaves the trace. What starts 10 seconds or more after the end of the trace's first span in this process (the request, the job), under a span that has ended too, gets a trace of its own, linked to that span, and `sampleRate` decides on it anew.
+
+- **What stays:** everything while the request or the job runs; an audit row written right after the response; and what a handler does after its client left, or a method that nobody awaits, for as long as it runs.
+- **A query or a Redis command made right in the timer's callback** then gets no span, as [outside any trace](#database-and-cache-spans-level-3), so a heartbeat does not fill the trace list. `rootSpans: true` keeps it, and in a method of your own class or in `withSpan()` it is part of that span's trace.
+- **Work counts as running through its span.** Without method spans (`methods: 'entry'` or `false`), put long work that nobody awaits in `withSpan(name, fn)`; otherwise what it does after those 10 seconds is late too.
+- **With an OpenTelemetry SDK of your own** nothing leaves: such work stays in the trace it came from, unless you start it with `withSpan(name, fn, { root: true })`.
+
 Server spans carry no `client.address` (the caller's IP is personal data), `server.address` or `server.port`. Client spans record `server.address` and `server.port` of the host they call.
 
 Known limit: on `@nestjs/platform-node`, the `Content-Type` and `Content-Length` response headers are missing from server spans, because that adapter hands them to Node in a way public API cannot read.
