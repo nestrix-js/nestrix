@@ -215,6 +215,9 @@ class Params {
   };
 }
 
+/** The traces a filtered list looks through before it reads all of them. */
+const NEWEST_TRACES = 20_000;
+
 const T_CURSOR = /^t([0-9a-z]{1,13})$/;
 const E_CURSOR =
   /^e\.(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z)\.([0-9a-f]{32})\.([0-9a-f]{16})$/;
@@ -588,8 +591,9 @@ export class QueryService {
       // D-102: or exactly a recorded request id (`x-request-id`), as the customer quotes it.
       const exact = params.add([String(v.search)]);
       where.push(
-        `(position(${needle} in lower(coalesce(http_route, ''))) > 0
-          OR EXISTS (SELECT 1 FROM unnest(span_names) AS n WHERE position(${needle} in lower(n)) > 0)
+        // The names as one text, and lower() of PostgreSQL's own: two and a half times as fast.
+        `(position(${needle} in lower(coalesce(http_route, '') COLLATE "pg_c_utf8")) > 0
+          OR position(${needle} in lower(array_to_string(span_names, E'\\x1f') COLLATE "pg_c_utf8")) > 0
           OR request_ids @> ${exact}::text[])`,
       );
     }
@@ -608,10 +612,14 @@ export class QueryService {
     const where = this.traceWhere(v, params);
     let reset = false;
     let cursorCondition: string | undefined;
+    let before: string | undefined;
     if (v.before !== undefined) {
       const seq = decodeTraceCursor(String(v.before));
       if (seq === undefined) reset = true;
-      else cursorCondition = `seq < ${params.add(seq)}`;
+      else {
+        before = `${params.add(seq)}::bigint`;
+        cursorCondition = `seq < ${before}`;
+      }
     } else if (v.after !== undefined) {
       const seq = decodeTraceCursor(String(v.after));
       if (seq === undefined) reset = true;
@@ -622,7 +630,12 @@ export class QueryService {
     // the list is read is either on the page or after the head, never covered by the head alone.
     // `seq` is taken under `TRACES_LOCK` and committed in order, so a snapshot has no gap below
     // its newest `seq`. The one-row `head` side keeps the head when the page is empty.
-    const text = `WITH head AS (SELECT max(seq) AS head_seq FROM traces),
+    const size = params.add(limit + 1);
+    const read = (conditions: string[], order: string) =>
+      this.rows<
+        SummaryRow & { head_seq: string | null; trace_id: string | null }
+      >(
+        `WITH head AS (SELECT max(seq) AS head_seq FROM traces),
                   page AS (
                     SELECT trace_id, seq AS order_seq, seq::text AS seq, root_span_id, name, http_method,
                            http_route, http_status, is_error, start_ns::text AS start_ns,
@@ -630,15 +643,35 @@ export class QueryService {
                            ${TRACE_HAS_ERRORS_SQL} AS has_errors, release, user_id
                       FROM traces
                      ${conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : ""}
-                     -- Not "seq": that is the text of the output column, another order and no index.
-                     ORDER BY traces.seq DESC
-                     LIMIT ${params.add(limit + 1)})
+                     ORDER BY ${order} DESC
+                     LIMIT ${size})
                   SELECT h.head_seq::text AS head_seq, p.*
                     FROM head h LEFT JOIN page p ON true
-                   ORDER BY p.order_seq DESC`;
-    const joined = await this.rows<
-      SummaryRow & { head_seq: string | null; trace_id: string | null }
-    >(text, params.values);
+                   ORDER BY p.order_seq DESC`,
+        params.values,
+      );
+    // Not "seq": that is the text of the output column, another order and no index.
+    const bySeq = "traces.seq";
+    let joined: Awaited<ReturnType<typeof read>> = [];
+    // Traces that match a filter can be few, and reading every trace in the order of that index
+    // takes ten times as long as reading the table. So the newest are read first, and all of them,
+    // without the index (`+ 0`), only when those do not fill the page. These have an index in this
+    // order of their own.
+    const indexed =
+      where.length === 1 &&
+      (v.service !== undefined ||
+        v.route !== undefined ||
+        v.type === "job" ||
+        v.hasErrors === "true" ||
+        v.status === "error");
+    const searched = where.length > 0 && !indexed && v.after === undefined;
+    if (searched) {
+      const newest = `seq > ${before ?? "(SELECT head_seq FROM head)"} - ${NEWEST_TRACES}`;
+      joined = await read([...conditions, newest], bySeq);
+    }
+    if (joined.length <= limit) {
+      joined = await read(conditions, searched ? `${bySeq} + 0` : bySeq);
+    }
     const rows = joined.filter((r) => r.trace_id !== null) as SummaryRow[];
     const head = [{ seq: joined[0]?.head_seq ?? null }];
     // More newer items than one page: the poller cannot catch up without a gap.
