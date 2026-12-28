@@ -10,7 +10,10 @@ import type { MetricSeriesResponse } from "@nestrix-js/protocol";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { ServerConfig } from "../../src/config.js";
-import { MetricsService } from "../../src/query/metrics.service.js";
+import {
+  histogramQuantile,
+  MetricsService,
+} from "../../src/query/metrics.service.js";
 import { classOwnTimes, classRollups } from "../../src/query/rollup-sql.js";
 import { adder, type Scope, scopeSql } from "../../src/query/scope.js";
 import {
@@ -116,6 +119,41 @@ async function addPoint(db: pg.Pool, atMs: number): Promise<void> {
       gauge || delta ? value : null,
       gauge ? 1 : null,
       gauge ? value : null,
+    ],
+  );
+}
+
+/**
+ * One export of a histogram's series: delta, or cumulative since a restart every 77 minutes. What it
+ * has is made of its time, as the points are not stored in order.
+ */
+async function addTook(db: pg.Pool, atMs: number): Promise<void> {
+  const [service, environment] = [pick(["a", "b"]), pick(["prod", null])];
+  const queue = pick(["x", "y", "z"]);
+  const start = Math.floor(atMs / (77 * MIN)) * 77 * MIN;
+  const since = queue === "x" ? 3 : Math.floor((atMs - start) / 1000);
+  // The bounds change with a restart now and then.
+  const bounds = Math.floor(start / (77 * MIN)) % 9 === 0 ? [5, 50] : [1, 10];
+  const buckets = [since, Math.floor(since / 7), Math.floor(since / 50)];
+  await db.query(
+    `INSERT INTO metric_minutes (minute, service_name, environment, instance_id, metric_name, series_key, attributes, kind, unit,
+            temporality, time_ns, start_ns, bounds, buckets, hist_count, hist_sum)
+     VALUES (date_trunc('minute', $1::timestamptz), $2, $3, $4, 'took', $5, jsonb_build_object('queue', $5::text), 'histogram', 's', $6,
+             (extract(epoch FROM $1::timestamptz) * 1000)::bigint * 1000000, $7, $8, $9, $10, 1)
+     ON CONFLICT (service_name, environment, metric_name, instance_id, series_key, minute) DO UPDATE SET
+       time_ns = EXCLUDED.time_ns, start_ns = EXCLUDED.start_ns, bounds = EXCLUDED.bounds,
+       buckets = EXCLUDED.buckets, hist_count = EXCLUDED.hist_count`,
+    [
+      new Date(atMs),
+      service,
+      environment,
+      `i-${service}`,
+      queue,
+      queue === "x" ? "delta" : "cumulative",
+      start,
+      bounds,
+      buckets,
+      buckets.reduce((a, b) => a + b, 0),
     ],
   );
 }
@@ -238,6 +276,55 @@ async function seriesFromMinutes(
   );
 }
 
+/** The chart of `took` as before D-151: every minute less the one before it. */
+async function tookFromMinutes(db: pg.Pool, q: Range, stepMs: number) {
+  const startMs = Math.floor(q.fromMs / stepMs) * stepMs;
+  const values: unknown[] = [new Date(startMs - 10 * MIN), new Date(q.toMs)];
+  const scope = scopeSql(q.scope, adder(values))
+    .map((c) => `AND ${c}`)
+    .join(" ");
+  const { rows } = await db.query<{
+    series: string;
+    minute: Date;
+    temporality: string;
+    time: number;
+    start_ns: string;
+    bounds: number[];
+    buckets: number[];
+  }>(
+    `SELECT concat_ws('|', service_name, coalesce(environment, '-'), series_key) AS series, minute, temporality,
+            time_ns::float8 / 1e9 AS time, start_ns, bounds, buckets
+       FROM metric_minutes WHERE metric_name = 'took' AND minute >= $1 AND minute < $2 ${scope} ORDER BY 1, 2`,
+    values,
+  );
+  const sums = new Map<string, number[][]>();
+  const steps = Math.ceil((q.toMs - startMs) / stepMs);
+  rows.forEach((row, i) => {
+    const last = rows[i - 1];
+    if (row.minute.getTime() < startMs) return;
+    let added = row.buckets;
+    if (row.temporality === "cumulative") {
+      if (last?.series !== row.series || row.time - last.time > 600) return;
+      if (last.start_ns === row.start_ns)
+        added = row.buckets.map((n, k) => n - (last.buckets[k] as number));
+    }
+    const key = row.bounds.join();
+    const of = sums.get(key) ?? Array.from({ length: steps }, () => [0, 0, 0]);
+    sums.set(key, of);
+    const step = Math.floor((row.minute.getTime() - startMs) / stepMs);
+    of[step] = (of[step] as number[]).map((n, k) => n + (added[k] as number));
+  });
+  const total = (of: number[][]) => of.flat().reduce((a, b) => a + b, 0);
+  const [bounds, of] = [...sums].sort(
+    ([, a], [, b]) => total(b) - total(a),
+  )[0] ?? ["", []];
+  return [0.5, 0.95, 0.99].map((p) =>
+    Array.from({ length: steps }, (_, k) =>
+      histogramQuantile(bounds.split(",").map(Number), of[k] ?? [], p),
+    ),
+  );
+}
+
 const pointsOf = (r: MetricSeriesResponse) =>
   new Map(
     r.series.flatMap((s) =>
@@ -295,6 +382,16 @@ describe.skipIf(noDatabase)(`hours ${skipReason}`, () => {
         sorted(await seriesFromMinutes(db.pool, metric, q, stepMs)),
       );
     }
+    const took = await metrics.series({
+      metric: "took",
+      ...q.scope,
+      fromUnixMs: q.fromMs,
+      toUnixMs: q.toMs,
+      stepMs,
+    });
+    expect(rounded(took.series.map((s) => s.values))).toEqual(
+      rounded(await tookFromMinutes(db.pool, q, stepMs)),
+    );
   };
   const anyRange = (): Range => {
     const fromMs = NOW - Math.floor(rnd() * 40 * HOUR);
@@ -311,6 +408,7 @@ describe.skipIf(noDatabase)(`hours ${skipReason}`, () => {
       await addCalls(db.pool, Math.floor(at / MIN) * MIN);
       for (let k = int(6); k >= 0; k--) {
         await addPoint(db.pool, Math.min(NOW, at + k * pick([1, 4, 9]) * MIN));
+        await addTook(db.pool, Math.min(NOW, at + k * pick([1, 4, 9]) * MIN));
       }
     }
   };
@@ -321,6 +419,7 @@ describe.skipIf(noDatabase)(`hours ${skipReason}`, () => {
     const dir = await mkdtemp(join(tmpdir(), "nestrix-migrations-"));
     await cp(DEFAULT_MIGRATIONS_DIR, dir, { recursive: true });
     await rm(join(dir, "0031_hours.sql"));
+    await rm(join(dir, "0033_histogram_hours.sql"));
     await runMigrations(db.pool, dir);
     await rm(dir, { recursive: true });
     for (const table of ["spans", "class_minutes", "class_own_minutes"].concat(

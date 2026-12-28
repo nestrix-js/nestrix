@@ -105,10 +105,51 @@ const TABLES = {
 export type MinuteTable = keyof typeof TABLES;
 
 /**
+ * What the histogram rows between `from` and `to` added to each bucket: `buckets`, with their `bounds`,
+ * the `minute`, and a hash of what names their `series`.
+ *
+ * A cumulative row adds what it has more than the one before. So what the rows of a run add in a step
+ * of `stepMs` is the last one there less the last one of the step before, and only those are compared.
+ * A run ends at a gap, whose next row adds nothing, and at a restart, whose rows count from 0. A
+ * delta row adds what it has.
+ */
+function bucketRows(
+  from: string,
+  to: string,
+  where: string,
+  stepMs: number,
+): string {
+  const near = `time_ns - before_ns BETWEEN 1 AND ${MAX_GAP_SECONDS}000000000`;
+  const w = "w AS (PARTITION BY series ORDER BY minute)";
+  return `SELECT series, minute, bounds,
+             CASE WHEN temporality = 'delta' OR before IS NULL
+                    OR EXISTS (SELECT 1 FROM unnest(buckets, before) u (n, b) WHERE n < b) THEN buckets
+                  ELSE ARRAY(SELECT n - coalesce(b, 0) FROM unnest(buckets, before) WITH ORDINALITY u (n, b, i) WHERE n IS NOT NULL ORDER BY i) END AS buckets
+        FROM (SELECT *, lag(buckets) OVER (PARTITION BY series, run ORDER BY minute) AS before
+                FROM (SELECT *, count(*) FILTER (WHERE apart) OVER w AS run,
+                             lead(apart) OVER w AS next_apart, lead(step) OVER w AS next_step
+                        FROM (SELECT *, (${near}) IS NOT TRUE AS begins,
+                                     (${near} AND start_ns = before_start AND hist_count >= before_count) IS NOT TRUE AS apart
+                                FROM (SELECT *, (extract(epoch FROM minute) * 1000)::bigint / ${stepMs} AS step,
+                                             lag(time_ns) OVER w AS before_ns, lag(start_ns) OVER w AS before_start,
+                                             lag(hist_count) OVER w AS before_count
+                                        FROM (SELECT hash_record_extended((${SERIES.join(", ")}, unit), 0) AS series,
+                                                     temporality, minute, start_ns, time_ns, bounds, buckets, hist_count
+                                                FROM metric_minutes
+                                               WHERE minute >= ${from} - interval '${MAX_GAP_SECONDS} seconds' AND minute < ${to}
+                                                 AND kind = 'histogram' AND ${where}) m
+                                      WINDOW ${w}) a) b
+                      WINDOW ${w}) c
+               WHERE temporality = 'delta' OR begins OR next_apart IS NOT FALSE OR next_step <> step) d
+       WHERE minute >= ${from} AND (temporality = 'delta' OR NOT begins)`;
+}
+
+/**
  * A `FROM` item with the rows of `table` between `fromMs` and `toMs` (not included) that match
  * `where`. The rows of an hour that is up to date come as one, with the hour as its `minute`; not
  * without `wholeHours`, for a chart whose points are not whole hours. `increases`: with the
- * `increase` and `seconds` of counters.
+ * `increase` and `seconds` of counters. `bucketStepMs`: only the `bounds` and `buckets` of
+ * histograms, for a chart with a point each so many milliseconds ({@link bucketRows}).
  */
 export function minuteRows(
   table: MinuteTable,
@@ -117,13 +158,23 @@ export function minuteRows(
     toMs: number;
     wholeHours?: boolean;
     increases?: boolean;
+    bucketStepMs?: number;
   },
   where: readonly string[],
   add: (value: unknown) => string,
 ): string {
   const { hours, keys, sums, rows }: Table = TABLES[table];
+  const { bucketStepMs } = q;
   const minutes = (from: string, to: string) =>
-    rows(from, to, filter, q.increases === true);
+    bucketStepMs === undefined
+      ? rows(from, to, filter, q.increases === true)
+      : // Among whole hours a part begins at any of them, so within a longer step too.
+        bucketRows(
+          from,
+          to,
+          filter,
+          q.wholeHours === false ? bucketStepMs : HOUR_MS,
+        );
   const time = (ms: number) => `${add(new Date(ms))}::timestamptz`;
   const from = time(q.fromMs);
   const to = time(q.toMs);
@@ -141,7 +192,10 @@ export function minuteRows(
   // is most of the range.
   const parts = `SELECT min(hour) AS since, max(hour) + interval '1 hour' AS until
                    FROM (SELECT hour, hour - row_number() OVER (ORDER BY hour) * interval '1 hour' AS run FROM (${changed}) c) r GROUP BY run`;
-  const columns = [...keys, ...Object.keys(sums)].join(", ");
+  const columns =
+    bucketStepMs === undefined
+      ? [...keys, ...Object.keys(sums)].join(", ")
+      : "bounds, buckets";
   return `(SELECT hour AS minute, ${columns} FROM ${hours}
             WHERE ${within} AND hour NOT IN (${changed}) AND ${filter}
            UNION ALL
@@ -164,13 +218,24 @@ export async function addUpHour(
   ]);
   await client.query(`DELETE FROM ${hours} WHERE hour = $1`, [hour]);
   await client.query("SET LOCAL work_mem = '16MB'");
+  const [from, to] = ["$1::timestamptz", "$1::timestamptz + interval '1 hour'"];
+  const columns = [...keys, ...Object.keys(sums)].join(", ");
+  const added = `SELECT ${keys.join(", ")}, ${Object.entries(sums)
+    .map(([column, f]) => `${f}(${column}) AS ${column}`)
+    .join(", ")}
+       FROM (${rows(from, to, "true", true)}) m
+      GROUP BY ${keys.join(", ")}`;
   await client.query(
-    `INSERT INTO ${hours} (hour, ${keys.join(", ")}, ${Object.keys(sums).join(", ")})
-     SELECT $1::timestamptz, ${keys.join(", ")}, ${Object.entries(sums)
-       .map(([column, f]) => `${f}(${column})`)
-       .join(", ")}
-       FROM (${rows("$1::timestamptz", "$1::timestamptz + interval '1 hour'", "true", true)}) m
-      GROUP BY ${keys.join(", ")}`,
+    source !== "metric_minutes"
+      ? `INSERT INTO ${hours} (hour, ${columns}) SELECT ${from}, ${columns} FROM (${added}) a`
+      : `INSERT INTO ${hours} (hour, ${columns}, bounds, buckets)
+         SELECT ${from}, ${columns}, bounds, buckets FROM (${added}) a
+           LEFT JOIN (SELECT series, bounds, array_agg(n ORDER BY i) AS buckets
+                        FROM (SELECT series, bounds, i, sum(n) AS n
+                                FROM (${bucketRows(from, to, "true", HOUR_MS)}) r, unnest(buckets) WITH ORDINALITY u (n, i)
+                               GROUP BY series, bounds, i) s
+                       GROUP BY series, bounds) b
+             ON kind = 'histogram' AND series = hash_record_extended((${SERIES.join(", ")}, unit), 0)`,
     [hour],
   );
 }

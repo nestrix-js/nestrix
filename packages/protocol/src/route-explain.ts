@@ -36,7 +36,7 @@ export interface ExplainSideInfo {
   /** Sampled traces of this route in the side that were compared. */
   traces: number;
   /**
-   * How many there are, when only a sample of them was compared (D-150): traces from all over the
+   * How many there are, when only a sample of them was compared (D-151): traces from all over the
    * side, in proportion to its traffic. Absent when all were.
    */
   total?: number;

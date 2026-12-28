@@ -3,7 +3,7 @@
  * the two sides (the `traces` table by route, method, time or release) and their spans, classifies
  * the spans with the same rules as the overview, Queries and Dependencies queries, and calls the
  * shared computation (`explain-compute.ts`, a byte-identical copy of the embedded dashboard's).
- * Of a side with many traces a sample is read, and the answer says of how many (D-150).
+ * Of a side with many traces a sample is read, and the answer says of how many (D-151).
  */
 import { Inject, Injectable } from "@nestjs/common";
 import type { RouteExplainResponse } from "@nestrix-js/protocol";
@@ -24,7 +24,7 @@ import { TARGET_KEYS, targetOf } from "./targets.js";
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
 const MAX_RELEASES = 20;
-/** About how many traces of a side are read, from all over it (D-150). */
+/** About how many traces of a side are read, from all over it (D-151). */
 const SAMPLE = 200;
 /** Fewer when their spans add up to more than this, but not fewer than findings need. */
 const SAMPLE_SPANS = 5_000;

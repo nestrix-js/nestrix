@@ -9,7 +9,8 @@
  *
  * Every figure is per request: the mean over the side's traces. At most the newest
  * {@link MAX_TRACES_PER_SIDE} traces of a side are used, to bound the work; the UI says "from up
- * to 2,000 sampled traces per side".
+ * to 2,000 sampled traces per side". The standalone server passes a sample of the whole side
+ * instead, with the `total` it is from.
  */
 import type {
   ExplainDependencyRow,

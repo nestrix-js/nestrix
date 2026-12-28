@@ -169,6 +169,17 @@ describe("computeExplain: sides and too few traces", () => {
     expect(r.after.meanMs).toBe(50);
   });
 
+  it("says how many traces a side has only when it was given a sample of them", () => {
+    const of = (total?: number) => ({
+      ...side("before", 30, (i) => trace(i, 10)),
+      ...(total === undefined ? {} : { total }),
+    });
+    const r = run(of(4_000), of(30));
+    expect(r.before).toMatchObject({ traces: 30, total: 4_000 });
+    expect(r.after).not.toHaveProperty("total");
+    expect(run(of(), of()).before).not.toHaveProperty("total");
+  });
+
   it("passes the mode, method, route and releases through (release mode)", () => {
     const r = computeExplain({
       mode: "release",

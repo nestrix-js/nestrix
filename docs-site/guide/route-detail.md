@@ -38,7 +38,7 @@ A finding opens the page it is about, already filtered: Queries (the statement t
 
 ## Before sampling or sampled
 
-Every card carries a label, as everywhere in the dashboard. The KPI tiles (in window mode) and the histogram are counted before sampling. Everything else, including the findings, is built from sampled, stored traces, and from at most the newest 2,000 traces per side; the page says so. At a low `sampleRate` a route can have too few stored traces to compare even when its statistics show plenty of requests.
+Every card carries a label, as everywhere in the dashboard. The KPI tiles (in window mode) and the histogram are counted before sampling. Everything else, including the findings, is built from sampled, stored traces, and from at most the newest 2,000 traces per side; the page says so. The standalone server, whose windows can be days long, compares about 200 traces from all over each side when there are more (fewer when they are large), and the page says of how many: "from a sample of the traces: 200 of 45,120 before, 190 of 51,300 after". An error in fewer than about one request in a hundred can be missing from such a sample; the Errors page has every one. At a low `sampleRate` a route can have too few stored traces to compare even when its statistics show plenty of requests.
 
 ## Limits
 
