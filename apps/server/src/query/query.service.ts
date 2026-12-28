@@ -1402,6 +1402,7 @@ export class QueryService {
   }
 
   private async releases(scope: Scope): Promise<string[]> {
+    await this.rollups.fresh();
     const q = releasesSql(scope);
     const rows = await this.rows<{ release: string }>(q.text, q.values);
     return rows.map((r) => r.release);

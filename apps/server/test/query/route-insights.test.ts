@@ -70,6 +70,8 @@ describe("route insights (server, pure)", () => {
     expect(staging.values).toEqual([["1.0", "1.1"], "shop", "staging"]);
     expect(staging.text).toContain("environment = $3");
     expect(releasesSql({}).values).toEqual([]);
+    // Not from every stored trace: that is a read of the whole table.
+    expect(releasesSql({}).text).toContain("FROM trace_minutes");
     expect(releasesSql({ service: "shop" })).toMatchObject({
       values: ["shop"],
     });
