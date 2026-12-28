@@ -1,7 +1,7 @@
 /**
  * A request list with filters that few traces match is looked for in steps (issue #158, D-148):
  * the pages together are what one read of all traces gives, also when the time for a page is up
- * after its first step.
+ * after its first step. In `trace_facts` (D-150), and in `traces` as right after the upgrade.
  */
 import "reflect-metadata";
 import type { TraceListResponse } from "@nestrix-js/protocol";
@@ -15,7 +15,12 @@ import {
   vi,
 } from "vitest";
 import { QueryService } from "../../src/query/query.service.js";
-import { ensurePartitions, utcDay } from "../../src/storage/partitions.js";
+import {
+  dayBound,
+  ensurePartitions,
+  utcDay,
+} from "../../src/storage/partitions.js";
+import { SpanRollups } from "../../src/storage/span-rollups.js";
 import {
   createTestDb,
   noDatabase,
@@ -24,12 +29,13 @@ import {
 } from "../storage/helpers.js";
 import { type QueryServer, startQueryServer } from "./helpers.js";
 
+const TABLES = ["trace_facts", "traces"];
 const TRACES = 90_000;
 const start = Date.now() - 30 * 3_600_000;
 /** One trace a second, `seq` 1 the oldest. */
 const startOf = (seq: number) => start + seq * 1000;
 
-describe.skipIf(noDatabase)(`trace search ${skipReason}`, () => {
+describe.skipIf(noDatabase).each(TABLES)(`in %s ${skipReason}`, (table) => {
   let db: TestDb;
   let server: QueryServer;
   let service: QueryService;
@@ -44,20 +50,26 @@ describe.skipIf(noDatabase)(`trace search ${skipReason}`, () => {
       `INSERT INTO resources (hash, service_name, attributes) VALUES ('x', 'web', '{}')`,
     );
     // Few of the rare service, few errors, and both together about once in 4,000. Both
-    // are also on each side of the end of a step.
+    // are also on each side of the end of a step. A release that only the oldest day has.
     await db.pool.query(
       `INSERT INTO traces (trace_id, partition_time, seq, root_span_id, resource_id, service_name, name, kind,
           start_time, start_ns, duration_ns, http_method, http_route, is_error, trace_type, span_count,
-          error_count, services, span_names, has_job, has_errors)
-        SELECT md5(i::text), at, i, left(md5(i::text), 16), (SELECT min(id) FROM resources), svc, 'GET /' || svc,
+          error_count, services, span_names, has_job, has_errors, release)
+        SELECT md5(i::text), CASE WHEN i < 5000 THEN $3 ELSE at END, i, left(md5(i::text), 16), (SELECT min(id) FROM resources), svc, 'GET /' || svc,
                'server', at, (extract(epoch FROM at) * 1e9)::bigint, 5000000, 'GET', '/' || svc, false, 'http', 1,
-               err::int, ARRAY[svc], ARRAY['GET /' || svc], false, err
+               err::int, ARRAY[svc], ARRAY['GET /' || svc], false, err, CASE WHEN i < 5000 AND i % 99 = 0 THEN 'old' END
           FROM (SELECT i, to_timestamp($1::float8 / 1000 + i) AS at,
                        CASE WHEN i % 67 = 0 OR edge THEN 'rare' ELSE 'web' END AS svc, i % 61 = 0 OR edge AS err
                   FROM generate_series(1, $2::int) i, LATERAL (SELECT i % 20000 IN (10000, 10001) AS edge) e) t`,
-      [start, TRACES],
+      [start, TRACES, new Date(dayBound(today - 2))],
     );
     await db.pool.query("ANALYZE traces");
+    if (table === "traces") {
+      await server.app.get(SpanRollups).stop();
+      await db.pool.query("UPDATE trace_facts_state SET from_trace = $1", [
+        TRACES + 1,
+      ]);
+    }
   }, 60_000);
   afterEach(() => {
     vi.restoreAllMocks();
@@ -104,6 +116,7 @@ describe.skipIf(noDatabase)(`trace search ${skipReason}`, () => {
       { service: "rare", fromUnixMs: startOf(100), toUnixMs: startOf(9_000) },
       "service_name = 'rare' AND seq BETWEEN 100 AND 9000",
     ],
+    [{ release: "old" }, "release = 'old'"],
     [{ service: "rare", method: "POST" }, "false"],
   ])("%j: the pages are what one read gives", async (filters, where) => {
     const all = await expected(where);

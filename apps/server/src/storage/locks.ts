@@ -26,3 +26,5 @@ export const OCCURRENCES_LOCK = 29;
 export const STATEMENTS_LOCK = 30;
 /** Transaction lock around adding up one hour (`hours.ts`, D-147). */
 export const HOURS_LOCK = 31;
+/** Transaction lock around one step of the facts of older traces (`span-rollups.ts`, D-150). */
+export const FACTS_LOCK = 32;

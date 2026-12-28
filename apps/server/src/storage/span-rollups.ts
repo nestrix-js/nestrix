@@ -55,6 +55,7 @@ import { HISTOGRAM_BUCKETS, HISTOGRAM_UPPER_BOUNDS_MS } from "./histogram.js";
 import { addUpHour, type MinuteTable } from "./hours.js";
 import {
   ADVISORY_CLASS,
+  FACTS_LOCK,
   HOURS_LOCK,
   OCCURRENCES_LOCK,
   ROLLUP_LOCK,
@@ -486,6 +487,7 @@ export class SpanRollups {
     const startedAt = Date.now();
     let more = false;
     for (const run of [
+      () => this.addOlderFacts(),
       ...[MINUTES, STATEMENTS].map((rollup) => async () => {
         await this.addNew(rollup);
         await this.step(rollup.lock, async (c) =>
@@ -621,6 +623,41 @@ export class SpanRollups {
   /** {@link addOlder} for `error_occurrences`. */
   private addOlderErrors(): Promise<boolean> {
     return this.step(OCCURRENCES_LOCK, (c) => this.olderErrors(c));
+  }
+
+  /**
+   * The facts (D-150) of the newest traces that have none yet: those stored before the upgrade.
+   * Later ones get theirs from the triggers on `traces`. False when none are left.
+   */
+  private async addOlderFacts(): Promise<boolean> {
+    const next =
+      "FROM traces WHERE seq < (SELECT from_trace FROM trace_facts_state) ORDER BY seq DESC";
+    const { rows } = await this.pool.query<{ from: string; days: string[] }>(
+      `SELECT from_trace::text AS from, ARRAY(
+                SELECT DISTINCT extract(epoch FROM date_trunc('day', partition_time, 'UTC'))::text
+                  FROM (SELECT partition_time ${next} LIMIT ${OLDER_TRACES}) t) AS days
+         FROM trace_facts_state`,
+    );
+    const state = rows[0];
+    if (state === undefined || state.from === "0") return false;
+    // A previous release beside this one, or after a downgrade, makes days without these tables.
+    await this.partitions.ensureDays(
+      state.days.map((seconds) => utcDay(Number(seconds) * 1000)),
+    );
+    return this.step(FACTS_LOCK, async (client) => {
+      // The triggers do the same for the traces of a writer, which has this lock.
+      await client.query("SELECT pg_advisory_xact_lock($1, $2)", [
+        ADVISORY_CLASS,
+        TRACES_LOCK,
+      ]);
+      await client.query(
+        `SELECT nestrix_add_trace_facts(ARRAY(SELECT traces ${next} LIMIT ${OLDER_TRACES}))`,
+      );
+      await client.query(
+        `UPDATE trace_facts_state SET from_trace = coalesce((SELECT seq ${next} OFFSET ${OLDER_TRACES - 1} LIMIT 1), 0)`,
+      );
+      return true;
+    });
   }
 
   /** The newest hour that is over and whose minutes changed. False when there is none. */

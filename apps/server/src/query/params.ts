@@ -259,6 +259,18 @@ export function attributeFiltersOf(
   return out;
 }
 
+/**
+ * The `attr.<key>=<value>` filters of parsed values (D-102) as the JSON object `indexed_attributes`
+ * must contain, or `undefined` for none. Sent as a bind parameter, never spliced into the SQL.
+ */
+export function attributesJson(v: Values): string | undefined {
+  const filters = attributeFiltersOf(v);
+  if (filters.length === 0) return undefined;
+  const object: Record<string, string> = {};
+  for (const [key, value] of filters) object[key] = value;
+  return JSON.stringify(object);
+}
+
 const INTEGER = /^-?\d{1,16}$/;
 const DECIMAL = /^-?\d{1,16}(?:\.\d{1,16})?$/;
 

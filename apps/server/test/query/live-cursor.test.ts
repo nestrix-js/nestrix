@@ -165,9 +165,12 @@ describe.skipIf(noDatabase)(`live cursors ${skipReason}`, () => {
     // As a text 9 comes after 10, so the list stopped at trace 9, 99, 999, and so on.
     for (let n = 98; n <= 101; n++) await write(`/n${n}`, Date.now());
     await db.pool.query("DELETE FROM traces WHERE http_route !~ '^/n'");
-    await db.pool.query(
-      "UPDATE traces SET seq = substr(http_route, 3)::bigint",
-    );
+    // The number of a trace never changes in the server, so `trace_facts` is made again.
+    const number = async (seq: string) => {
+      await db.pool.query("TRUNCATE trace_facts");
+      await db.pool.query(`UPDATE traces SET seq = ${seq}`);
+    };
+    await number("substr(http_route, 3)::bigint");
     const first = await service.listTraces({ limit: 2 });
     expect(first.items.map((t) => t.route)).toEqual(["/n101", "/n100"]);
     expect(first.items[0]?.cursor).toBe(first.head);
@@ -178,7 +181,7 @@ describe.skipIf(noDatabase)(`live cursors ${skipReason}`, () => {
     expect(older.items.map((t) => t.route)).toEqual(["/n99"]);
 
     // With a filter: also a trace far behind the newest, and pages over the gap.
-    await db.pool.query("UPDATE traces SET seq = seq + 1000000 WHERE seq > 99");
+    await number("CASE WHEN seq > 99 THEN seq + 1000000 ELSE seq END");
     const old = await service.listTraces({ limit: 2, search: "/n98" });
     expect(old.items.map((t) => t.route)).toEqual(["/n98"]);
     const gets = await service.listTraces({ limit: 3, method: "GET" });

@@ -94,7 +94,7 @@ import {
 import { type FactsRow, factsOfRow, factsSql } from "./kind-sql.js";
 import { QUERY_OPTIONS, type ResolvedQueryOptions } from "./options.js";
 import { type KindRow, timeByKindOf } from "./overview-compute.js";
-import { attributeFiltersOf, type Values } from "./params.js";
+import { attributesJson, type Values } from "./params.js";
 import {
   uncovered,
   withPreviousClasses,
@@ -128,6 +128,13 @@ import {
   UNSET_ENVIRONMENT,
 } from "./scope.js";
 import { targetOf } from "./targets.js";
+import {
+  durationWhere,
+  FactsFilter,
+  kindWhere,
+  tagsWhere,
+  traceWhere,
+} from "./trace-filters.js";
 import {
   bucketMsFor,
   DAY_MS,
@@ -181,18 +188,6 @@ const CLASS_KINDS: ReadonlySet<string> = new Set<ClassKind>([
 export class NotFoundError extends Error {}
 
 /** Unix nanoseconds (a `bigint` column, a string from `pg`) as fractional ms, to microseconds. */
-/**
- * The `attr.<key>=<value>` filters of parsed values (D-102) as the JSON object `indexed_attributes`
- * must contain, or `undefined` for none. Sent as a bind parameter, never spliced into the SQL.
- */
-function attributesJson(v: Values): string | undefined {
-  const filters = attributeFiltersOf(v);
-  if (filters.length === 0) return undefined;
-  const object: Record<string, string> = {};
-  for (const [key, value] of filters) object[key] = value;
-  return JSON.stringify(object);
-}
-
 function msOf(ns: string | bigint | number): number {
   return Number(BigInt(ns) / 1000n) / 1000;
 }
@@ -221,6 +216,14 @@ class Params {
 const SEARCH_STEP = 20_000;
 /** ... and none begins after this long: it answers with what it found. */
 const SEARCH_MS = 1_000;
+
+/** The traces of one bucket of the timeline; an outcome without any can be null. */
+interface TimelineRow {
+  b: string;
+  ok: number | null;
+  client_error: number | null;
+  server_error: number | null;
+}
 
 /** The columns of {@link SummaryRow}. */
 const SUMMARY_COLUMNS = `trace_id, seq::text AS seq, root_span_id, name, http_method,
@@ -544,110 +547,30 @@ export class QueryService {
 
   // ---- traces ----------------------------------------------------------------------------------
 
-  /** The `WHERE` conditions of the trace list's filters, shared by the list and the timeline. */
-  private traceWhere(v: Values, params: Params): string[] {
-    const where: string[] = [];
-    if (v.route !== undefined)
-      where.push(`http_route = ${params.add(v.route)}`);
-    // `job` means "has job processing" (any root); the other types are root-based.
-    if (v.type === "job") where.push("has_job");
-    else if (v.type !== undefined)
-      where.push(`trace_type = ${params.add(v.type)}`);
-    if (v.release !== undefined)
-      where.push(`release = ${params.add(v.release)}`);
-    if (v.user !== undefined) where.push(`user_id = ${params.add(v.user)}`);
-    // D-102: `attr.<key>=<value>`, keys checked against NESTRIX_INDEXED_ATTRIBUTES by the parser.
-    const attributes = attributesJson(v);
-    if (attributes !== undefined) {
-      where.push(`indexed_attributes @> ${params.add(attributes)}::jsonb`);
-    }
-    // D-94: any span failed (`traces.has_errors`), the root included.
-    if (v.hasErrors === "true") where.push(TRACE_HAS_ERRORS_SQL);
-    else if (v.hasErrors === "false") where.push(`NOT ${TRACE_HAS_ERRORS_SQL}`);
-    where.push(...scopeSql(scopeOf(v), params.add));
-    if (v.method !== undefined) {
-      where.push(
-        `upper(http_method) = ${params.add(String(v.method).toUpperCase())}`,
-      );
-    }
-    if (v.minDurationMs !== undefined) {
-      where.push(
-        `duration_ns::float8 >= ${params.add(Number(v.minDurationMs) * 1e6)}::float8`,
-      );
-    }
-    if (v.maxDurationMs !== undefined) {
-      where.push(
-        `duration_ns::float8 <= ${params.add(Number(v.maxDurationMs) * 1e6)}::float8`,
-      );
-    }
-    switch (v.status) {
-      case "error":
-        where.push("is_error");
-        break;
-      case "ok":
-        where.push(
-          "(NOT is_error AND (http_status IS NULL OR http_status < 400))",
-        );
-        break;
-      case "4xx":
-        where.push("http_status BETWEEN 400 AND 499");
-        break;
-      case "5xx":
-        where.push("http_status BETWEEN 500 AND 599");
-        break;
-    }
-    if (v.search !== undefined) {
-      const needle = params.add(String(v.search).toLowerCase());
-      // D-102: or exactly a recorded request id (`x-request-id`), as the customer quotes it.
-      const exact = params.add([String(v.search)]);
-      where.push(
-        // The names as one text, and lower() of PostgreSQL's own: two and a half times as fast.
-        `(position(${needle} in lower(coalesce(http_route, '') COLLATE "pg_c_utf8")) > 0
-          OR position(${needle} in lower(array_to_string(span_names, E'\\x1f') COLLATE "pg_c_utf8")) > 0
-          OR request_ids @> ${exact}::text[])`,
-      );
-    }
-    if (v.fromUnixMs !== undefined) {
-      where.push(`start_time >= ${params.add(new Date(Number(v.fromUnixMs)))}`);
-    }
-    if (v.toUnixMs !== undefined) {
-      where.push(`start_time <= ${params.add(new Date(Number(v.toUnixMs)))}`);
-    }
-    return where;
-  }
-
   async listTraces(v: Values): Promise<TraceListResponse> {
     const limit = v.limit as number;
-    const params = new Params();
-    const where = this.traceWhere(v, params);
     let reset = false;
-    let cursorCondition: string | undefined;
     let before: number | undefined;
+    let after: number | undefined;
     if (v.before !== undefined) {
-      const seq = decodeTraceCursor(String(v.before));
-      if (seq === undefined) reset = true;
-      else {
-        before = seq;
-        cursorCondition = `seq < ${params.add(seq)}`;
-      }
+      before = decodeTraceCursor(String(v.before));
+      reset = before === undefined;
     } else if (v.after !== undefined) {
-      const seq = decodeTraceCursor(String(v.after));
-      if (seq === undefined) reset = true;
-      else cursorCondition = `seq > ${params.add(seq)}`;
+      after = decodeTraceCursor(String(v.after));
+      reset = after === undefined;
     }
-    // These have an index in the list's order of their own. Traces that match another filter, or
-    // two, can be few among very many.
-    const indexed =
-      where.length === 1 &&
-      (v.service !== undefined ||
-        v.route !== undefined ||
-        v.type === "job" ||
-        v.hasErrors === "true" ||
-        v.status === "error");
-    if (where.length > 0 && !indexed && (v.after === undefined || reset)) {
-      return { ...(await this.searchTraces(v, before)), reset };
+    if (traceWhere(v, new Params().add).length > 0) {
+      const page = await this.searchTraces(v, before, after);
+      return {
+        ...page,
+        // More newer items than one page: the poller cannot catch up without a gap.
+        reset: reset || (after !== undefined && page.older !== null),
+      };
     }
-    const conditions = cursorCondition ? [...where, cursorCondition] : where;
+    const params = new Params();
+    let where = "";
+    if (before !== undefined) where = `WHERE seq < ${params.add(before)}`;
+    if (after !== undefined) where = `WHERE seq > ${params.add(after)}`;
     // The page and the head in one statement, so one snapshot (audit): a trace committed while
     // the list is read is either on the page or after the head, never covered by the head alone.
     // `seq` is taken under `TRACES_LOCK` and committed in order, so a snapshot has no gap below
@@ -658,8 +581,7 @@ export class QueryService {
       `WITH head AS (SELECT max(seq) AS head_seq FROM traces),
                   page AS (
                     SELECT traces.seq AS order_seq, ${SUMMARY_COLUMNS}
-                      FROM traces
-                     ${conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : ""}
+                      FROM traces ${where}
                      ORDER BY traces.seq DESC
                      LIMIT ${params.add(limit + 1)})
                   SELECT h.head_seq::text AS head_seq, p.*
@@ -668,14 +590,6 @@ export class QueryService {
       params.values,
     );
     const rows = joined.filter((r) => r.trace_id !== null) as SummaryRow[];
-    // More newer items than one page: the poller cannot catch up without a gap.
-    if (
-      v.after !== undefined &&
-      cursorCondition !== undefined &&
-      rows.length > limit
-    ) {
-      reset = true;
-    }
     const page = rows.slice(0, limit);
     const last = page[page.length - 1];
     const more = rows.length > limit;
@@ -684,25 +598,23 @@ export class QueryService {
       items: await this.withTimeByKind(page),
       head: headSeq == null ? null : traceCursor(headSeq),
       older: more && last ? traceCursor(last.seq) : null,
-      reset,
+      // As above.
+      reset: reset || (after !== undefined && more),
     };
   }
 
   /**
-   * The newest traces before `before` that match the filters of `v`, looked for from the newest to
-   * the oldest in steps (D-148). When that takes long the page is what was found so far, with
-   * `searchedToUnixMs`, and `older` goes on from there.
+   * The newest traces between `after` and `before` that match the filters of `v`, looked for from
+   * the newest to the oldest in steps (D-148), in `trace_facts` (D-150) as far back as it goes. When
+   * that takes long the page is what was found so far, with `searchedToUnixMs`, and `older` goes on
+   * from there.
    */
   private async searchTraces(
     v: Values,
     before: number | undefined,
+    after = 0,
   ): Promise<Omit<TraceListResponse, "reset">> {
     const limit = v.limit as number;
-    const params = new Params();
-    const where = this.traceWhere(v, params).join(" AND ");
-    const [from, to, size] = [1, 2, 3].map(
-      (n) => `$${params.values.length + n}`,
-    );
     const rows: SummaryRow[] = [];
     let head: string;
     let end: number;
@@ -713,14 +625,21 @@ export class QueryService {
       await client.query("BEGIN");
       // Read first: `seq` is committed in order, so the steps see every trace up to the head, and
       // one stored later is after it.
-      const ends = await client.query<{ head: string | null; tail: string }>(
-        "SELECT max(seq)::text AS head, min(seq)::text AS tail FROM traces",
+      const ends = await client.query<{
+        head: string | null;
+        tail: string;
+        facts_from: string;
+      }>(
+        `SELECT max(seq)::text AS head, min(seq)::text AS tail,
+                (SELECT from_trace::text FROM trace_facts_state) AS facts_from FROM traces`,
       );
       if (ends.rows[0]?.head == null)
         return { items: [], head: null, older: null };
       head = ends.rows[0].head;
       end = Math.min(before ?? Number.MAX_VALUE, Number(head) + 1);
-      const tail = Number(ends.rows[0].tail);
+      const tail = Math.max(Number(ends.rows[0].tail), after + 1);
+      let factsFrom = Number(ends.rows[0].facts_from);
+      const filter = new FactsFilter(client, v);
       const until = performance.now() + SEARCH_MS;
       for (
         let step = SEARCH_STEP;
@@ -730,21 +649,44 @@ export class QueryService {
         (step === SEARCH_STEP || performance.now() < until);
         step *= 2
       ) {
-        const found = await client.query<SummaryRow>(
-          `SELECT ${SUMMARY_COLUMNS} FROM traces
-            WHERE ${where} AND seq >= ${from} AND seq < ${to}
-            ORDER BY traces.seq DESC LIMIT ${size}`,
-          [...params.values, end - step, end, limit + 1 - rows.length],
-        );
+        const from = Math.max(end - step, tail);
+        const params = new Params();
+        let where: string[] | "none" | "many" = "many";
+        if (from >= factsFrom) {
+          where = await filter.where(params.add, from, end);
+          if (where === "none") {
+            end = from;
+            continue;
+          }
+          if (where === "many") factsFrom = Number.POSITIVE_INFINITY;
+        }
+        const newest = (table: string, conditions: string[]) =>
+          `FROM ${table} WHERE ${conditions.join(" AND ")}
+            ORDER BY ${table}.seq DESC LIMIT ${params.add(limit + 1 - rows.length)}`;
+        let statement: string;
+        if (where === "many") {
+          const range = [
+            `seq >= ${params.add(from)}`,
+            `seq < ${params.add(end)}`,
+          ];
+          statement = `SELECT ${SUMMARY_COLUMNS} ${newest("traces", [...traceWhere(v, params.add), ...range])}`;
+        } else {
+          statement = `SELECT ${SUMMARY_COLUMNS} FROM traces
+                        WHERE seq = ANY(ARRAY(SELECT seq ${newest("trace_facts", where)}))
+                        ORDER BY traces.seq DESC`;
+        }
+        // The first step stops at a full page. When few traces match, all of a step is read: a bitmap
+        // scan reads ahead and can use the indexes of two filters, but PostgreSQL walks the one of
+        // the order.
+        const few =
+          step > SEARCH_STEP && (where === "many" || rows.length * 2 <= limit);
+        if (few) await client.query("SET LOCAL enable_indexscan = off");
+        const found = await client.query<SummaryRow>(statement, params.values);
+        if (few) await client.query("SET LOCAL enable_indexscan = on");
         rows.push(...found.rows);
-        end -= step;
-        // The first step stops at a full page. In the others few traces match: a bitmap scan reads
-        // ahead and can use the indexes of two filters, but PostgreSQL walks the one of the order.
-        if (step === SEARCH_STEP)
-          await client.query("SET LOCAL enable_indexscan = off");
+        end = from;
       }
       if (rows.length <= limit && end > tail) {
-        await client.query("SET LOCAL enable_indexscan = on");
         const oldest = await client.query<{ ms: number }>(
           `SELECT extract(epoch FROM start_time)::float8 * 1000 AS ms FROM traces
             WHERE seq >= $1 ORDER BY seq LIMIT 1`,
@@ -1742,7 +1684,8 @@ export class QueryService {
 
   /**
    * Sampled traces per bucket by outcome of their root; the trace list's filters apply. From
-   * `trace_minutes` (D-144) when it has every filter given and goes back that far.
+   * `trace_minutes` (D-144) when it has every filter given and goes back that far, else from the
+   * facts of the traces (D-150).
    */
   async timeline(
     v: Values,
@@ -1759,34 +1702,19 @@ export class QueryService {
       Object.keys(v).every(
         (k) => v[k] === undefined || TRACE_MINUTES_PARAMS.has(k),
       ) && (await this.rollups.fresh()) <= first * bucketMs;
-    const params = new Params();
     // The range of the request is the window above, not a filter on the traces.
-    const where = this.traceWhere(
-      { ...v, fromUnixMs: undefined, toUnixMs: undefined },
-      params,
-    );
-    where.push(`start_time >= ${params.add(new Date(first * bucketMs))}`);
-    where.push(`start_time <= ${params.add(new Date(now))}`);
-    const rows = await this.rows<{
-      b: string;
-      ok: number;
-      client_error: number;
-      server_error: number;
-    }>(
-      `SELECT floor(extract(epoch FROM start_time) * 1000 / ${bucketMs})::bigint AS b, ${
-        stored
-          ? `sum(traces - server_errors - client_errors)::int AS ok,
-              sum(client_errors)::int AS client_error, sum(server_errors)::int AS server_error
-         FROM (SELECT *, minute AS start_time, route AS http_route, method AS http_method FROM trace_minutes) t`
-          : `count(*) FILTER (WHERE NOT is_error AND coalesce(http_status, 0) < 400)::int AS ok,
-              count(*) FILTER (WHERE NOT is_error AND http_status BETWEEN 400 AND 499)::int AS client_error,
-              count(*) FILTER (WHERE is_error OR coalesce(http_status, 0) >= 500)::int AS server_error
-         FROM traces`
-      }
-        WHERE ${where.join(" AND ")}
-        GROUP BY b`,
-      params.values,
-    );
+    const filters = { ...v, fromUnixMs: undefined, toUnixMs: undefined };
+    const rows =
+      (stored
+        ? undefined
+        : await this.factsTimeline(filters, first * bucketMs, now, bucketMs)) ??
+      (await this.tracesTimeline(
+        filters,
+        first * bucketMs,
+        now,
+        bucketMs,
+        stored,
+      ));
     const buckets = Array.from({ length: count }, (_, i) => ({
       startUnixMs: (first + i) * bucketMs,
       ok: 0,
@@ -1807,6 +1735,81 @@ export class QueryService {
       bucketMs,
       buckets,
     };
+  }
+
+  private tracesTimeline(
+    v: Values,
+    from: number,
+    to: number,
+    bucketMs: number,
+    stored: boolean,
+  ): Promise<TimelineRow[]> {
+    const params = new Params();
+    const where = traceWhere(v, params.add);
+    where.push(`start_time >= ${params.add(new Date(from))}`);
+    where.push(`start_time <= ${params.add(new Date(to))}`);
+    return this.rows<TimelineRow>(
+      `SELECT floor(extract(epoch FROM start_time) * 1000 / ${bucketMs})::bigint AS b, ${
+        stored
+          ? `sum(traces - server_errors - client_errors)::int AS ok,
+              sum(client_errors)::int AS client_error, sum(server_errors)::int AS server_error
+         FROM (SELECT *, minute AS start_time, route AS http_route, method AS http_method FROM trace_minutes) t`
+          : `count(*) FILTER (WHERE NOT is_error AND coalesce(http_status, 0) < 400)::int AS ok,
+              count(*) FILTER (WHERE NOT is_error AND http_status BETWEEN 400 AND 499)::int AS client_error,
+              count(*) FILTER (WHERE is_error OR coalesce(http_status, 0) >= 500)::int AS server_error
+         FROM traces`
+      }
+        WHERE ${where.join(" AND ")}
+        GROUP BY b`,
+      params.values,
+    );
+  }
+
+  /**
+   * The same from `trace_kind_minutes` when the filters are all on the kind (in whole minutes), else
+   * from `trace_facts`. `undefined` while traces stored before the upgrade are missing there.
+   */
+  private async factsTimeline(
+    v: Values,
+    from: number,
+    to: number,
+    bucketMs: number,
+  ): Promise<TimelineRow[] | undefined> {
+    const state = await this.rows<{ from_trace: string }>(
+      "SELECT from_trace::text AS from_trace FROM trace_facts_state",
+    );
+    if (state[0]?.from_trace !== "0") return undefined;
+    const params = new Params();
+    const unused = () => "";
+    const byKind =
+      v.search === undefined &&
+      tagsWhere(v, unused).length === 0 &&
+      durationWhere(v, unused).length === 0;
+    let counts: string;
+    if (byKind) {
+      counts = `SELECT floor(extract(epoch FROM minute) * 1000 / ${bucketMs})::bigint AS b, kind, sum(traces) AS n
+                  FROM trace_kind_minutes
+                 WHERE minute >= ${params.add(new Date(from))} AND minute <= ${params.add(new Date(to))}`;
+    } else {
+      const range = { ...v, fromUnixMs: from, toUnixMs: to };
+      const where = await new FactsFilter(this.pool, range, true).where(
+        params.add,
+      );
+      if (where === "none") return [];
+      if (where === "many") return undefined;
+      counts = `SELECT start_ns / ${bucketMs * 1e6} AS b, kind, count(*) AS n
+                  FROM trace_facts WHERE ${where.join(" AND ")}`;
+    }
+    const kinds = ["true", ...kindWhere(v, params.add)];
+    return this.rows<TimelineRow>(
+      `SELECT b, sum(n) FILTER (WHERE NOT is_error AND coalesce(http_status, 0) < 400)::int AS ok,
+              sum(n) FILTER (WHERE NOT is_error AND http_status BETWEEN 400 AND 499)::int AS client_error,
+              sum(n) FILTER (WHERE is_error OR coalesce(http_status, 0) >= 500)::int AS server_error
+         FROM (${counts} GROUP BY 1, 2) c
+         JOIN (SELECT DISTINCT ON (id) * FROM trace_kinds WHERE ${kinds.join(" AND ")}) k ON k.id = c.kind
+        GROUP BY b`,
+      params.values,
+    );
   }
 
   /**
