@@ -100,7 +100,9 @@ test("timeline: draws the buckets above the list and follows the list's filters"
   page,
 }) => {
   const problems = watch(page);
-  await page.goto(url("?status=5xx&route=%2Forders"));
+  await page.goto(
+    url("?status=5xx&route=%2Forders&minDurationMs=1&maxDurationMs=9000"),
+  );
   await expect(page.getByTestId("timeline")).toHaveAttribute(
     "data-buckets",
     "15",
@@ -113,7 +115,9 @@ test("timeline: draws the buckets above the list and follows the list's filters"
   expect(asked.get("windowMinutes")).toBe("15");
   expect(asked.get("status")).toBe("5xx");
   expect(asked.get("route")).toBe("/orders");
-  expect(asked.has("fromUnixMs")).toBe(false);
+  // The server refuses these for the timeline.
+  for (const name of ["fromUnixMs", "minDurationMs", "maxDurationMs"])
+    expect(asked.has(name)).toBe(false);
 
   await page.getByRole("button", { name: "60 min", exact: true }).click();
   await expect(page.getByTestId("timeline")).toHaveAttribute(

@@ -98,13 +98,14 @@ export function RequestsPage() {
     [filters, service],
   );
 
-  // The timeline shows the whole window; it takes the list's filters except the time range and the minimum duration.
+  // The timeline shows the whole window; it takes the list's filters except the time range and the duration.
   const timelineParams = useMemo(
     () =>
       Object.fromEntries(
         Object.entries(params).filter(
           ([key]) =>
             key !== "minDurationMs" &&
+            key !== "maxDurationMs" &&
             key !== "fromUnixMs" &&
             key !== "toUnixMs",
         ),
