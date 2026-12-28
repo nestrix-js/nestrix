@@ -34,6 +34,7 @@ export class SlosService {
         row.route,
         nowMs - ms,
         nowMs,
+        row.kind === "latency",
       );
     const [window, h1, h6] = await Promise.all([
       range(row.window_days * 86_400_000),

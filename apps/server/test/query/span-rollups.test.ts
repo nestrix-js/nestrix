@@ -7,19 +7,25 @@ import type {
   ClassStatsResponse,
   DependenciesResponse,
   ErrorGroupsResponse,
+  ErrorInsightsResponse,
   OverviewResponse,
+  TraceTimelineResponse,
 } from "@nestrix-js/protocol";
 import pg from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { IngestBatch, IngestSpan } from "../../src/ingest/model.js";
 import {
   occurrenceSql,
   occurrencesSql,
   storedOccurrencesSql,
 } from "../../src/query/error-sql.js";
+import { queriesSql, type StatementRow } from "../../src/query/queries-sql.js";
+import { statementRollups } from "../../src/query/rollup-sql.js";
+import type { Scope } from "../../src/query/scope.js";
 import { runMigrations } from "../../src/storage/migrate.js";
 import { PartitionManager } from "../../src/storage/partitions.js";
 import {
+  MAX_MINUTE_STATEMENTS,
   MAX_MINUTE_TARGETS,
   SpanRollups,
 } from "../../src/storage/span-rollups.js";
@@ -65,7 +71,12 @@ const OUTBOUND: IngestSpan["attributes"][] = [
     "server.port": 5432,
     "db.namespace": "shop",
   },
-  { "db.system": "mysql", "db.name": "old" },
+  {
+    "db.system": "postgresql",
+    "db.query.text": "SELECT 1",
+    "db.namespace": "shop",
+  },
+  { "db.system": "mysql", "db.name": "old", "db.query.text": "SELECT 1" },
   { "db.system.name": "redis", "server.address": "cache" },
   { "messaging.system": "bullmq", "messaging.destination.name": "mail" },
   {
@@ -123,6 +134,23 @@ function trace(): Sent[] {
     return s;
   };
   const inside = (service: string, parent: IngestSpan, depth: number) => {
+    // A loop, often with a pause in it: one run of calls or two (D-130).
+    const pause = pick([0, 900, 1_100]);
+    for (let i = pick([0, 0, 0, 3, 6]); i > 0; i--) {
+      add(service, {
+        parentSpanId: parent.spanId,
+        startMs:
+          Number(parent.startTimeUnixNano / 1_000_000n) +
+          (i > 3 ? pause : 0) +
+          i * 2,
+        durationMs: rnd() * 40,
+        kind: "client",
+        attributes: {
+          "db.system.name": "postgresql",
+          "db.query.text": pick(["SELECT 1", "SELECT 2"]),
+        },
+      });
+    }
     for (let i = int(4); i > 0; i--) {
       const at = {
         parentSpanId: parent.spanId,
@@ -252,11 +280,56 @@ describe.skipIf(noDatabase)(`span rollups ${skipReason}`, () => {
     expect(stored.length).toBeGreaterThan(50);
     expect(stored).toEqual(raw.map(({ ingest_seq: _, ...row }) => row));
   };
+  /** `statement_minutes` gives the Queries page what a read of the spans gives (D-144). */
+  const compareStatements = async () => {
+    for (const scope of [
+      {},
+      { environment: "prod" },
+      { service: "api" },
+      { service: "web", environment: "unset" },
+    ] as Scope[]) {
+      const range = { scope, sort: "count", limit: 50 } as const;
+      const { text, values } = queriesSql({ ...range, from: FROM, to: TO });
+      const { rows: raw } = await db.pool.query<StatementRow>(text, values);
+      const stored = await statementRollups(db.pool, {
+        ...range,
+        fromMs: FROM.getTime(),
+        toMs: TO.getTime(),
+      });
+      // p95 is an estimate; the examples are the slowest of a minute, so only the first is sure;
+      // of traces that repeated it as often either may be named; a minute has no order in it.
+      const sure = (r: StatementRow) => ({
+        of: `${r.sys} ${r.stmt}`,
+        n: r.n,
+        errors: r.errors,
+        // The minutes count a trace, and a loop, in each service that ran the statement.
+        ...(scope.service !== undefined && {
+          traces: r.traces,
+          repeated: r.repeated,
+          times: r.rep_times ?? 0,
+        }),
+        slowest: r.examples[0],
+        max: Math.round(r.max_ns),
+        total: Math.round(r.total_ns / 1e3),
+      });
+      const byName = (rows: StatementRow[]) =>
+        rows.map(sure).sort((a, b) => (a.of < b.of ? -1 : 1));
+      expect(raw.length).toBe(3);
+      expect(byName(stored)).toEqual(byName(raw));
+      for (const r of stored) {
+        const exact = raw.find((o) => o.stmt === r.stmt && o.sys === r.sys);
+        expect(r.p95_ns).toBeGreaterThan((exact?.p95_ns ?? 0) / 2.6);
+        expect(r.p95_ns).toBeLessThan((exact?.p95_ns ?? 0) * 2.6);
+      }
+    }
+  };
   /** Runs from the oldest state until everything is in. */
   const fill = async (r: SpanRollups) => {
     for (
       let i = 0;
-      (await r.fresh()) !== 0 || (await r.freshErrors()) !== 0;
+      (await r.fresh()) !== 0 ||
+      (await r.freshStatements()) !== 0 ||
+      (await r.freshErrors()) !== 0;
       i++
     ) {
       if (i > 50) throw new Error(`not filled: ${errors.join(", ")}`);
@@ -280,12 +353,17 @@ describe.skipIf(noDatabase)(`span rollups ${skipReason}`, () => {
 
   it(`equals the raw read after late spans, repeats, two instances and a crash (seed ${SEED})`, async () => {
     await fill(rollups());
-    const both = (r: SpanRollups) => Promise.all([r.fresh(), r.freshErrors()]);
+    const both = (r: SpanRollups) =>
+      Promise.all([r.fresh(), r.freshStatements(), r.freshErrors()]);
     const dying = new pg.Pool({ connectionString: db.url });
     dying.on("connect", (client) => {
       const query = client.query.bind(client) as (...a: unknown[]) => unknown;
       client.query = ((...a: unknown[]) => {
-        if (/^(UPDATE rollup_state|INSERT INTO error_occ)/.test(String(a[0])))
+        if (
+          /^(UPDATE (rollup|statement)_state|INSERT INTO error_occ)/.test(
+            String(a[0]),
+          )
+        )
           throw new Error("crash");
         return query(...a);
       }) as typeof client.query;
@@ -303,6 +381,7 @@ describe.skipIf(noDatabase)(`span rollups ${skipReason}`, () => {
     await fill(rollups());
     expect(await compare(false)).toEqual([]);
     await compareErrors();
+    await compareStatements();
   });
 
   it("fills from what was stored before it, while spans still come in", async () => {
@@ -311,6 +390,9 @@ describe.skipIf(noDatabase)(`span rollups ${skipReason}`, () => {
     // As right after the upgrade of a database with spans.
     await db.pool.query(
       "TRUNCATE rollup_state, rollup_queue, kind_minutes, class_own_minutes, call_minutes, trace_minutes",
+    );
+    await db.pool.query(
+      "TRUNCATE statement_state, statement_queue, statement_minutes, statement_texts",
     );
     await db.pool.query("TRUNCATE error_occurrences, error_occurrence_queue");
     await db.pool.query(
@@ -325,10 +407,11 @@ describe.skipIf(noDatabase)(`span rollups ${skipReason}`, () => {
     await fill(rollups());
     expect(await compare(false)).toEqual([]);
     await compareErrors();
+    await compareStatements();
     const { rows } = await db.pool.query(
-      "SELECT (SELECT count(*) FROM rollup_queue)::int AS n, (SELECT count(*) FROM error_occurrence_queue)::int AS e",
+      "SELECT (SELECT count(*) FROM rollup_queue)::int AS n, (SELECT count(*) FROM statement_queue)::int AS s, (SELECT count(*) FROM error_occurrence_queue)::int AS e",
     );
-    expect(rows[0]).toEqual({ n: 0, e: 0 });
+    expect(rows[0]).toEqual({ n: 0, s: 0, e: 0 });
   });
 
   it("answers the error groups the same before and after the copy", async () => {
@@ -354,6 +437,62 @@ describe.skipIf(noDatabase)(`span rollups ${skipReason}`, () => {
       await fill(rollups());
       expect(await groups()).toEqual(stored);
     } finally {
+      await server.close();
+    }
+  });
+
+  it("answers the timeline and the error insights the same from the minutes and from the traces", async () => {
+    const server = await startQueryServer(db.url);
+    const range = `fromUnixMs=${NOW - 60 * MIN}&toUnixMs=${NOW + 4 * MIN}`;
+    const answers = () =>
+      Promise.all([
+        ...[
+          "",
+          "&service=api",
+          "&environment=unset",
+          "&route=%2Fa",
+          "&method=get",
+          "&release=web-1",
+          "&service=web&route=%2Fa&status=5xx",
+        ].map(async (q) => {
+          const { buckets } = await server.json<TraceTimelineResponse>(
+            `/api/v1/traces/timeline?${range}${q}`,
+          );
+          return buckets;
+        }),
+        ...["", "?service=api", "?environment=prod", "?route=%2Fa"].map(
+          async (q) => {
+            const { heatmap, releases, total } =
+              await server.json<ErrorInsightsResponse>(
+                `/api/v1/errors/insights${q}`,
+              );
+            return { heatmap, releases, total };
+          },
+        ),
+      ]);
+    // The minutes are read whole: no trace starts later in the last one than the clock says.
+    vi.useFakeTimers({ toFake: ["Date"], now: NOW + 5 * MIN });
+    try {
+      await fill(rollups());
+      const minutes = await answers();
+      await server.app.get(SpanRollups).stop();
+      await db.pool.query(
+        "UPDATE error_occurrence_state SET complete_from = 'infinity'",
+      );
+      await db.pool.query(
+        `UPDATE rollup_state SET from_trace = ${2n ** 63n - 1n}, covered_from = NULL`,
+      );
+      await db.pool.query("TRUNCATE trace_minutes, error_occurrences");
+      expect(await answers()).toEqual(minutes);
+      // The minutes were read, not the traces, when they were there.
+      await db.pool.query("UPDATE rollup_state SET from_trace = 0");
+      expect(await answers()).not.toEqual(minutes);
+    } finally {
+      vi.useRealTimers();
+      await db.pool.query(
+        "TRUNCATE rollup_state, rollup_queue, kind_minutes, class_own_minutes, call_minutes",
+      );
+      await fill(rollups());
       await server.close();
     }
   });
@@ -439,5 +578,51 @@ describe.skipIf(noDatabase)(`span rollups ${skipReason}`, () => {
     expect(rows[0].calls).toBe(360);
     expect(rows[0].n).toBeLessThanOrEqual(MAX_MINUTE_TARGETS + 1);
     expect(rows[0].rest).toBeGreaterThanOrEqual(100);
+  });
+
+  it("keeps at most 500 statements a minute, and the page says some are missing", async () => {
+    const startMs = NOW + MIN;
+    const calls = (from: number, n: number) =>
+      batch(
+        "chatty",
+        Array.from({ length: n }, (_, i) =>
+          span({
+            traceId: hex(16),
+            startMs,
+            durationMs: 1,
+            kind: "client",
+            attributes: {
+              "db.system.name": "postgresql",
+              "db.query.text": `SELECT ${from + i}`,
+            },
+          }),
+        ),
+      );
+    for (const [from, n] of [
+      [0, 400],
+      [300, 300],
+      [590, 60],
+    ] as const) {
+      await sink.write(calls(from, n));
+      await rollups().freshStatements();
+    }
+    const { rows } = await db.pool.query(
+      `SELECT count(*)::int AS n, sum(calls)::int AS calls, sum(calls) FILTER (WHERE key = 0)::int AS rest
+         FROM statement_minutes WHERE service_name = 'chatty'`,
+    );
+    expect(rows[0].calls).toBe(760);
+    expect(rows[0].n).toBeLessThanOrEqual(MAX_MINUTE_STATEMENTS + 1);
+    expect(rows[0].rest).toBeGreaterThanOrEqual(150);
+    const read = await statementRollups(db.pool, {
+      fromMs: startMs,
+      toMs: startMs,
+      scope: { service: "chatty" },
+      sort: "count",
+      limit: 1000,
+    });
+    expect(read.length).toBe(rows[0].n - 1);
+    expect(read.every((r) => r.truncated && r.stmt.startsWith("SELECT "))).toBe(
+      true,
+    );
   });
 });

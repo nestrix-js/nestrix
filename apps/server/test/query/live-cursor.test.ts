@@ -131,6 +131,37 @@ describe.skipIf(noDatabase)(`live cursors ${skipReason}`, () => {
     expect(seen).toContain("/during-errors");
   });
 
+  it("traces: newest first by number, not by its digits", async () => {
+    // As a text 9 comes after 10, so the list stopped at trace 9, 99, 999, and so on.
+    for (let n = 98; n <= 101; n++) await write(`/n${n}`, Date.now());
+    await db.pool.query("DELETE FROM traces WHERE http_route !~ '^/n'");
+    await db.pool.query(
+      "UPDATE traces SET seq = substr(http_route, 3)::bigint",
+    );
+    const first = await service.listTraces({ limit: 2 });
+    expect(first.items.map((t) => t.route)).toEqual(["/n101", "/n100"]);
+    expect(first.items[0]?.cursor).toBe(first.head);
+    const older = await service.listTraces({
+      limit: 1,
+      before: first.older ?? undefined,
+    });
+    expect(older.items.map((t) => t.route)).toEqual(["/n99"]);
+
+    // With a filter: also a trace far behind the newest, and pages over the gap.
+    await db.pool.query("UPDATE traces SET seq = seq + 1000000 WHERE seq > 99");
+    const old = await service.listTraces({ limit: 2, search: "/n98" });
+    expect(old.items.map((t) => t.route)).toEqual(["/n98"]);
+    const gets = await service.listTraces({ limit: 3, method: "GET" });
+    expect(gets.items.map((t) => t.route)).toEqual(["/n101", "/n100", "/n99"]);
+    const rest = await service.listTraces({
+      limit: 3,
+      method: "GET",
+      before: gets.older ?? undefined,
+    });
+    expect(rest.items.map((t) => t.route)).toEqual(["/n98"]);
+    expect(rest).toMatchObject({ head: first.head && old.head, older: null });
+  });
+
   it("an empty store answers an empty page with a null head, in one read", async () => {
     await db.pool.query("TRUNCATE spans, traces");
     const traces: TraceListResponse = await service.listTraces({ limit: 10 });

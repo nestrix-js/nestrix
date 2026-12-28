@@ -100,13 +100,15 @@ import {
   withPreviousDependencies,
   withPreviousMap,
 } from "./previous-window.js";
-import { queriesSql } from "./queries-sql.js";
+import { queriesSql, type StatementRow } from "./queries-sql.js";
 import {
   type CallRollupRow,
   callRollups,
   classOwnTimes,
   classRollups,
+  releaseRequests,
   routeRollups,
+  statementRollups,
 } from "./rollup-sql.js";
 import {
   bucketsOf,
@@ -134,6 +136,18 @@ import {
 } from "./window.js";
 
 export const PROTOCOL_VERSION: MetaResponse["protocolVersion"] = 1;
+
+/** Parameters of the timeline that `trace_minutes` can answer; the others need the traces. */
+const TRACE_MINUTES_PARAMS: ReadonlySet<string> = new Set([
+  "windowMinutes",
+  "fromUnixMs",
+  "toUnixMs",
+  "service",
+  "environment",
+  "release",
+  "route",
+  "method",
+]);
 
 const CACHE_SYSTEMS = new Set(["redis", "valkey", "memcached"]);
 
@@ -201,6 +215,9 @@ class Params {
     return `$${this.values.length}`;
   };
 }
+
+/** The traces a filtered list looks through before it reads all of them. */
+const NEWEST_TRACES = 20_000;
 
 const T_CURSOR = /^t([0-9a-z]{1,13})$/;
 const E_CURSOR =
@@ -575,8 +592,9 @@ export class QueryService {
       // D-102: or exactly a recorded request id (`x-request-id`), as the customer quotes it.
       const exact = params.add([String(v.search)]);
       where.push(
-        `(position(${needle} in lower(coalesce(http_route, ''))) > 0
-          OR EXISTS (SELECT 1 FROM unnest(span_names) AS n WHERE position(${needle} in lower(n)) > 0)
+        // The names as one text, and lower() of PostgreSQL's own: two and a half times as fast.
+        `(position(${needle} in lower(coalesce(http_route, '') COLLATE "pg_c_utf8")) > 0
+          OR position(${needle} in lower(array_to_string(span_names, E'\\x1f') COLLATE "pg_c_utf8")) > 0
           OR request_ids @> ${exact}::text[])`,
       );
     }
@@ -595,10 +613,14 @@ export class QueryService {
     const where = this.traceWhere(v, params);
     let reset = false;
     let cursorCondition: string | undefined;
+    let before: string | undefined;
     if (v.before !== undefined) {
       const seq = decodeTraceCursor(String(v.before));
       if (seq === undefined) reset = true;
-      else cursorCondition = `seq < ${params.add(seq)}`;
+      else {
+        before = `${params.add(seq)}::bigint`;
+        cursorCondition = `seq < ${before}`;
+      }
     } else if (v.after !== undefined) {
       const seq = decodeTraceCursor(String(v.after));
       if (seq === undefined) reset = true;
@@ -609,7 +631,12 @@ export class QueryService {
     // the list is read is either on the page or after the head, never covered by the head alone.
     // `seq` is taken under `TRACES_LOCK` and committed in order, so a snapshot has no gap below
     // its newest `seq`. The one-row `head` side keeps the head when the page is empty.
-    const text = `WITH head AS (SELECT max(seq) AS head_seq FROM traces),
+    const size = params.add(limit + 1);
+    const read = (conditions: string[], order: string) =>
+      this.rows<
+        SummaryRow & { head_seq: string | null; trace_id: string | null }
+      >(
+        `WITH head AS (SELECT max(seq) AS head_seq FROM traces),
                   page AS (
                     SELECT trace_id, seq AS order_seq, seq::text AS seq, root_span_id, name, http_method,
                            http_route, http_status, is_error, start_ns::text AS start_ns,
@@ -617,14 +644,35 @@ export class QueryService {
                            ${TRACE_HAS_ERRORS_SQL} AS has_errors, release, user_id
                       FROM traces
                      ${conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : ""}
-                     ORDER BY seq DESC
-                     LIMIT ${params.add(limit + 1)})
+                     ORDER BY ${order} DESC
+                     LIMIT ${size})
                   SELECT h.head_seq::text AS head_seq, p.*
                     FROM head h LEFT JOIN page p ON true
-                   ORDER BY p.order_seq DESC`;
-    const joined = await this.rows<
-      SummaryRow & { head_seq: string | null; trace_id: string | null }
-    >(text, params.values);
+                   ORDER BY p.order_seq DESC`,
+        params.values,
+      );
+    // Not "seq": that is the text of the output column, another order and no index.
+    const bySeq = "traces.seq";
+    let joined: Awaited<ReturnType<typeof read>> = [];
+    // Traces that match a filter can be few, and reading every trace in the order of that index
+    // takes ten times as long as reading the table. So the newest are read first, and all of them,
+    // without the index (`+ 0`), only when those do not fill the page. These have an index in this
+    // order of their own.
+    const indexed =
+      where.length === 1 &&
+      (v.service !== undefined ||
+        v.route !== undefined ||
+        v.type === "job" ||
+        v.hasErrors === "true" ||
+        v.status === "error");
+    const searched = where.length > 0 && !indexed && v.after === undefined;
+    if (searched) {
+      const newest = `seq > ${before ?? "(SELECT head_seq FROM head)"} - ${NEWEST_TRACES}`;
+      joined = await read([...conditions, newest], bySeq);
+    }
+    if (joined.length <= limit) {
+      joined = await read(conditions, searched ? `${bySeq} + 0` : bySeq);
+    }
     const rows = joined.filter((r) => r.trace_id !== null) as SummaryRow[];
     const head = [{ seq: joined[0]?.head_seq ?? null }];
     // More newer items than one page: the poller cannot catch up without a gap.
@@ -1077,9 +1125,10 @@ export class QueryService {
   }
 
   /**
-   * Error events by weekday and hour (UTC) and per release over the last 7 days (P15-02). Three
-   * aggregates, no row reads: the grid and the per-release events from `spans` (a `traces` join
-   * only for the route filter and the release), the requests per release from `traces`.
+   * Error events by weekday and hour (UTC) and per release over the last 7 days (P15-02). Two
+   * aggregates, no row reads: the events from `error_occurrences` (D-138) and the requests per
+   * release from `trace_minutes` (whole minutes; D-144), or both from the spans and traces while
+   * those tables don't go back that far.
    */
   async errorInsights(
     route: string | undefined,
@@ -1088,91 +1137,65 @@ export class QueryService {
   ): Promise<ErrorInsightsResponse> {
     const from = new Date(now - INSIGHTS_MS);
     const to = new Date(now);
-    const grid = new Params();
-    const gridWhere = [
-      occurrenceSql("s", grid.add(from)),
-      `s.start_time >= ${grid.add(from)}`,
-      `s.start_time <= ${grid.add(to)}`,
-    ];
-    gridWhere.push(...scopeSql(scope, grid.add, "s"));
-    if (route !== undefined)
-      gridWhere.push(`t.http_route = ${grid.add(route)}`);
-    const cells = await this.rows<{ dow: number; hour: number; n: number }>(
-      `SELECT (EXTRACT(ISODOW FROM s.start_time AT TIME ZONE 'UTC')::int - 1) AS dow,
-              EXTRACT(HOUR FROM s.start_time AT TIME ZONE 'UTC')::int AS hour,
-              count(*)::int AS n
-         FROM spans s ${route === undefined ? "" : "JOIN traces t ON t.trace_id = s.trace_id"}
-        WHERE ${gridWhere.join(" AND ")}
-        GROUP BY 1, 2`,
-      grid.values,
-    );
-    const heatmap = emptyHeatmap();
-    for (const c of cells) {
-      const row = heatmap[c.dow];
-      if (row !== undefined && c.hour >= 0 && c.hour < 24) row[c.hour] = c.n;
-    }
-
-    const perRelease = new Params();
+    const stored = (await this.rollups.freshErrors()) <= from.getTime();
+    const ev = new Params();
     const evWhere = [
-      occurrenceSql("s", perRelease.add(from)),
-      "t.release IS NOT NULL",
-      `s.start_time >= ${perRelease.add(from)}`,
-      `s.start_time <= ${perRelease.add(to)}`,
+      ...(stored ? [] : [occurrenceSql("s", ev.add(from))]),
+      `s.start_time >= ${ev.add(from)}`,
+      `s.start_time <= ${ev.add(to)}`,
+      ...scopeSql(scope, ev.add, "s"),
     ];
-    evWhere.push(...scopeSql(scope, perRelease.add, "s"));
     if (route !== undefined)
-      evWhere.push(`t.http_route = ${perRelease.add(route)}`);
-    const events = await this.rows<{ release: string; n: number }>(
-      `SELECT t.release, count(*)::int AS n
-         FROM spans s JOIN traces t ON t.trace_id = s.trace_id
-        WHERE ${evWhere.join(" AND ")}
-        GROUP BY t.release`,
-      perRelease.values,
-    );
-
-    const req = new Params();
-    const reqWhere = [
-      `t.start_time >= ${req.add(from)}`,
-      `t.start_time <= ${req.add(to)}`,
-    ];
-    reqWhere.push(...scopeSql(scope, req.add, "t"));
-    const routeFilter =
-      route === undefined ? "" : ` AND t.http_route = ${req.add(route)}`;
-    const requests = await this.rows<{
+      evWhere.push(
+        `${stored ? "s.root_route" : "t.http_route"} = ${ev.add(route)}`,
+      );
+    const events = await this.rows<{
+      dow: number;
+      hour: number;
       release: string | null;
       n: number;
-      first_ms: string;
     }>(
-      `SELECT t.release,
-              count(*) FILTER (WHERE t.trace_type = 'http'${routeFilter})::int AS n,
-              (EXTRACT(EPOCH FROM min(t.start_time)) * 1000)::bigint::text AS first_ms
-         FROM traces t
-        WHERE ${reqWhere.join(" AND ")}
-        GROUP BY t.release`,
-      req.values,
+      `SELECT (EXTRACT(ISODOW FROM s.start_time AT TIME ZONE 'UTC')::int - 1) AS dow,
+              EXTRACT(HOUR FROM s.start_time AT TIME ZONE 'UTC')::int AS hour,
+              ${stored ? "s.root_release" : "t.release"} AS release, count(*)::int AS n
+         FROM ${stored ? "error_occurrences s" : "spans s LEFT JOIN traces t ON t.trace_id = s.trace_id"}
+        WHERE ${evWhere.join(" AND ")}
+        GROUP BY 1, 2, 3`,
+      ev.values,
     );
+    const heatmap = emptyHeatmap();
+    const eventsOf = new Map<string, number>();
+    for (const e of events) {
+      const row = heatmap[e.dow];
+      if (row !== undefined && e.hour >= 0 && e.hour < 24)
+        row[e.hour] = (row[e.hour] ?? 0) + e.n;
+      if (e.release !== null)
+        eventsOf.set(e.release, (eventsOf.get(e.release) ?? 0) + e.n);
+    }
+
+    const requests = await releaseRequests(this.pool, {
+      from,
+      to,
+      scope,
+      route,
+      stored: (await this.rollups.fresh()) <= from.getTime(),
+    });
     let covered = now;
     const byRelease = new Map<string, ReleaseCount>();
     for (const r of requests) {
-      const firstMs = Number(r.first_ms);
-      if (firstMs < covered) covered = firstMs;
+      if (r.firstMs < covered) covered = r.firstMs;
       if (r.release === null) continue;
       byRelease.set(r.release, {
         release: r.release,
         events: 0,
-        requests: r.n,
-        firstSeenUnixMs: firstMs,
+        requests: r.requests,
+        firstSeenUnixMs: r.firstMs,
       });
     }
-    for (const e of events) {
-      const entry = byRelease.get(e.release);
-      if (entry !== undefined) entry.events = e.n;
-      else
-        byRelease.set(e.release, {
-          release: e.release,
-          events: e.n,
-          firstSeenUnixMs: now,
-        });
+    for (const [release, n] of eventsOf) {
+      const entry = byRelease.get(release);
+      if (entry !== undefined) entry.events = n;
+      else byRelease.set(release, { release, events: n, firstSeenUnixMs: now });
     }
     return assembleInsights({
       now,
@@ -1629,7 +1652,10 @@ export class QueryService {
 
   // ---- timeline and dependencies (P9-05) ------------------------------------------------------
 
-  /** Sampled traces per bucket by outcome of their root; the trace list's filters apply. */
+  /**
+   * Sampled traces per bucket by outcome of their root; the trace list's filters apply. From
+   * `trace_minutes` (D-144) when it has every filter given and goes back that far.
+   */
   async timeline(
     v: Values,
     resolved: { windowMinutes: number; now: number } = {
@@ -1641,6 +1667,10 @@ export class QueryService {
     const bucketMs = bucketMsFor(windowMinutes);
     const count = Math.ceil((windowMinutes * MINUTE_MS) / bucketMs);
     const first = Math.floor(now / bucketMs) - count + 1;
+    const stored =
+      Object.keys(v).every(
+        (k) => v[k] === undefined || TRACE_MINUTES_PARAMS.has(k),
+      ) && (await this.rollups.fresh()) <= first * bucketMs;
     const params = new Params();
     // The range of the request is the window above, not a filter on the traces.
     const where = this.traceWhere(
@@ -1655,11 +1685,16 @@ export class QueryService {
       client_error: number;
       server_error: number;
     }>(
-      `SELECT floor(extract(epoch FROM start_time) * 1000 / ${bucketMs})::bigint AS b,
-              count(*) FILTER (WHERE NOT is_error AND coalesce(http_status, 0) < 400)::int AS ok,
+      `SELECT floor(extract(epoch FROM start_time) * 1000 / ${bucketMs})::bigint AS b, ${
+        stored
+          ? `sum(traces - server_errors - client_errors)::int AS ok,
+              sum(client_errors)::int AS client_error, sum(server_errors)::int AS server_error
+         FROM (SELECT *, minute AS start_time, route AS http_route, method AS http_method FROM trace_minutes) t`
+          : `count(*) FILTER (WHERE NOT is_error AND coalesce(http_status, 0) < 400)::int AS ok,
               count(*) FILTER (WHERE NOT is_error AND http_status BETWEEN 400 AND 499)::int AS client_error,
               count(*) FILTER (WHERE is_error OR coalesce(http_status, 0) >= 500)::int AS server_error
-         FROM traces
+         FROM traces`
+      }
         WHERE ${where.join(" AND ")}
         GROUP BY b`,
       params.values,
@@ -1803,31 +1838,25 @@ export class QueryService {
     now: number = Date.now(),
   ): Promise<QueryStatsResponse> {
     const w = windowOf(windowMinutes, now);
-    const { text, values } = queriesSql({
-      from: new Date(w.fromMs),
-      to: new Date(now),
-      scope,
-      sort,
-      limit,
-    });
-    const rows = await this.rows<{
-      stmt: string;
-      sys: string;
-      n: number;
-      total_ns: number;
-      max_ns: number;
-      p95_ns: number;
-      errors: number;
-      traces: number;
-      repeated: number;
-      examples: string[];
-      truncated: boolean;
-      rep_trace: string | null;
-      rep_times: number | null;
-      rep_name: string | null;
-      rep_method: string | null;
-      rep_route: string | null;
-    }>(text, values);
+    let rows: StatementRow[];
+    if ((await this.rollups.freshStatements()) <= w.fromMs) {
+      rows = await statementRollups(this.pool, {
+        fromMs: w.fromMs,
+        toMs: now,
+        scope,
+        sort,
+        limit,
+      });
+    } else {
+      const { text, values } = queriesSql({
+        from: new Date(w.fromMs),
+        to: new Date(now),
+        scope,
+        sort,
+        limit,
+      });
+      rows = await this.rows<StatementRow>(text, values);
+    }
     return {
       windowMinutes,
       fromUnixMs: w.fromMs,

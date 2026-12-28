@@ -7,11 +7,12 @@
  * per bucket, which is an order of magnitude cheaper than unnesting every row's array (measured
  * in D-107). Every view that reads the rollups goes through here.
  */
-import type { OverviewStatusMix } from "@nestrix-js/protocol";
+import type { OverviewStatusMix, QuerySort } from "@nestrix-js/protocol";
 import type pg from "pg";
-import { HISTOGRAM_BUCKETS } from "../storage/histogram.js";
+import { estimateQuantile, HISTOGRAM_BUCKETS } from "../storage/histogram.js";
 import { ROLLUP_KINDS } from "../storage/span-rollups.js";
 import type { KindRow, RouteKinds, SpanFacts } from "./overview-compute.js";
+import { MAX_EXAMPLES, type StatementRow } from "./queries-sql.js";
 import { type Scope, scopeSql } from "./scope.js";
 
 /** `sum(hist[1]) AS h0, ...`: the histogram summed element by element ({@link histOf} reads it). */
@@ -218,10 +219,12 @@ export async function callRollups(
       service: "to_service",
       environment: "to_environment",
     }).join(" AND ") || "true";
+  // The example of the slowest call: as the largest text of its time (16 characters) and its trace,
+  // because an ordered aggregate sorts all rows, through the disk.
   const { rows } = await db.query<Record<string, unknown>>(
     `SELECT ${bucketSql(q, p)} AS b, service_name, to_service, target, sum(calls)::float8 AS calls,
             sum(errors)::float8 AS errors, sum(total_ms) AS total_ms, max(max_ms) AS max_ms,
-            (array_agg(example ORDER BY max_ms DESC))[1] AS example, ${HIST_SUMS}
+            substr(max(to_char(max_ms, 'FM000000000000.000') || example COLLATE "C"), 17) AS example, ${HIST_SUMS}
        FROM call_minutes
       WHERE ${range.join(" AND ")}
         AND CASE WHEN to_service IS NULL THEN ${caller} ELSE ${q.services === true ? `(${caller} OR ${callee()})` : "false"} END
@@ -321,4 +324,148 @@ export async function traceRollups(
         kinds: kindRowsOf(r),
       })),
   };
+}
+
+export interface ReleaseRequests {
+  /** `null`: the traces without a release. */
+  release: string | null;
+  /** HTTP requests (to `route`, when given). */
+  requests: number;
+  /** When the first trace of the range started, Unix ms. */
+  firstMs: number;
+}
+
+/**
+ * The requests of each release between `from` and `to`: from `trace_minutes` (in whole minutes)
+ * with `stored`, else from every trace of the range.
+ */
+export async function releaseRequests(
+  db: pg.Pool,
+  q: {
+    from: Date;
+    to: Date;
+    scope: Scope;
+    route: string | undefined;
+    stored: boolean;
+  },
+): Promise<ReleaseRequests[]> {
+  const p = new Params();
+  const from = `${p.add(q.from)}::timestamptz`;
+  const to = p.add(q.to);
+  const scope = scopeSql(q.scope, p.add)
+    .map((c) => `AND ${c}`)
+    .join(" ");
+  const route = (column: string) =>
+    q.route === undefined ? "" : `AND ${column} = ${p.add(q.route)}`;
+  const { rows } = await db.query<{
+    release: string | null;
+    n: number;
+    first_ms: string;
+  }>(
+    q.stored
+      ? `SELECT r.release, r.n, (extract(epoch FROM coalesce(
+                (SELECT min(start_time) FROM traces
+                  WHERE release IS NOT DISTINCT FROM r.release AND start_time >= greatest(r.minute, ${from})
+                    AND start_time < r.minute + interval '1 minute' ${scope}),
+                r.minute)) * 1000)::bigint::text AS first_ms
+           FROM (SELECT release, min(minute) AS minute,
+                        coalesce(sum(traces) FILTER (WHERE method IS NOT NULL ${route("route")}), 0)::int AS n
+                   FROM trace_minutes
+                  WHERE traces > 0 AND minute >= date_trunc('minute', ${from}) AND minute <= ${to} ${scope}
+                  GROUP BY release) r`
+      : `SELECT release, (extract(epoch FROM min(start_time)) * 1000)::bigint::text AS first_ms,
+                count(*) FILTER (WHERE trace_type = 'http' ${route("http_route")})::int AS n
+           FROM traces
+          WHERE start_time >= ${from} AND start_time <= ${to} ${scope}
+          GROUP BY release`,
+    p.values,
+  );
+  return rows.map((r) => ({
+    release: r.release,
+    requests: r.n,
+    firstMs: Number(r.first_ms),
+  }));
+}
+
+const STATEMENT_ORDER = {
+  total: "total_ns",
+  count: "n",
+  p95: "p95_ns",
+  max: "max_ns",
+} as const satisfies Record<QuerySort, keyof StatementRow>;
+
+/**
+ * The first `limit` statements by `sort`, from `statement_minutes` (D-144): the same rows as
+ * `queriesSql` reads from the spans, except that p95 is estimated from the histograms.
+ * `truncated`: a minute had more statements than are kept, so some are missing.
+ */
+export async function statementRollups(
+  db: pg.Pool,
+  q: RollupRange & { sort: QuerySort; limit: number },
+): Promise<StatementRow[]> {
+  const p = new Params();
+  const { rows: sums } = await db.query<Record<string, unknown>>(
+    `SELECT key, sum(calls)::float8 AS n, sum(errors)::float8 AS errors, sum(total_ms) * 1e6 AS total_ns,
+            max(max_ms) AS max_ms, sum(traces)::float8 AS traces, sum(repeated)::float8 AS repeated, ${HIST_SUMS}
+       FROM statement_minutes WHERE ${rangeSql(q, p).join(" AND ")}
+      GROUP BY key HAVING sum(calls) > 0`,
+    p.values,
+  );
+  const truncated = sums.some((r) => r.key === "0");
+  const by = STATEMENT_ORDER[q.sort];
+  const top = sums
+    .filter((r) => r.key !== "0")
+    .map((r) => {
+      const n = Number(r.n);
+      const maxMs = Number(r.max_ms);
+      return {
+        key: String(r.key),
+        n,
+        errors: Number(r.errors),
+        total_ns: Number(r.total_ns),
+        max_ns: maxMs * 1e6,
+        p95_ns: estimateQuantile(histOf(r), n, 0.95, maxMs) * 1e6,
+        traces: Number(r.traces),
+        repeated: Number(r.repeated),
+      };
+    })
+    .sort((a, b) => b[by] - a[by] || (a.key < b.key ? -1 : 1))
+    .slice(0, q.limit);
+  const d = new Params();
+  const where = rangeSql(q, d).join(" AND ");
+  const { rows: details } = await db.query<
+    Pick<
+      StatementRow,
+      | "stmt"
+      | "sys"
+      | "examples"
+      | "rep_trace"
+      | "rep_times"
+      | "rep_name"
+      | "rep_method"
+      | "rep_route"
+    > & { key: string }
+  >(
+    `WITH m AS MATERIALIZED (
+       SELECT key, minute, max_ms, example, repeated_times, repeated_in
+         FROM statement_minutes WHERE ${where} AND key = ANY(${d.add(top.map((t) => t.key))}::bigint[])
+     ), slowest AS (
+       SELECT key, (array_agg(example ORDER BY ms DESC, example))[1:${MAX_EXAMPLES}] AS examples
+         FROM (SELECT key, example, max(max_ms) AS ms FROM m GROUP BY key, example) e GROUP BY key
+     ), rep AS MATERIALIZED (
+       SELECT DISTINCT ON (key) key, repeated_in, repeated_times FROM m WHERE repeated_in IS NOT NULL
+        ORDER BY key, repeated_times DESC, minute DESC, repeated_in
+     )
+     SELECT key, x.statement AS stmt, x.system AS sys, examples, repeated_in AS rep_trace, repeated_times AS rep_times,
+            t.name AS rep_name, t.http_method AS rep_method, t.http_route AS rep_route
+       FROM slowest CROSS JOIN LATERAL (
+              SELECT statement, system FROM statement_texts s WHERE s.key = slowest.key LIMIT 1) x
+       LEFT JOIN rep USING (key) LEFT JOIN traces t ON t.trace_id = repeated_in`,
+    d.values,
+  );
+  const detailOf = new Map(details.map((r) => [r.key, r]));
+  return top.flatMap(({ key, ...sum }) => {
+    const detail = detailOf.get(key);
+    return detail === undefined ? [] : [{ ...sum, ...detail, truncated }];
+  });
 }

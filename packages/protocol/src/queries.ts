@@ -48,8 +48,8 @@ export interface QueryStatsResponse {
   /** Always `true`: the numbers reflect sampling. */
   sampled: true;
   /**
-   * True when the scan stopped early so some statements are missing: the embedded statement cap,
-   * or the standalone server reading only the newest sampled spans of a long range.
+   * True when some statements are missing: the embedded statement cap, or on the standalone server
+   * more than 500 in a minute (D-144).
    */
   truncated: boolean;
   queries: QueryStatement[];

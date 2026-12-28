@@ -35,6 +35,9 @@ export const PARTITIONED_TABLES = [
   "trace_minutes",
   // D-138: copied from the stored spans (`span-rollups.ts`).
   "error_occurrences",
+  // D-144: the Queries page's rollup, and the texts of its statements.
+  "statement_minutes",
+  "statement_texts",
 ] as const;
 export type PartitionedTable = (typeof PARTITIONED_TABLES)[number];
 
