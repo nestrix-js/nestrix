@@ -1,5 +1,13 @@
 # @nestrix-js/nestjs
 
+## 0.18.2
+
+### Patch Changes
+
+- [#145](https://github.com/nestrix-js/nestrix/pull/145) [`37517b8`](https://github.com/nestrix-js/nestrix/commit/37517b865e979bd5f2c05fe1fc13657a16c71d57) Thanks [@lamberto15](https://github.com/lamberto15)! - Server: the error groups, on the Overview and the Errors page, no longer slow down with the size of the database. The occurrences they are made of have a table of their own (migration `0029`), kept in the background and dropped with the spans, so a read of 10,000 errors takes a few hundred pages in place of 157,000. Occurrences stored before the upgrade are copied after the start, newest first; until then the pages read as before.
+- Updated dependencies []:
+  - @nestrix-js/ui@0.18.2
+
 ## 0.18.1
 
 ### Patch Changes
