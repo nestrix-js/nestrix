@@ -38,6 +38,10 @@ export const PARTITIONED_TABLES = [
   // D-144: the Queries page's rollup, and the texts of its statements.
   "statement_minutes",
   "statement_texts",
+  // D-147: made from the minutes above (`hours.ts`), so they are dropped after them.
+  "class_hours",
+  "class_own_hours",
+  "metric_hours",
 ] as const;
 export type PartitionedTable = (typeof PARTITIONED_TABLES)[number];
 

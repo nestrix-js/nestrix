@@ -1,9 +1,10 @@
 /**
  * `GET /api/v1/metrics/catalog` and `GET /api/v1/metrics/series` (issue #18, D-105): the historical
  * runtime metrics of `metric_minutes` (`storage/metrics.ts`). The arithmetic is described in
- * `@nestrix-js/protocol`'s `metrics.ts`.
+ * `@nestrix-js/protocol`'s `metrics.ts`. The whole hours of a range are read from `metric_hours`
+ * (`storage/hours.ts`, D-147), except for histograms and for steps that are not whole hours.
  *
- * - counters and gauges are computed in SQL (window functions over consecutive minutes, then
+ * - counters and gauges are computed in SQL (what each minute adds is in `storage/hours.ts`, then
  *   grouped per bucket, per instance, and across instances), so a response never holds more than
  *   buckets x 20 rows;
  * - histograms are computed here from the rows (bucket increases need array arithmetic); at most
@@ -34,6 +35,7 @@ import {
   catalogEntry,
   METRIC_CATALOG,
 } from "../metrics/catalog.js";
+import { MAX_GAP_SECONDS, minuteRows } from "../storage/hours.js";
 import { STORAGE_READ_POOL } from "../storage/storage.module.js";
 import { PostgresIngestSink } from "../storage/writer.js";
 import { adder, type Scope, scopeSql } from "./scope.js";
@@ -42,9 +44,10 @@ const MINUTE_MS = 60_000;
 const HOUR_MS = 3_600_000;
 export const MAX_BUCKETS = 1_440;
 const TARGET_BUCKETS = 360;
+/** The longest automatic step in minutes; above it whole hours, which are read from the hours. */
+const MAX_MINUTE_STEP = 15;
 const MAX_INSTANCE_SERIES = 20;
 const MAX_INSTANCES_LISTED = 200;
-const MAX_GAP_SECONDS = 600;
 const MAX_HISTOGRAM_ROWS = 300_000;
 
 /** A request the service refuses; the controller makes it a `400`. */
@@ -166,12 +169,16 @@ export class MetricsService {
 
   async catalog(q: CatalogQuery): Promise<MetricCatalogResponse> {
     const { from, to } = this.range(q);
-    const params: unknown[] = [new Date(from), new Date(to)];
+    const params: unknown[] = [];
     const scope: Scope = { service: q.service, environment: q.environment };
-    const svc = scopeSql(scope, adder(params))
-      .map((c) => `AND ${c}`)
-      .join(" ");
-    // Every minute of the range once, for both lists.
+    const add = adder(params);
+    const metrics = minuteRows(
+      "metric_minutes",
+      { fromMs: from, toMs: to },
+      scopeSql(scope, add),
+      add,
+    );
+    // Every row of the range once, for both lists.
     const { rows } = await this.pool.query<{
       services: string[] | null;
       service_name: string | null;
@@ -181,9 +188,8 @@ export class MetricsService {
       last_ns: string;
     }>(
       `WITH i AS MATERIALIZED (
-         SELECT service_name, environment, instance_id, min(time_ns) AS first_ns, max(time_ns) AS last_ns
-           FROM metric_minutes
-          WHERE minute >= $1 AND minute < $2 ${svc}
+         SELECT service_name, environment, instance_id, min(first_ns) AS first_ns, max(last_ns) AS last_ns
+           FROM ${metrics}
           GROUP BY service_name, environment, instance_id)
        SELECT s.services, l.service_name, l.environment, l.instance_id, l.first_ns::text AS first_ns, l.last_ns::text AS last_ns
          FROM (SELECT array_agg(service_name) AS services
@@ -206,7 +212,7 @@ export class MetricsService {
       }));
     const stats = this.sink?.metrics.stats();
     const app = this.config.metrics.all
-      ? await this.appMetrics(params, svc)
+      ? await this.appMetrics(params, metrics)
       : undefined;
     return {
       retentionDays: this.config.retentionDays,
@@ -242,12 +248,12 @@ export class MetricsService {
   }
 
   /**
-   * D-118: the application metrics with rows in the range and scope (`params`, `svc` as built by
+   * D-118: the application metrics with rows in the range and scope (`params`, `rows` as built by
    * `catalog`), each with the type and unit of its newest row and the attribute keys of its series.
    */
   private async appMetrics(
     params: unknown[],
-    svc: string,
+    rows: string,
   ): Promise<{ metrics: MetricDefinition[]; truncated: boolean }> {
     const client = await this.pool.connect();
     let r: pg.QueryResult<{
@@ -263,9 +269,9 @@ export class MetricsService {
       r = await client.query(
         `WITH s AS (
          -- One series has one set of attributes: its key is made of them.
-         SELECT metric_name, kind, unit, any_value(attributes) AS attributes, max(time_ns) AS time_ns
-           FROM metric_minutes
-          WHERE minute >= $1 AND minute < $2 ${svc} AND unit IS NOT NULL
+         SELECT metric_name, kind, unit, any_value(attributes) AS attributes, max(last_ns) AS time_ns
+           FROM ${rows}
+          WHERE unit IS NOT NULL
           GROUP BY metric_name, kind, unit, series_key),
        m AS (SELECT metric_name, kind, unit, max(time_ns) AS t FROM s GROUP BY metric_name, kind, unit),
        k AS (SELECT DISTINCT metric_name, kind, unit, jsonb_object_keys(attributes) AS key FROM s)
@@ -322,10 +328,10 @@ export class MetricsService {
     const { from, to } = this.range(q);
     let step = q.stepMs;
     if (step === undefined) {
-      step = Math.max(
-        MINUTE_MS,
-        Math.ceil((to - from) / TARGET_BUCKETS / MINUTE_MS) * MINUTE_MS,
-      );
+      step = Math.ceil((to - from) / TARGET_BUCKETS / MINUTE_MS) * MINUTE_MS;
+      if (step > MAX_MINUTE_STEP * MINUTE_MS) {
+        step = Math.ceil(step / HOUR_MS) * HOUR_MS;
+      }
     } else if (step % MINUTE_MS !== 0) {
       throw new MetricsParamError(
         'Query parameter "stepMs" must be a whole number of minutes.',
@@ -399,9 +405,9 @@ export class MetricsService {
   }
 
   private async contributingInstances(f: Filter): Promise<string[]> {
-    const { sql, params } = f.where(1);
+    const params: unknown[] = [];
     const r = await this.pool.query<{ instance_id: string }>(
-      `SELECT DISTINCT instance_id FROM metric_minutes WHERE ${sql} AND instance_id <> ''
+      `SELECT DISTINCT instance_id FROM ${f.rows(params)} WHERE instance_id <> ''
         ORDER BY instance_id LIMIT ${MAX_INSTANCES_LISTED}`,
       params,
     );
@@ -413,11 +419,12 @@ export class MetricsService {
     f: Filter,
     by: string,
   ): Promise<{ values: string[]; total: number }> {
-    const { sql, params } = f.where(1);
+    const params: unknown[] = [];
+    const rows = f.rows(params);
     const g = groupExpr(by, params);
     const r = await this.pool.query<{ g: string; total: string }>(
       `SELECT g, count(*) OVER () AS total FROM (
-         SELECT ${g} AS g, count(*) AS c FROM metric_minutes WHERE ${sql} GROUP BY 1) x
+         SELECT ${g} AS g, sum(minutes) AS c FROM ${rows} GROUP BY 1) x
         ORDER BY c DESC, g LIMIT ${MAX_INSTANCE_SERIES}`,
       params,
     );
@@ -435,18 +442,20 @@ export class MetricsService {
     aggregation: MetricAggregation,
     groups?: { by: string; values: string[] },
   ): Promise<MetricSeries[]> {
-    const { sql, params } = f.where(1, true);
-    let instanceFilter = "";
+    const params: unknown[] = [];
+    const rows = f.rows(params, {
+      wholeHours: win.stepMs % HOUR_MS === 0,
+      increases: entry.kind === "counter",
+    });
+    let groupFilter = "";
     let g = "''::text";
     if (groups !== undefined) {
       g = groupExpr(groups.by, params);
       params.push(groups.values);
-      instanceFilter = `AND ${g} = ANY($${params.length}::text[])`;
+      groupFilter = `WHERE ${g} = ANY($${params.length}::text[])`;
     }
     params.push(win.stepMs);
     const step = `$${params.length}::bigint`;
-    params.push(new Date(win.fromMs));
-    const real = `$${params.length}::timestamptz`;
     const bucket = `((extract(epoch FROM minute)::bigint * 1000) / ${step}) * ${step}`;
     // `aggregation` and `merge` come from fixed enums, never from the request text.
     const across = { sum: "sum", avg: "avg", max: "max", min: "min" }[
@@ -455,25 +464,10 @@ export class MetricsService {
     const perSeries =
       entry.kind === "counter"
         ? `
-      r AS (
-        SELECT minute, service_name, environment, instance_id, series_key, ${g} AS g, temporality,
-               last_value, sum_value, start_ns, time_ns,
-               lag(last_value) OVER w AS pl, lag(start_ns) OVER w AS ps, lag(time_ns) OVER w AS pt
-          FROM metric_minutes
-         WHERE ${sql} ${instanceFilter}
-        WINDOW w AS (PARTITION BY service_name, environment, instance_id, series_key ORDER BY minute)),
-      inc AS (
-        SELECT ${bucket} AS bucket, service_name, environment, instance_id, series_key, g,
-               CASE WHEN temporality = 'delta' THEN sum_value
-                    WHEN pl IS NULL THEN NULL
-                    WHEN last_value < pl OR start_ns <> ps THEN last_value
-                    ELSE last_value - pl END AS inc,
-               CASE WHEN temporality = 'delta' THEN 60::float8
-                    ELSE (time_ns - pt)::float8 / 1e9 END AS dt
-          FROM r WHERE minute >= ${real}),
       s AS (
-        SELECT bucket, service_name, environment, instance_id, series_key, g, sum(inc) / sum(dt) AS v
-          FROM inc WHERE inc IS NOT NULL AND dt > 0 AND dt <= ${MAX_GAP_SECONDS}
+        SELECT ${bucket} AS bucket, service_name, environment, instance_id, series_key, ${g} AS g,
+               sum(increase) / sum(seconds) AS v
+          FROM ${rows} ${groupFilter}
          GROUP BY bucket, service_name, environment, instance_id, series_key, g),
       i AS (
         SELECT bucket, service_name, environment, instance_id, g, sum(v) AS v FROM s
@@ -484,8 +478,7 @@ export class MetricsService {
                CASE WHEN '${aggregation}' = 'max' THEN max(max_value)
                     WHEN '${aggregation}' = 'min' THEN min(min_value)
                     ELSE sum(sum_value) / NULLIF(sum(count_value), 0) END AS v
-          FROM metric_minutes
-         WHERE ${sql} ${instanceFilter} AND minute >= ${real}
+          FROM ${rows} ${groupFilter}
          GROUP BY bucket, service_name, environment, instance_id, series_key, g),
       i AS (
         SELECT bucket, service_name, environment, instance_id, g, ${entry.merge === "max" ? "max" : "sum"}(v) AS v
@@ -537,7 +530,11 @@ export class MetricsService {
     f: Filter,
     win: Window,
   ): Promise<MetricSeries[]> {
-    const { sql, params } = f.where(1, true);
+    // From before the range, so that its first bucket has a predecessor.
+    const params: unknown[] = [
+      new Date(win.fromMs - win.stepMs - MAX_GAP_SECONDS * 1000),
+      new Date(win.toMs),
+    ];
     const result = await this.pool.query<{
       service_name: string;
       environment: string | null;
@@ -555,7 +552,7 @@ export class MetricsService {
       `SELECT service_name, environment, instance_id, series_key, temporality, minute,
               start_ns::text AS start_ns, time_ns::text AS time_ns, bounds::text AS bounds,
               buckets::text AS buckets, hist_count
-         FROM metric_minutes WHERE ${sql}
+         FROM metric_minutes WHERE minute >= $1 AND minute < $2 AND ${f.conditions(params).join(" AND ")}
         ORDER BY service_name, environment NULLS FIRST, instance_id, series_key, minute
         LIMIT ${MAX_HISTOGRAM_ROWS + 1}`,
       params,
@@ -656,7 +653,7 @@ function numbersOf(array: string | null): number[] {
     : array.slice(1, -1).split(",").map(Number);
 }
 
-/** The `WHERE` of one series request: metric, service, environment, instance, and the time range with lookback. */
+/** The rows of one series request: metric, service, environment, instance, attributes and the time range. */
 class Filter {
   constructor(
     private readonly metric: string,
@@ -666,40 +663,36 @@ class Filter {
     private readonly app?: CatalogEntry,
   ) {}
 
-  /**
-   * SQL text and its parameters, numbered from `start`. With `lookback`, rows start one step plus
-   * `MAX_GAP_SECONDS` before the range, so the first bucket has a predecessor.
-   */
-  where(start: number, lookback = false): { sql: string; params: unknown[] } {
-    const lead = lookback ? this.win.stepMs + MAX_GAP_SECONDS * 1000 : 0;
-    const params: unknown[] = [
-      this.metric,
-      new Date(this.win.fromMs - lead),
-      new Date(this.win.toMs),
+  /** A `FROM` item with the rows of the range, its parameters appended to `params` (`minuteRows`). */
+  rows(
+    params: unknown[],
+    how: { wholeHours?: boolean; increases?: boolean } = {},
+  ): string {
+    return minuteRows(
+      "metric_minutes",
+      { fromMs: this.win.fromMs, toMs: this.win.toMs, ...how },
+      this.conditions(params),
+      adder(params),
+    );
+  }
+
+  /** The conditions without the time range, their parameters appended to `params`. */
+  conditions(params: unknown[]): string[] {
+    const add = adder(params);
+    const { service, environment, instance, attributes = [] } = this.q;
+    const out = [
+      `metric_name = ${add(this.metric)}`,
+      // Service and environment through `scopeSql` (issue #28, D-101).
+      ...scopeSql({ service, environment }, add),
     ];
-    let sql = `metric_name = $${start} AND minute >= $${start + 1} AND minute < $${start + 2}`;
-    // Service and environment through `scopeSql` (issue #28, D-101), numbered from `start`.
-    const add = (value: unknown): string => {
-      params.push(value);
-      return `$${start + params.length - 1}`;
-    };
-    for (const c of scopeSql(
-      { service: this.q.service, environment: this.q.environment },
-      add,
-    )) {
-      sql += ` AND ${c}`;
-    }
-    if (this.q.instance !== undefined) {
-      params.push(this.q.instance);
-      sql += ` AND instance_id = $${start + params.length - 1}`;
-    }
+    if (instance !== undefined) out.push(`instance_id = ${add(instance)}`);
     if (this.app !== undefined) {
-      sql += ` AND kind = ${add(this.app.kind)} AND unit = ${add(this.app.unit)}`;
+      out.push(`kind = ${add(this.app.kind)}`, `unit = ${add(this.app.unit)}`);
     }
-    for (const [key, value] of this.q.attributes ?? []) {
-      sql += ` AND attributes ->> ${add(key)}::text = ${add(value)}`;
+    for (const [key, value] of attributes) {
+      out.push(`attributes ->> ${add(key)}::text = ${add(value)}`);
     }
-    return { sql, params };
+    return out;
   }
 }
 

@@ -24,3 +24,5 @@ export const ROLLUP_LOCK = 27;
 export const OCCURRENCES_LOCK = 29;
 /** Transaction lock around one step of the statements per minute (`span-rollups.ts`, D-144). */
 export const STATEMENTS_LOCK = 30;
+/** Transaction lock around adding up one hour (`hours.ts`, D-147). */
+export const HOURS_LOCK = 31;

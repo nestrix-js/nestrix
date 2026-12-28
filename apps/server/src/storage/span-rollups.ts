@@ -37,6 +37,9 @@
  * `statement_minutes` (D-144, migration 0030) works like the first four, with a queue, a state row
  * and a lock of its own ({@link TraceRollup}), so it can be filled on a database whose other
  * rollups are complete.
+ *
+ * The hours of the methods and the metrics (D-147, `hours.ts`) are added up here too, one a run, once
+ * an hour is over.
  */
 import type { Pool, PoolClient } from "pg";
 import { occurrenceSql, occurrencesSql } from "../query/error-sql.js";
@@ -49,14 +52,16 @@ import {
   SYSTEM_SQL,
 } from "../query/queries-sql.js";
 import { HISTOGRAM_BUCKETS, HISTOGRAM_UPPER_BOUNDS_MS } from "./histogram.js";
+import { addUpHour, type MinuteTable } from "./hours.js";
 import {
   ADVISORY_CLASS,
+  HOURS_LOCK,
   OCCURRENCES_LOCK,
   ROLLUP_LOCK,
   STATEMENTS_LOCK,
   TRACES_LOCK,
 } from "./locks.js";
-import { DAY_MS, type PartitionManager } from "./partitions.js";
+import { DAY_MS, type PartitionManager, utcDay } from "./partitions.js";
 
 /** What own time is spent on: a `<name>_ms` column each in `kind_minutes` and `trace_minutes`. */
 export const ROLLUP_KINDS = [
@@ -84,6 +89,8 @@ export const MAX_MINUTE_TARGETS = 200;
 export const MAX_MINUTE_STATEMENTS = 500;
 /** The longest attribute value kept in a target. */
 const MAX_VALUE = 256;
+/** An hour is added up this long after it began: most of what comes late has come by then. */
+const HOUR_OVER_MS = 70 * 60_000;
 /** Pages poll every 2 to 15 s: this long after the last read nobody looks at them. */
 const WATCHED_MS = 20_000;
 /** `from_trace` before the first step: no trace is in the rollups. */
@@ -484,6 +491,7 @@ export class SpanRollups {
         await this.addNewErrors();
         return this.addOlderErrors();
       },
+      () => this.addHour(),
     ]) {
       try {
         more = (await run()) || more;
@@ -604,6 +612,22 @@ export class SpanRollups {
   /** {@link addOlder} for `error_occurrences`. */
   private addOlderErrors(): Promise<boolean> {
     return this.step(OCCURRENCES_LOCK, (c) => this.olderErrors(c));
+  }
+
+  /** The newest hour that is over and whose minutes changed. False when there is none. */
+  private async addHour(): Promise<boolean> {
+    const { rows } = await this.pool.query<{ source: MinuteTable; hour: Date }>(
+      "SELECT source, hour FROM hour_queue WHERE hour <= $1 ORDER BY hour DESC LIMIT 1",
+      [new Date(Date.now() - HOUR_OVER_MS)],
+    );
+    const next = rows[0];
+    if (next === undefined) return false;
+    // A previous release beside this one, or after a downgrade, makes days without these tables.
+    await this.partitions.ensureDays([utcDay(next.hour.getTime())]);
+    return this.step(HOURS_LOCK, async (client) => {
+      await addUpHour(client, next.source, next.hour);
+      return true;
+    });
   }
 
   /** One transaction under `lock`; false when another instance has it. */
