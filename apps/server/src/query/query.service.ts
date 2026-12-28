@@ -100,7 +100,7 @@ import {
   withPreviousDependencies,
   withPreviousMap,
 } from "./previous-window.js";
-import { queriesSql } from "./queries-sql.js";
+import { queriesSql, type StatementRow } from "./queries-sql.js";
 import {
   type CallRollupRow,
   callRollups,
@@ -108,6 +108,7 @@ import {
   classRollups,
   releaseRequests,
   routeRollups,
+  statementRollups,
 } from "./rollup-sql.js";
 import {
   bucketsOf,
@@ -1837,31 +1838,25 @@ export class QueryService {
     now: number = Date.now(),
   ): Promise<QueryStatsResponse> {
     const w = windowOf(windowMinutes, now);
-    const { text, values } = queriesSql({
-      from: new Date(w.fromMs),
-      to: new Date(now),
-      scope,
-      sort,
-      limit,
-    });
-    const rows = await this.rows<{
-      stmt: string;
-      sys: string;
-      n: number;
-      total_ns: number;
-      max_ns: number;
-      p95_ns: number;
-      errors: number;
-      traces: number;
-      repeated: number;
-      examples: string[];
-      truncated: boolean;
-      rep_trace: string | null;
-      rep_times: number | null;
-      rep_name: string | null;
-      rep_method: string | null;
-      rep_route: string | null;
-    }>(text, values);
+    let rows: StatementRow[];
+    if ((await this.rollups.freshStatements()) <= w.fromMs) {
+      rows = await statementRollups(this.pool, {
+        fromMs: w.fromMs,
+        toMs: now,
+        scope,
+        sort,
+        limit,
+      });
+    } else {
+      const { text, values } = queriesSql({
+        from: new Date(w.fromMs),
+        to: new Date(now),
+        scope,
+        sort,
+        limit,
+      });
+      rows = await this.rows<StatementRow>(text, values);
+    }
     return {
       windowMinutes,
       fromUnixMs: w.fromMs,

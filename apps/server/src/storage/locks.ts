@@ -22,3 +22,5 @@ export const ERROR_GROUPS_LOCK = 26;
 export const ROLLUP_LOCK = 27;
 /** Transaction lock around one step of the copy of error occurrences (`span-rollups.ts`, D-138). */
 export const OCCURRENCES_LOCK = 29;
+/** Transaction lock around one step of the statements per minute (`span-rollups.ts`, D-144). */
+export const STATEMENTS_LOCK = 30;

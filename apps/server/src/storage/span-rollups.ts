@@ -27,14 +27,27 @@
  * occurrences with what the lists show of them, one narrow row each. A trace with an error that got
  * spans is queued by the same trigger, and its rows are replaced; those stored before are copied
  * once, from the newest to the oldest. A repeated step changes nothing.
+ *
+ * `statement_minutes` (D-144, migration 0030) works like the first four, with a queue, a state row
+ * and a lock of its own ({@link TraceRollup}), so it can be filled on a database whose other
+ * rollups are complete.
  */
 import type { Pool, PoolClient } from "pg";
 import { occurrenceSql, occurrencesSql } from "../query/error-sql.js";
+import {
+  IS_STATEMENT_SQL,
+  REPEAT_THRESHOLD,
+  RUN_PAUSE_MS,
+  STATEMENT_KEY_SQL,
+  STATEMENT_SQL,
+  SYSTEM_SQL,
+} from "../query/queries-sql.js";
 import { HISTOGRAM_BUCKETS, HISTOGRAM_UPPER_BOUNDS_MS } from "./histogram.js";
 import {
   ADVISORY_CLASS,
   OCCURRENCES_LOCK,
   ROLLUP_LOCK,
+  STATEMENTS_LOCK,
   TRACES_LOCK,
 } from "./locks.js";
 import { DAY_MS, type PartitionManager } from "./partitions.js";
@@ -54,6 +67,8 @@ const STEP_TRACES = 5_000;
 const STATEMENT_SPANS = 60_000;
 /** Targets per minute, service and environment; the calls to others are counted under `{}`. */
 export const MAX_MINUTE_TARGETS = 200;
+/** Statements per minute, service and environment; the calls of others are counted under key 0. */
+export const MAX_MINUTE_STATEMENTS = 500;
 /** The longest attribute value kept in a target. */
 const MAX_VALUE = 256;
 /** `from_trace` before the first step: no trace is in the rollups. */
@@ -240,6 +255,111 @@ SELECT minute, hashtextextended(jsonb_build_array(service_name, environment, met
  GROUP BY 1, 2, 3, 4, 5, 6, 7 ORDER BY 1, 2
 ON CONFLICT (minute, key) DO UPDATE SET ${added("t", [...OUTCOMES, ...KIND_COLUMNS])}`;
 
+/**
+ * The same as {@link ROLL_UP}, with the same parameters, for `statement_minutes`: what a trace
+ * called of one statement is counted whole, in the minute of its first call. A run is what
+ * `queriesSql` calls one: calls with no pause of a second between them.
+ */
+const ROLL_UP_STATEMENTS = `
+WITH span AS MATERIALIZED (
+  SELECT i.position, x.* FROM unnest($1::text[], $2::timestamptz[]) WITH ORDINALITY AS i (trace_id, created, position)
+   CROSS JOIN LATERAL (
+     SELECT s.span_id, s.start_time, s.service_name, s.environment, ${STATEMENT_KEY_SQL} AS key,
+            s.status_code = 'error' AS failed, s.duration_ns, s.duration_ns::float8 / 1e6 AS ms,
+            coalesce(s.ingest_seq, 0) <= $3::bigint AS old
+       FROM spans s
+      WHERE s.trace_id = i.trace_id AND s.start_time >= i.created - interval '1 day'
+        AND coalesce(s.ingest_seq, 0) <= $4::bigint AND ${IS_STATEMENT_SQL}
+     OFFSET 0) x
+), state AS (
+  SELECT 1 AS sign, span.* FROM span
+  UNION ALL
+  SELECT -1, span.* FROM span WHERE old
+), started AS (
+  SELECT state.*, date_trunc('minute', min(start_time) OVER same) AS minute, min(start_time) OVER same AS first_at,
+         max(start_time + duration_ns / 1000.0 * interval '1 microsecond') OVER (same
+           ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS prev_end
+    FROM state
+  WINDOW same AS (PARTITION BY sign, position, service_name, environment, key ORDER BY start_time)
+), p AS MATERIALIZED (
+  SELECT started.*, count(*) FILTER (WHERE start_time >= prev_end + interval '${RUN_PAUSE_MS} milliseconds') OVER (
+           PARTITION BY sign, position, service_name, environment, key ORDER BY start_time ROWS UNBOUNDED PRECEDING) AS run
+    FROM started
+), call AS (
+  SELECT minute, service_name, environment, key, sum(sign) AS calls,
+         coalesce(sum(sign) FILTER (WHERE failed), 0) AS errors, sum(sign * ms) AS total_ms,
+         max(ARRAY[ms, position]) AS slowest,
+         ${buckets((i) => `coalesce(sum(sign) FILTER (WHERE ${inBucket(i)}), 0) AS h${i}`)}
+    FROM p WHERE minute >= $5::timestamptz GROUP BY 1, 2, 3, 4
+), trace AS (
+  SELECT minute, service_name, environment, key, sum(sign) AS traces,
+         coalesce(sum(sign) FILTER (WHERE times >= ${REPEAT_THRESHOLD}), 0) AS repeated,
+         max(ARRAY[times, extract(epoch FROM first_at)::float8, position]) FILTER (WHERE times >= ${REPEAT_THRESHOLD}) AS most
+    FROM (SELECT sign, position, minute, first_at, service_name, environment, key, max(n) AS times
+            FROM (SELECT sign, position, minute, first_at, service_name, environment, key, run, count(*) AS n
+                    FROM p GROUP BY 1, 2, 3, 4, 5, 6, 7, 8) runs
+           GROUP BY 1, 2, 3, 4, 5, 6, 7) t
+   WHERE minute >= $5::timestamptz GROUP BY 1, 2, 3, 4
+), known AS (
+  -- As the targets of ROLL_UP: a row is never deleted, so a statement stays in its row.
+  SELECT call.*, trace.traces, trace.repeated, trace.most,
+         EXISTS (SELECT 1 FROM statement_minutes m WHERE m.minute = call.minute AND m.service_name = call.service_name
+                    AND m.environment IS NOT DISTINCT FROM call.environment AND m.key = call.key) AS stored,
+         (SELECT count(*) FROM statement_minutes m WHERE m.minute = call.minute
+             AND m.service_name = call.service_name AND m.environment IS NOT DISTINCT FROM call.environment) AS row_count
+    FROM call JOIN trace ON trace.minute = call.minute AND trace.service_name = call.service_name
+     AND trace.environment IS NOT DISTINCT FROM call.environment AND trace.key = call.key
+), placed AS MATERIALIZED (
+  SELECT known.*, CASE WHEN stored OR row_count + row_number() OVER (
+           PARTITION BY minute, service_name, environment, stored ORDER BY calls DESC, key) <= ${MAX_MINUTE_STATEMENTS}
+         THEN key ELSE 0 END AS place
+    FROM known
+), texts AS (
+  INSERT INTO statement_texts (day, key, system, statement)
+  SELECT n.day, n.key, ${SYSTEM_SQL}, ${STATEMENT_SQL}
+    FROM (SELECT DISTINCT ON (day, key) day, key, position, span_id, start_time
+            FROM (SELECT date_trunc('day', minute, 'UTC') AS day, key, position, span_id, start_time FROM p
+                   WHERE minute >= $5::timestamptz AND key IN (SELECT place FROM placed)) c
+           WHERE NOT EXISTS (SELECT 1 FROM statement_texts t WHERE t.day = c.day AND t.key = c.key)
+           ORDER BY day, key) n
+   CROSS JOIN LATERAL (SELECT attributes FROM spans s WHERE s.trace_id = ($1::text[])[n.position]
+                          AND s.span_id = n.span_id AND s.start_time = n.start_time OFFSET 0) s
+  ON CONFLICT DO NOTHING
+)
+INSERT INTO statement_minutes AS m (minute, service_name, environment, key, calls, errors, total_ms, max_ms, example,
+       traces, repeated, repeated_times, repeated_in, hist)
+SELECT minute, service_name, environment, place, sum(calls), sum(errors), sum(total_ms),
+       (max(slowest))[1], ($1::text[])[(max(slowest))[2]], sum(traces), sum(repeated),
+       coalesce((max(most))[1], 0), ($1::text[])[(max(most))[3]], ARRAY[${buckets((i) => `sum(h${i})::int`)}]
+  FROM placed GROUP BY 1, 2, 3, 4 ORDER BY 1, 2, 3, 4
+ON CONFLICT (minute, service_name, environment, key) DO UPDATE SET
+  ${added("m", ["calls", "errors", "total_ms", "traces", "repeated"])},
+  max_ms = greatest(m.max_ms, EXCLUDED.max_ms),
+  example = CASE WHEN EXCLUDED.max_ms > m.max_ms THEN EXCLUDED.example ELSE m.example END,
+  repeated_times = greatest(m.repeated_times, EXCLUDED.repeated_times),
+  repeated_in = CASE WHEN EXCLUDED.repeated_times >= m.repeated_times THEN EXCLUDED.repeated_in ELSE m.repeated_in END,
+  hist = nestrix_hist_add(m.hist, EXCLUDED.hist)`;
+
+/** A rollup whose unit is a trace: what it added is taken away when it gets spans (`sql`). */
+interface TraceRollup {
+  lock: number;
+  state: string;
+  queue: string;
+  sql: string;
+}
+const MINUTES: TraceRollup = {
+  lock: ROLLUP_LOCK,
+  state: "rollup_state",
+  queue: "rollup_queue",
+  sql: ROLL_UP,
+};
+const STATEMENTS: TraceRollup = {
+  lock: STATEMENTS_LOCK,
+  state: "statement_state",
+  queue: "statement_queue",
+  sql: ROLL_UP_STATEMENTS,
+};
+
 /** A column of `error_occurrences`, and what it is in a row of `occurrencesSql`. */
 const OCCURRENCE_COLUMNS: Record<string, string> = {
   start_time: "start_text::timestamptz",
@@ -291,7 +411,7 @@ export interface SpanRollupsOptions {
 export class SpanRollups {
   private timer: NodeJS.Timeout | undefined;
   private stopped = false;
-  private draining: Promise<void> | undefined;
+  private readonly draining = new Map<TraceRollup, Promise<void>>();
   private drainingErrors: Promise<void> | undefined;
 
   constructor(
@@ -305,10 +425,10 @@ export class SpanRollups {
     const startedAt = Date.now();
     let more = false;
     for (const run of [
-      async () => {
-        await this.addNew();
-        return this.addOlder();
-      },
+      ...[MINUTES, STATEMENTS].map((rollup) => async () => {
+        await this.addNew(rollup);
+        return this.addOlder(rollup);
+      }),
       async () => {
         await this.addNewErrors();
         return this.addOlderErrors();
@@ -334,7 +454,7 @@ export class SpanRollups {
   async stop(): Promise<void> {
     this.stopped = true;
     clearTimeout(this.timer);
-    await this.draining?.catch(() => undefined);
+    await Promise.allSettled(this.draining.values());
     await this.drainingErrors?.catch(() => undefined);
   }
 
@@ -342,10 +462,19 @@ export class SpanRollups {
    * Adds the spans stored until now, waiting for that at most `maxWaitMs`. Returns the time (Unix
    * ms) from which the rollups are complete: 0, except while older traces are still added.
    */
-  async fresh(): Promise<number> {
-    await this.soon(this.addNew());
+  fresh(): Promise<number> {
+    return this.freshRollup(MINUTES);
+  }
+
+  /** The same for `statement_minutes`. */
+  freshStatements(): Promise<number> {
+    return this.freshRollup(STATEMENTS);
+  }
+
+  private async freshRollup(rollup: TraceRollup): Promise<number> {
+    await this.soon(this.addNew(rollup));
     const { rows } = await this.pool.query<State>(
-      "SELECT from_trace::text AS from_trace, covered_from FROM rollup_state",
+      `SELECT from_trace::text AS from_trace, covered_from FROM ${rollup.state}`,
     );
     const state = rows[0];
     if (state?.from_trace === "0") return 0;
@@ -377,26 +506,30 @@ export class SpanRollups {
   }
 
   /** Steps over the queue until it is empty. Callers at the same time share one run. */
-  private addNew(): Promise<void> {
-    this.draining ??= (async () => {
-      try {
-        while (
-          !this.stopped &&
-          (await this.step(ROLLUP_LOCK, async (c) =>
-            this.newSpans(c, await this.state(c)),
-          ))
-        );
-      } finally {
-        this.draining = undefined;
-      }
-    })();
-    return this.draining;
+  private addNew(rollup: TraceRollup): Promise<void> {
+    let draining = this.draining.get(rollup);
+    if (draining === undefined) {
+      draining = (async () => {
+        try {
+          while (
+            !this.stopped &&
+            (await this.step(rollup.lock, async (c) =>
+              this.newSpans(c, rollup, await this.state(c, rollup)),
+            ))
+          );
+        } finally {
+          this.draining.delete(rollup);
+        }
+      })();
+      this.draining.set(rollup, draining);
+    }
+    return draining;
   }
 
-  /** One step over the traces stored before the rollups were. False when there are none left. */
-  private addOlder(): Promise<boolean> {
-    return this.step(ROLLUP_LOCK, async (c) =>
-      this.olderTraces(c, await this.state(c)),
+  /** One step over the traces stored before the rollup was. False when there are none left. */
+  private addOlder(rollup: TraceRollup): Promise<boolean> {
+    return this.step(rollup.lock, async (c) =>
+      this.olderTraces(c, rollup, await this.state(c, rollup)),
     );
   }
 
@@ -448,10 +581,10 @@ export class SpanRollups {
     }
   }
 
-  private async state(client: PoolClient): Promise<State> {
+  private async state(client: PoolClient, rollup: TraceRollup): Promise<State> {
     const read = () =>
       client.query<State>(
-        "SELECT seq::text AS seq, from_trace::text AS from_trace, covered_from FROM rollup_state",
+        `SELECT seq::text AS seq, from_trace::text AS from_trace, covered_from FROM ${rollup.state}`,
       );
     const { rows } = await read();
     if (rows[0] !== undefined) return rows[0];
@@ -462,17 +595,21 @@ export class SpanRollups {
       TRACES_LOCK,
     ]);
     await client.query(
-      `INSERT INTO rollup_state (id, seq, from_trace)
+      `INSERT INTO ${rollup.state} (id, seq, from_trace)
        SELECT 1, CASE WHEN is_called THEN last_value ELSE 0 END,
               CASE WHEN EXISTS (SELECT 1 FROM traces) THEN ${NONE} ELSE 0 END FROM spans_ingest_seq`,
     );
     return (await read()).rows[0] as State;
   }
 
-  private async newSpans(client: PoolClient, state: State): Promise<boolean> {
+  private async newSpans(
+    client: PoolClient,
+    rollup: TraceRollup,
+    state: State,
+  ): Promise<boolean> {
     const { rows } = await client.query<{ seq: string | null; full: boolean }>(
       `SELECT max(seq)::text AS seq, count(*) = ${STEP_TRACES} AS full
-         FROM (SELECT seq FROM rollup_queue WHERE seq > $1::bigint ORDER BY seq LIMIT ${STEP_TRACES}) q`,
+         FROM (SELECT seq FROM ${rollup.queue} WHERE seq > $1::bigint ORDER BY seq LIMIT ${STEP_TRACES}) q`,
       [state.seq],
     );
     const upTo = rows[0]?.seq ?? null;
@@ -480,21 +617,22 @@ export class SpanRollups {
     const { rows: traces } = await client.query<Trace>(
       `SELECT trace_id, min(partition_time)::text AS created, max(span_count) AS span_count
          FROM traces
-        WHERE trace_id IN (SELECT trace_id FROM rollup_queue WHERE seq > $1::bigint AND seq <= $2::bigint)
+        WHERE trace_id IN (SELECT trace_id FROM ${rollup.queue} WHERE seq > $1::bigint AND seq <= $2::bigint)
           AND seq >= $3::bigint
         GROUP BY trace_id`,
       [state.seq, upTo, state.from_trace],
     );
-    await this.rollUp(client, traces, state.seq, upTo);
-    await client.query("DELETE FROM rollup_queue WHERE seq <= $1::bigint", [
+    await this.rollUp(client, rollup.sql, traces, state.seq, upTo);
+    await client.query(`DELETE FROM ${rollup.queue} WHERE seq <= $1::bigint`, [
       upTo,
     ]);
-    await client.query("UPDATE rollup_state SET seq = $1", [upTo]);
+    await client.query(`UPDATE ${rollup.state} SET seq = $1`, [upTo]);
     return rows[0]?.full === true;
   }
 
   private async olderTraces(
     client: PoolClient,
+    rollup: TraceRollup,
     state: State,
   ): Promise<boolean> {
     if (state.from_trace === "0") return false;
@@ -504,10 +642,10 @@ export class SpanRollups {
       [state.from_trace],
     );
     // No trace has spans up to -1: all of them are added.
-    await this.rollUp(client, traces, "-1", state.seq);
+    await this.rollUp(client, rollup.sql, traces, "-1", state.seq);
     const last = traces.length === STEP_TRACES ? traces.at(-1) : undefined;
     await client.query(
-      "UPDATE rollup_state SET from_trace = $1, covered_from = $2",
+      `UPDATE ${rollup.state} SET from_trace = $1, covered_from = $2`,
       [last?.trace_seq ?? "0", last?.created ?? null],
     );
     return last !== undefined;
@@ -568,6 +706,7 @@ export class SpanRollups {
 
   private async rollUp(
     client: PoolClient,
+    sql: string,
     traces: readonly Trace[],
     before: string,
     upTo: string,
@@ -582,7 +721,7 @@ export class SpanRollups {
     let part: Trace[] = [];
     let spans = 0;
     const run = () =>
-      client.query(ROLL_UP, [
+      client.query(sql, [
         part.map((t) => t.trace_id),
         part.map((t) => t.created),
         before,
