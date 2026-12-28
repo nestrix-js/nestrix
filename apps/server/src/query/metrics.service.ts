@@ -249,13 +249,19 @@ export class MetricsService {
     params: unknown[],
     svc: string,
   ): Promise<{ metrics: MetricDefinition[]; truncated: boolean }> {
-    const r = await this.pool.query<{
+    const client = await this.pool.connect();
+    let r: pg.QueryResult<{
       metric_name: string;
       kind: CatalogKind;
       unit: string;
       keys: string[];
-    }>(
-      `WITH s AS (
+    }>;
+    try {
+      // PostgreSQL expects far more series than there are, and with less memory it sorts every row
+      // of a day on disk.
+      await client.query("BEGIN; SET LOCAL work_mem = '16MB'");
+      r = await client.query(
+        `WITH s AS (
          -- One series has one set of attributes: its key is made of them.
          SELECT metric_name, kind, unit, any_value(attributes) AS attributes, max(time_ns) AS time_ns
            FROM metric_minutes
@@ -269,8 +275,12 @@ export class MetricsService {
                        '{}') AS keys
          FROM m ORDER BY m.t DESC, m.metric_name, m.kind, m.unit
         LIMIT ${MAX_APP_METRICS_LISTED + 1}`,
-      params,
-    );
+        params,
+      );
+    } finally {
+      await client.query("ROLLBACK").catch(() => {});
+      client.release();
+    }
     const seen = new Set<string>();
     const metrics: MetricDefinition[] = [];
     for (const row of r.rows.slice(0, MAX_APP_METRICS_LISTED)) {

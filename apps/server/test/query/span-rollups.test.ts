@@ -25,6 +25,7 @@ import type { Scope } from "../../src/query/scope.js";
 import { runMigrations } from "../../src/storage/migrate.js";
 import { PartitionManager } from "../../src/storage/partitions.js";
 import {
+  GROWN_SPANS,
   MAX_MINUTE_STATEMENTS,
   MAX_MINUTE_TARGETS,
   SpanRollups,
@@ -381,6 +382,78 @@ describe.skipIf(noDatabase)(`span rollups ${skipReason}`, () => {
     await fill(rollups());
     expect(await compare(false)).toEqual([]);
     await compareErrors();
+    await compareStatements();
+  });
+
+  it("takes the spans of a large trace that keeps growing in turn, not before a page", async () => {
+    // A lock renewed by a timer that a job started 20 minutes ago: each renewal is in its trace.
+    const traceId = hex(16);
+    const start = NOW - 20 * MIN;
+    const job = span({ traceId, startMs: start, durationMs: 900 });
+    const renewal = (i: number) => {
+      const renew = span({
+        traceId,
+        parentSpanId: job.spanId,
+        startMs: start + i * 1_500,
+        durationMs: 2,
+        attributes: { "nestrix.class": "Locks", "nestrix.method": "renew" },
+      });
+      const update = span({
+        traceId,
+        parentSpanId: renew.spanId,
+        startMs: start + i * 1_500,
+        durationMs: 1,
+        kind: "client",
+        attributes: {
+          "db.system.name": "postgresql",
+          "db.query.text": "SELECT 2",
+        },
+      });
+      return [renew, update];
+    };
+    const calls = async () => {
+      const { rows } = await db.pool.query(
+        `SELECT (SELECT sum(calls)::int FROM class_own_minutes WHERE class_name = 'Locks') AS renewals,
+                (SELECT count(*)::int FROM rollup_queue) AS waiting, (SELECT count(*)::int FROM statement_queue) AS statements`,
+      );
+      return rows[0];
+    };
+    const page = async () => {
+      await rollups().fresh();
+      await rollups().freshStatements();
+    };
+    const run = async () => {
+      const r = rollups();
+      await r.start();
+      await r.stop();
+    };
+    let n = 0;
+    const renew = (times: number) => {
+      const spans = Array.from({ length: times }, () => renewal(++n)).flat();
+      return sink.write(batch("jobs", spans));
+    };
+    await sink.write(batch("jobs", [job]));
+    await page();
+    await renew(GROWN_SPANS / 2 + 1);
+    for (let i = 0; i < 5; i++) {
+      await page();
+      expect(await calls()).toMatchObject({ waiting: 1, statements: 1 });
+      const before = n;
+      await renew(i === 3 ? 3 : 1);
+      await page();
+      // It waits in one row, however often it grew.
+      expect(await calls()).toMatchObject({ waiting: 1, statements: 1 });
+      if (i === 2) continue;
+      await run();
+      expect(await calls()).toEqual({ renewals: n, waiting: 0, statements: 0 });
+      expect(n).toBeGreaterThan(before);
+      expect(await compare(false)).toEqual([]);
+      await compareStatements();
+      await renew(1);
+    }
+    await page();
+    await run();
+    expect(await compare(false)).toEqual([]);
     await compareStatements();
   });
 

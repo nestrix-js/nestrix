@@ -15,8 +15,13 @@ import { KpiStrip, StatTile } from "@/components/kit/stat-tile";
 import { EmptyState, ErrorState } from "@/components/kit/states";
 import { Badge } from "@/components/ui/badge";
 import { Select } from "@/components/ui/select";
-import { getRouteCompare, getRouteExplain, getRoutes } from "@/lib/api";
+import { getRouteExplain } from "@/lib/api";
 import { pollInterval, usePaused } from "@/lib/live";
+import {
+  DEFAULT_WINDOW,
+  routeCompareQuery,
+  routesQuery,
+} from "@/lib/page-queries";
 import { routeWindowParser, stringParser } from "@/lib/params";
 import { useService } from "@/lib/service";
 import { useNow } from "@/lib/use-now";
@@ -40,8 +45,6 @@ import {
 } from "@/views/route/route-detail-parts";
 import { RouteHistogram } from "@/views/routes/route-histogram";
 import { describeRoute, routeKey } from "@/views/routes/route-stats";
-
-const DEFAULT_WINDOW = 15;
 
 // The route and the comparison are in the URL: a link or a reload keeps them.
 const parsers = {
@@ -131,16 +134,14 @@ export function RouteDetailPage() {
 
   // The same keys and functions as the Overview and the Routes page: usually the cached answer.
   const stats = useQuery({
-    queryKey: ["routes", "stats", windowMinutes, service],
-    queryFn: () => getRoutes({ windowMinutes, service }),
+    ...routesQuery({ windowMinutes, service }),
     enabled: route !== null && data?.mode !== "release",
     refetchInterval: pollInterval(paused),
     refetchIntervalInBackground: false,
     placeholderData: keepPreviousData,
   });
   const compare = useQuery({
-    queryKey: ["routes", "compare", "window", windowMinutes, service],
-    queryFn: () => getRouteCompare({ windowMinutes, previous: 1, service }),
+    ...routeCompareQuery({ windowMinutes, service }),
     enabled: route !== null && data?.mode !== "release",
     refetchInterval: pollInterval(paused),
     refetchIntervalInBackground: false,

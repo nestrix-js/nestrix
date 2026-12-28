@@ -27,10 +27,15 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { getMeta, getRouteCompare, getRoutes } from "@/lib/api";
+import { getMeta } from "@/lib/api";
 import { useEnvironment } from "@/lib/environment";
 import { formatDuration } from "@/lib/format";
 import { pollInterval, usePaused } from "@/lib/live";
+import {
+  DEFAULT_WINDOW,
+  routeCompareQuery,
+  routesQuery,
+} from "@/lib/page-queries";
 import { routeWindowParser, stringParser } from "@/lib/params";
 import { useService } from "@/lib/service";
 import { cn, SELECTED_ROW } from "@/lib/utils";
@@ -59,7 +64,6 @@ import {
   statisticsNote,
 } from "@/views/routes/route-stats";
 
-const DEFAULT_WINDOW = 15;
 const VIEWS = [
   ["routes", "Routes"],
   ["compare", "Compare"],
@@ -246,8 +250,7 @@ export function RoutesPage() {
   const [service] = useService();
   const [environment] = useEnvironment();
   const stats = useQuery({
-    queryKey: ["routes", "stats", windowMinutes, service],
-    queryFn: () => getRoutes({ windowMinutes, service }),
+    ...routesQuery({ windowMinutes, service }),
     refetchInterval: pollInterval(paused),
     refetchIntervalInBackground: false,
     // Switching the window keeps the old table on screen until the new one arrives.
@@ -255,8 +258,7 @@ export function RoutesPage() {
   });
   // Same key and function as the Compare tab's, so opening it reuses this answer.
   const compare = useQuery({
-    queryKey: ["routes", "compare", "window", windowMinutes, service],
-    queryFn: () => getRouteCompare({ windowMinutes, previous: 1, service }),
+    ...routeCompareQuery({ windowMinutes, service }),
     refetchInterval: pollInterval(paused),
     refetchIntervalInBackground: false,
     placeholderData: keepPreviousData,

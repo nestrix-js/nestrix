@@ -3,7 +3,8 @@
  * Pure functions. `packages/nestjs/src/store/error-groups.ts` is the embedded copy
  * (the server cannot import this package's internals); keep the two in step, both have the same
  * unit tests. One server-only difference: `ErrorOccurrence.startUnixMs` (the time the server's SQL
- * bounds by) places an occurrence in the window, and the window ends exactly at `now`.
+ * bounds by) places an occurrence in the window, and the window ends exactly at `now`; one item can
+ * stand for several occurrences (`count`); the patterns of the last messages are remembered.
  */
 import type {
   ErrorGroup,
@@ -33,6 +34,8 @@ export interface ErrorOccurrence {
    * stays the shown time), so the grouping agrees with the rows the bounds selected (D-107).
    */
   readonly startUnixMs?: number | undefined;
+  /** Server only: how many occurrences this one stands for (default 1). */
+  readonly count?: number | undefined;
   /** Server only: `start_time` exactly (text, microseconds), the keyset the sync continues from. */
   readonly startTime?: string | undefined;
 }
@@ -62,6 +65,21 @@ const NUMBER = /(?<![\p{L}_\d])\d+(?:\.\d+)?/gu;
  * found" both become "user <n> not found".
  */
 export function normaliseMessage(message: string): string {
+  let pattern = patterns.get(message);
+  if (pattern === undefined) {
+    pattern = patternOf(message);
+    if (patterns.size >= MAX_PATTERNS) patterns.clear();
+    if (message.length <= MAX_REMEMBERED) patterns.set(message, pattern);
+  }
+  return pattern;
+}
+
+/** Thousands of occurrences have a few messages, and the pages ask again every few seconds. */
+const patterns = new Map<string, string>();
+const MAX_PATTERNS = 2_000;
+const MAX_REMEMBERED = 1_000;
+
+function patternOf(message: string): string {
   const out = message
     .replace(QUOTED, "<str>")
     .replace(EMAIL, "<email>")
@@ -258,15 +276,16 @@ export function groupErrors(
       acc.firstRelease = o.release;
     }
     if (stateMs > acc.lastStateMs) acc.lastStateMs = stateMs;
+    const n = o.count ?? 1;
     if (o.release !== undefined)
-      acc.releases.set(o.release, (acc.releases.get(o.release) ?? 0) + 1);
+      acc.releases.set(o.release, (acc.releases.get(o.release) ?? 0) + n);
     const g = acc.group;
-    g.count++;
+    g.count += n;
     const index = Math.min(
       buckets - 1,
       Math.floor((at - fromUnixMs) / bucketMs),
     );
-    g.series[index] = (g.series[index] ?? 0) + 1;
+    g.series[index] = (g.series[index] ?? 0) + n;
     if (o.timeUnixMs < g.firstSeenUnixMs) g.firstSeenUnixMs = o.timeUnixMs;
     if (o.timeUnixMs >= g.lastSeenUnixMs) {
       g.lastSeenUnixMs = o.timeUnixMs;

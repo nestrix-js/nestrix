@@ -118,6 +118,31 @@ export function occurrencesSql(
         ORDER BY ${order}`;
 }
 
+/**
+ * The occurrences of {@link storedOccurrencesSql} counted: a row per exception, route, place and
+ * release (and per `bucketMs`, when given) with the first and the last. The texts are those of
+ * `occurrenceOf` (query.service.ts), so grouping these rows gives what grouping each occurrence does.
+ */
+export function countedOccurrencesSql(
+  rest: string,
+  order: string,
+  limit: number,
+  bucketMs: number | undefined,
+): string {
+  const text = (key: string) =>
+    `CASE WHEN jsonb_typeof(a -> '${key}') = 'string' THEN a ->> '${key}' ELSE status_message END`;
+  return `SELECT ${text("exception.type")} AS error_type, ${text("exception.message")} AS message,
+              CASE WHEN num_nonnulls(root_route, root_method, root_status) > 0 THEN root_route ELSE http_route END AS route,
+              service_name, environment, root_release, count(*)::int AS n,
+              min(start_ns)::text AS first_start, max(start_ns)::text AS last_start,
+              min(time_ns)::text AS first_time, max(time_ns)::text AS last_time
+         FROM (SELECT s.*, e -> 'attributes' AS a, coalesce((e ->> 'timeUnixNano')::bigint, end_ns) AS time_ns
+                 FROM (SELECT s.*, jsonb_path_query_first(s.events, '${PRIMARY_PATH}') AS e
+                         FROM error_occurrences s ${rest} ORDER BY ${order} LIMIT ${limit}) s
+               OFFSET 0) s
+        GROUP BY 1, 2, 3, 4, 5, 6${bucketMs === undefined ? "" : `, start_ns / ${bucketMs * 1e6}`}`;
+}
+
 /** {@link occurrencesSql} from `error_occurrences` (alias `s`; D-138), which has all of it. */
 export function storedOccurrencesSql(
   rest: string,

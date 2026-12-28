@@ -58,6 +58,7 @@ type Endpoint =
   | "classes"
   | "map"
   | "dependencies"
+  | "queries"
   | "overview"
   | "traces/timeline";
 

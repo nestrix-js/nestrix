@@ -25,9 +25,10 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { getClasses, getMeta } from "@/lib/api";
+import { getMeta } from "@/lib/api";
 import { formatDuration, STANDALONE_STATISTICS_NOTE } from "@/lib/format";
 import { pollInterval, usePaused } from "@/lib/live";
+import { classesQuery, DEFAULT_WINDOW } from "@/lib/page-queries";
 import { routeWindowParser, stringParser } from "@/lib/params";
 import { useService } from "@/lib/service";
 import { cn } from "@/lib/utils";
@@ -51,7 +52,6 @@ import {
   sortMethods,
 } from "@/views/classes/class-stats";
 
-const DEFAULT_WINDOW = 15;
 const STATS = "counted before sampling";
 const OWN_SOURCE = "estimated from sampled traces";
 
@@ -131,8 +131,7 @@ export function ClassesPage() {
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
 
   const stats = useQuery({
-    queryKey: ["classes", windowMinutes, service],
-    queryFn: () => getClasses({ windowMinutes, service }),
+    ...classesQuery({ windowMinutes, service }),
     refetchInterval: pollInterval(paused),
     refetchIntervalInBackground: false,
     placeholderData: keepPreviousData,

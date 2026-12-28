@@ -14,6 +14,8 @@ const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
       retry: false,
+      // A page opened again within this time shows its last answer while it asks for the new one.
+      gcTime: 30 * 60_000,
       queryKeyHashFn: (key) =>
         environmentQueryHash(key, getActiveEnvironment()),
     },

@@ -23,6 +23,12 @@
  * A step runs every few seconds, and before a page is read ({@link SpanRollups.fresh}), so a page
  * shows what was just stored.
  *
+ * A large trace that still grows long after it began (a timer started in a job adds to that job's
+ * trace for as long as the app runs) would be read whole every few seconds. Its spans wait in the
+ * queue instead, in a row at or below `rollup_state.seq`: the trace's spans up to the row's `seq` are
+ * in, the later ones are not. Each run of the timer takes those that waited longest, a bounded number
+ * of spans: they are up to a few minutes late, and no page waits for them (D-145).
+ *
  * `error_occurrences` (D-138, migration 0029) is kept here too, in steps of its own: the error
  * occurrences with what the lists show of them, one narrow row each. A trace with an error that got
  * spans is queued by the same trigger, and its rows are replaced; those stored before are copied
@@ -65,12 +71,21 @@ export const ROLLUP_KINDS = [
 /** Traces in one step, and about the most spans in one statement (a larger trace goes alone). */
 const STEP_TRACES = 5_000;
 const STATEMENT_SPANS = 60_000;
+/** Traces, or errors, stored before an upgrade in one step: short, so pages get their turn. */
+const OLDER_TRACES = 1_000;
+/** A trace with more spans than this, this long after it began, waits its turn ({@link SpanRollups.growing}). */
+export const GROWN_SPANS = 500;
+const GROWN_AGE_MS = 10 * 60_000;
+/** About the most spans of such traces in one run (a larger trace goes alone). */
+const GROWN_RUN_SPANS = 5_000;
 /** Targets per minute, service and environment; the calls to others are counted under `{}`. */
 export const MAX_MINUTE_TARGETS = 200;
 /** Statements per minute, service and environment; the calls of others are counted under key 0. */
 export const MAX_MINUTE_STATEMENTS = 500;
 /** The longest attribute value kept in a target. */
 const MAX_VALUE = 256;
+/** Pages poll every 2 to 15 s: this long after the last read nobody looks at them. */
+const WATCHED_MS = 20_000;
 /** `from_trace` before the first step: no trace is in the rollups. */
 const NONE = "9223372036854775807";
 
@@ -145,38 +160,54 @@ const CALL_KEY = (row: string) =>
 const OUTCOMES = ["traces", "server_errors", "client_errors", "redirects"];
 
 /**
- * Replaces what the traces `$1` (created at `$2`) added from their spans up to `ingest_seq` `$3` by
- * what they add from those up to `$4`. `$5`: the start of the oldest day kept.
+ * Replaces what the traces `$1` (created at `$2`) added from their spans up to `ingest_seq` `$3` (one
+ * per trace) by what they add from those up to `$4`. `$5`: the start of the oldest day kept.
  *
  * `state` has the spans of both, the first with sign -1 (only of a trace that had spans). A trace's
  * spans are looked for from a day before it was created, a bound that never changes, so what is
  * taken away is what was added.
+ *
+ * Only what new spans can change goes through it: they, their parents and children, and the calls
+ * between services. The others would be taken away and added again unchanged, and a timer started in
+ * a job adds to that job's trace for as long as the app runs (D-145).
  */
 const ROLL_UP = `
 WITH span AS MATERIALIZED (
-  SELECT i.position, x.* FROM unnest($1::text[], $2::timestamptz[]) WITH ORDINALITY AS i (trace_id, created, position)
+  SELECT i.position, x.* FROM unnest($1::text[], $2::timestamptz[], $3::bigint[]) WITH ORDINALITY AS i (trace_id, created, before, position)
    CROSS JOIN LATERAL (
-     SELECT s.trace_id, s.span_id, s.parent_span_id, s.start_ns, date_trunc('minute', s.start_time) AS minute,
+     SELECT s.trace_id, s.span_id, s.parent_span_id, s.start_time, s.start_ns, date_trunc('minute', s.start_time) AS minute,
             s.service_name, s.environment, s.kind, s.is_error, s.duration_ns::float8 / 1e6 AS ms,
             s.class_name, s.method_name, s.http_method, s.http_route, s.http_status, s.resource_id,
-            coalesce(s.ingest_seq, 0) <= $3::bigint AS old,
+            coalesce(s.ingest_seq, 0) <= i.before AS old,
             ${KIND} AS spent_on,
-            CASE WHEN s.kind IN ('client', 'producer') THEN ${TARGET} END AS target
+            -- Half of the time of reading a span: of the old ones only for those in \`touched\`.
+            CASE WHEN s.kind IN ('client', 'producer') AND coalesce(s.ingest_seq, 0) > i.before THEN ${TARGET} END AS target
        FROM spans s
       WHERE s.trace_id = i.trace_id AND s.start_time >= i.created - interval '1 day'
         AND coalesce(s.ingest_seq, 0) <= $4::bigint
      OFFSET 0) x
+), same_root AS (
+  SELECT trace_id FROM span GROUP BY trace_id HAVING bool_and(old) FILTER (WHERE parent_span_id IS NULL)
+), touched AS MATERIALIZED (
+  SELECT span.*, CASE WHEN kind IN ('client', 'producer') THEN coalesce(target, (
+           SELECT ${TARGET} FROM spans s
+            WHERE s.trace_id = span.trace_id AND s.span_id = span.span_id AND s.start_time = span.start_time)) END AS called
+    FROM span
+   WHERE NOT old OR parent_span_id IS NULL OR kind IN ('server', 'consumer')
+      OR trace_id NOT IN (SELECT trace_id FROM same_root)
+      OR (trace_id, span_id) IN (SELECT trace_id, parent_span_id FROM span WHERE NOT old AND parent_span_id IS NOT NULL)
+      OR (trace_id, parent_span_id) IN (SELECT trace_id, span_id FROM span WHERE NOT old)
 ), state AS (
-  SELECT 1 AS sign, span.* FROM span
+  SELECT 1 AS sign, touched.* FROM touched
   UNION ALL
-  SELECT -1, span.* FROM span WHERE old
+  SELECT -1, touched.* FROM touched WHERE old
 ), own AS (
   SELECT p.sign, p.trace_id, p.minute, p.service_name, p.environment, p.class_name, p.method_name, p.spent_on,
-         p.sign * greatest(0, p.ms - coalesce(c.ms, 0)) AS ms
+         p.sign * greatest(0, p.ms - coalesce(CASE p.sign WHEN 1 THEN c.ms ELSE c.old_ms END, 0)) AS ms
     FROM state p
-    LEFT JOIN (SELECT sign, trace_id, parent_span_id, sum(ms) AS ms FROM state
-                WHERE parent_span_id IS NOT NULL GROUP BY 1, 2, 3) c
-      ON c.sign = p.sign AND c.trace_id = p.trace_id AND c.parent_span_id = p.span_id
+    LEFT JOIN (SELECT trace_id, parent_span_id, sum(ms) AS ms, sum(ms) FILTER (WHERE old) AS old_ms FROM span
+                WHERE (trace_id, parent_span_id) IN (SELECT trace_id, span_id FROM touched) GROUP BY 1, 2) c
+      ON c.trace_id = p.trace_id AND c.parent_span_id = p.span_id
 ), kind_rows AS (
   INSERT INTO kind_minutes AS k (minute, service_name, environment, ${KIND_COLUMNS.join(", ")})
   SELECT minute, service_name, environment, ${kinds((_, k) => `coalesce(sum(ms) FILTER (WHERE spent_on = '${k}'), 0)`)}
@@ -191,7 +222,7 @@ WITH span AS MATERIALIZED (
     DO UPDATE SET ${added("c", ["calls", "own_ms"])}
 ), call AS (
   SELECT p.minute, p.service_name, p.environment, c.service_name AS to_service, c.environment AS to_environment,
-         CASE WHEN c.trace_id IS NULL THEN p.target END AS target,
+         CASE WHEN c.trace_id IS NULL THEN p.called END AS target,
          sum(p.sign) AS calls, coalesce(sum(p.sign) FILTER (WHERE p.is_error), 0) AS errors, sum(p.sign * p.ms) AS total_ms,
          max(ARRAY[p.ms, p.position]) AS slowest,
          ${buckets((i) => `coalesce(sum(p.sign) FILTER (WHERE ${inBucket(i)}), 0) AS h${i}`)}
@@ -255,32 +286,45 @@ SELECT minute, hashtextextended(jsonb_build_array(service_name, environment, met
  GROUP BY 1, 2, 3, 4, 5, 6, 7 ORDER BY 1, 2
 ON CONFLICT (minute, key) DO UPDATE SET ${added("t", [...OUTCOMES, ...KIND_COLUMNS])}`;
 
+const CALL_END = "start_time + duration_ns / 1000.0 * interval '1 microsecond'";
+
 /**
  * The same as {@link ROLL_UP}, with the same parameters, for `statement_minutes`: what a trace
  * called of one statement is counted whole, in the minute of its first call. A run is what
  * `queriesSql` calls one: calls with no pause of a second between them.
+ *
+ * Only statements with a new call go through `state`. Where the new calls come after a pause and are
+ * too few for a loop (`apart`), the calls before them change nothing and are left out too.
  */
 const ROLL_UP_STATEMENTS = `
 WITH span AS MATERIALIZED (
-  SELECT i.position, x.* FROM unnest($1::text[], $2::timestamptz[]) WITH ORDINALITY AS i (trace_id, created, position)
+  SELECT i.position, x.* FROM unnest($1::text[], $2::timestamptz[], $3::bigint[]) WITH ORDINALITY AS i (trace_id, created, before, position)
    CROSS JOIN LATERAL (
      SELECT s.span_id, s.start_time, s.service_name, s.environment, ${STATEMENT_KEY_SQL} AS key,
             s.status_code = 'error' AS failed, s.duration_ns, s.duration_ns::float8 / 1e6 AS ms,
-            coalesce(s.ingest_seq, 0) <= $3::bigint AS old
+            coalesce(s.ingest_seq, 0) <= i.before AS old
        FROM spans s
       WHERE s.trace_id = i.trace_id AND s.start_time >= i.created - interval '1 day'
         AND coalesce(s.ingest_seq, 0) <= $4::bigint AND ${IS_STATEMENT_SQL}
      OFFSET 0) x
+), same AS MATERIALIZED (
+  SELECT position, service_name, environment, key, min(start_time) AS first_at, min(start_time) FILTER (WHERE old) AS old_first_at,
+         coalesce(count(*) FILTER (WHERE NOT old) < ${REPEAT_THRESHOLD}
+           AND max(${CALL_END}) FILTER (WHERE old) + interval '${RUN_PAUSE_MS} milliseconds'
+               <= min(start_time) FILTER (WHERE NOT old), false) AS apart
+    FROM span GROUP BY 1, 2, 3, 4 HAVING NOT bool_and(old)
 ), state AS (
-  SELECT 1 AS sign, span.* FROM span
-  UNION ALL
-  SELECT -1, span.* FROM span WHERE old
+  SELECT v.sign, span.*, v.first_at, same.apart
+    FROM span JOIN same ON same.position = span.position AND same.key = span.key AND same.service_name = span.service_name
+     AND same.environment IS NOT DISTINCT FROM span.environment
+   CROSS JOIN LATERAL (VALUES (1, same.first_at), (-1, same.old_first_at)) v (sign, first_at)
+   WHERE NOT old OR NOT apart
 ), started AS (
-  SELECT state.*, date_trunc('minute', min(start_time) OVER same) AS minute, min(start_time) OVER same AS first_at,
-         max(start_time + duration_ns / 1000.0 * interval '1 microsecond') OVER (same
+  SELECT state.*, date_trunc('minute', first_at) AS minute,
+         max(${CALL_END}) OVER (PARTITION BY sign, position, service_name, environment, key ORDER BY start_time
            ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS prev_end
     FROM state
-  WINDOW same AS (PARTITION BY sign, position, service_name, environment, key ORDER BY start_time)
+   WHERE sign = 1 OR old
 ), p AS MATERIALIZED (
   SELECT started.*, count(*) FILTER (WHERE start_time >= prev_end + interval '${RUN_PAUSE_MS} milliseconds') OVER (
            PARTITION BY sign, position, service_name, environment, key ORDER BY start_time ROWS UNBOUNDED PRECEDING) AS run
@@ -292,13 +336,13 @@ WITH span AS MATERIALIZED (
          ${buckets((i) => `coalesce(sum(sign) FILTER (WHERE ${inBucket(i)}), 0) AS h${i}`)}
     FROM p WHERE minute >= $5::timestamptz GROUP BY 1, 2, 3, 4
 ), trace AS (
-  SELECT minute, service_name, environment, key, sum(sign) AS traces,
+  SELECT minute, service_name, environment, key, coalesce(sum(sign) FILTER (WHERE NOT apart), 0) AS traces,
          coalesce(sum(sign) FILTER (WHERE times >= ${REPEAT_THRESHOLD}), 0) AS repeated,
          max(ARRAY[times, extract(epoch FROM first_at)::float8, position]) FILTER (WHERE times >= ${REPEAT_THRESHOLD}) AS most
-    FROM (SELECT sign, position, minute, first_at, service_name, environment, key, max(n) AS times
-            FROM (SELECT sign, position, minute, first_at, service_name, environment, key, run, count(*) AS n
-                    FROM p GROUP BY 1, 2, 3, 4, 5, 6, 7, 8) runs
-           GROUP BY 1, 2, 3, 4, 5, 6, 7) t
+    FROM (SELECT sign, position, minute, first_at, service_name, environment, key, apart, max(n) AS times
+            FROM (SELECT sign, position, minute, first_at, service_name, environment, key, apart, run, count(*) AS n
+                    FROM p GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9) runs
+           GROUP BY 1, 2, 3, 4, 5, 6, 7, 8) t
    WHERE minute >= $5::timestamptz GROUP BY 1, 2, 3, 4
 ), known AS (
   -- As the targets of ROLL_UP: a row is never deleted, so a statement stays in its row.
@@ -398,6 +442,8 @@ interface Trace {
   trace_id: string;
   created: string;
   span_count: number;
+  /** Its spans up to this `ingest_seq` are in the rollup; -1 for none. */
+  before: string;
 }
 
 export interface SpanRollupsOptions {
@@ -410,6 +456,8 @@ export interface SpanRollupsOptions {
 
 export class SpanRollups {
   private timer: NodeJS.Timeout | undefined;
+  /** When a page was last read, Unix ms. */
+  private readAt = 0;
   private stopped = false;
   private readonly draining = new Map<TraceRollup, Promise<void>>();
   private drainingErrors: Promise<void> | undefined;
@@ -427,6 +475,9 @@ export class SpanRollups {
     for (const run of [
       ...[MINUTES, STATEMENTS].map((rollup) => async () => {
         await this.addNew(rollup);
+        await this.step(rollup.lock, async (c) =>
+          this.growing(c, rollup, await this.state(c, rollup)),
+        );
         return this.addOlder(rollup);
       }),
       async () => {
@@ -441,10 +492,11 @@ export class SpanRollups {
       }
     }
     if (this.stopped) return;
-    // At most half of the time, so neither the older traces nor a huge one that keeps growing
-    // starves ingest.
+    // At most half of the time, so the older traces don't starve ingest, and a fifth while someone
+    // looks at the pages: on one CPU each of their queries would take twice as long.
+    const watched = Date.now() - this.readAt < WATCHED_MS;
     const pause = Math.max(
-      Date.now() - startedAt,
+      (Date.now() - startedAt) * (watched ? 4 : 1),
       more ? 0 : (this.options.intervalMs ?? 5_000),
     );
     this.timer = setTimeout(() => void this.start(), pause);
@@ -495,6 +547,7 @@ export class SpanRollups {
 
   /** Waits for `run`, at most `maxWaitMs`. */
   private async soon(run: Promise<void>): Promise<void> {
+    this.readAt = Date.now();
     let timer: NodeJS.Timeout | undefined;
     await Promise.race([
       run.catch((error) => this.options.onError?.(error)),
@@ -599,7 +652,12 @@ export class SpanRollups {
        SELECT 1, CASE WHEN is_called THEN last_value ELSE 0 END,
               CASE WHEN EXISTS (SELECT 1 FROM traces) THEN ${NONE} ELSE 0 END FROM spans_ingest_seq`,
     );
-    return (await read()).rows[0] as State;
+    const state = (await read()).rows[0] as State;
+    // What was queued until now is among the older traces; a row left here would be one that waits.
+    await client.query(`DELETE FROM ${rollup.queue} WHERE seq <= $1::bigint`, [
+      state.seq,
+    ]);
+    return state;
   }
 
   private async newSpans(
@@ -614,20 +672,62 @@ export class SpanRollups {
     );
     const upTo = rows[0]?.seq ?? null;
     if (upTo === null) return false;
-    const { rows: traces } = await client.query<Trace>(
-      `SELECT trace_id, min(partition_time)::text AS created, max(span_count) AS span_count
+    const { rows: traces } = await client.query<Trace & { grown: boolean }>(
+      `SELECT trace_id, min(partition_time)::text AS created, max(span_count) AS span_count, $1::text AS before,
+              (max(span_count) > ${GROWN_SPANS} AND min(partition_time) < $4::timestamptz)
+                OR trace_id IN (SELECT trace_id FROM ${rollup.queue} WHERE seq <= $1::bigint) AS grown
          FROM traces
         WHERE trace_id IN (SELECT trace_id FROM ${rollup.queue} WHERE seq > $1::bigint AND seq <= $2::bigint)
           AND seq >= $3::bigint
         GROUP BY trace_id`,
-      [state.seq, upTo, state.from_trace],
+      [state.seq, upTo, state.from_trace, new Date(Date.now() - GROWN_AGE_MS)],
     );
-    await this.rollUp(client, rollup.sql, traces, state.seq, upTo);
-    await client.query(`DELETE FROM ${rollup.queue} WHERE seq <= $1::bigint`, [
+    await this.rollUp(
+      client,
+      rollup.sql,
+      traces.filter((t) => !t.grown),
       upTo,
-    ]);
+    );
+    // One that waits already keeps its row: more of its spans are not in yet.
+    await client.query(
+      `INSERT INTO ${rollup.queue} (seq, trace_id) SELECT $1::bigint, t FROM unnest($2::text[]) t
+        WHERE t NOT IN (SELECT trace_id FROM ${rollup.queue} WHERE seq <= $1::bigint)`,
+      [state.seq, traces.filter((t) => t.grown).map((t) => t.trace_id)],
+    );
+    await client.query(
+      `DELETE FROM ${rollup.queue} WHERE seq > $1::bigint AND seq <= $2::bigint`,
+      [state.seq, upTo],
+    );
     await client.query(`UPDATE ${rollup.state} SET seq = $1`, [upTo]);
     return rows[0]?.full === true;
+  }
+
+  /** The large traces that still grow and have waited longest, about `GROWN_RUN_SPANS` of their spans. */
+  private async growing(
+    client: PoolClient,
+    rollup: TraceRollup,
+    state: State,
+  ): Promise<boolean> {
+    const { rows: traces } = await client.query<Trace>(
+      `DELETE FROM ${rollup.queue} q USING (
+         SELECT w.seq, w.trace_id, t.created, t.span_count,
+                sum(t.span_count) OVER (ORDER BY w.seq, w.trace_id) - t.span_count AS ahead
+           FROM ${rollup.queue} w CROSS JOIN LATERAL (
+                  SELECT min(partition_time)::text AS created, max(span_count) AS span_count
+                    FROM traces WHERE trace_id = w.trace_id) t
+          WHERE w.seq <= $1::bigint) w
+        WHERE q.seq = w.seq AND q.trace_id = w.trace_id AND (w.ahead < ${GROWN_RUN_SPANS} OR w.created IS NULL)
+        RETURNING q.trace_id, w.created, w.span_count, q.seq::text AS before`,
+      [state.seq],
+    );
+    // One whose day was dropped meanwhile has no row in `traces`.
+    await this.rollUp(
+      client,
+      rollup.sql,
+      traces.filter((t) => t.created !== null),
+      state.seq,
+    );
+    return false;
   }
 
   private async olderTraces(
@@ -637,13 +737,12 @@ export class SpanRollups {
   ): Promise<boolean> {
     if (state.from_trace === "0") return false;
     const { rows: traces } = await client.query<Trace & { trace_seq: string }>(
-      `SELECT trace_id, partition_time::text AS created, span_count, seq::text AS trace_seq
-         FROM traces WHERE seq < $1::bigint ORDER BY seq DESC LIMIT ${STEP_TRACES}`,
+      `SELECT trace_id, partition_time::text AS created, span_count, seq::text AS trace_seq, '-1' AS before
+         FROM traces WHERE seq < $1::bigint ORDER BY seq DESC LIMIT ${OLDER_TRACES}`,
       [state.from_trace],
     );
-    // No trace has spans up to -1: all of them are added.
-    await this.rollUp(client, rollup.sql, traces, "-1", state.seq);
-    const last = traces.length === STEP_TRACES ? traces.at(-1) : undefined;
+    await this.rollUp(client, rollup.sql, traces, state.seq);
+    const last = traces.length === OLDER_TRACES ? traces.at(-1) : undefined;
     await client.query(
       `UPDATE ${rollup.state} SET from_trace = $1, covered_from = $2`,
       [last?.trace_seq ?? "0", last?.created ?? null],
@@ -681,7 +780,7 @@ export class SpanRollups {
       `SELECT e.complete_from::text AS upto,
               (SELECT start_time::text FROM spans
                 WHERE is_error AND is_occurrence IS NOT FALSE AND start_time < e.complete_from
-                ORDER BY start_time DESC OFFSET ${STEP_TRACES - 1} LIMIT 1) AS since
+                ORDER BY start_time DESC OFFSET ${OLDER_TRACES - 1} LIMIT 1) AS since
          FROM error_occurrence_state e WHERE e.complete_from > 'epoch'`,
     );
     const state = rows[0];
@@ -708,7 +807,6 @@ export class SpanRollups {
     client: PoolClient,
     sql: string,
     traces: readonly Trace[],
-    before: string,
     upTo: string,
   ): Promise<void> {
     if (traces.length === 0) return;
@@ -724,7 +822,7 @@ export class SpanRollups {
       client.query(sql, [
         part.map((t) => t.trace_id),
         part.map((t) => t.created),
-        before,
+        part.map((t) => t.before),
         upTo,
         oldest,
       ]);
