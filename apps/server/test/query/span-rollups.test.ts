@@ -7,10 +7,12 @@ import type {
   ClassStatsResponse,
   DependenciesResponse,
   ErrorGroupsResponse,
+  ErrorInsightsResponse,
   OverviewResponse,
+  TraceTimelineResponse,
 } from "@nestrix-js/protocol";
 import pg from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { IngestBatch, IngestSpan } from "../../src/ingest/model.js";
 import {
   occurrenceSql,
@@ -354,6 +356,62 @@ describe.skipIf(noDatabase)(`span rollups ${skipReason}`, () => {
       await fill(rollups());
       expect(await groups()).toEqual(stored);
     } finally {
+      await server.close();
+    }
+  });
+
+  it("answers the timeline and the error insights the same from the minutes and from the traces", async () => {
+    const server = await startQueryServer(db.url);
+    const range = `fromUnixMs=${NOW - 60 * MIN}&toUnixMs=${NOW + 4 * MIN}`;
+    const answers = () =>
+      Promise.all([
+        ...[
+          "",
+          "&service=api",
+          "&environment=unset",
+          "&route=%2Fa",
+          "&method=get",
+          "&release=web-1",
+          "&service=web&route=%2Fa&status=5xx",
+        ].map(async (q) => {
+          const { buckets } = await server.json<TraceTimelineResponse>(
+            `/api/v1/traces/timeline?${range}${q}`,
+          );
+          return buckets;
+        }),
+        ...["", "?service=api", "?environment=prod", "?route=%2Fa"].map(
+          async (q) => {
+            const { heatmap, releases, total } =
+              await server.json<ErrorInsightsResponse>(
+                `/api/v1/errors/insights${q}`,
+              );
+            return { heatmap, releases, total };
+          },
+        ),
+      ]);
+    // The minutes are read whole: no trace starts later in the last one than the clock says.
+    vi.useFakeTimers({ toFake: ["Date"], now: NOW + 5 * MIN });
+    try {
+      await fill(rollups());
+      const minutes = await answers();
+      await server.app.get(SpanRollups).stop();
+      await db.pool.query(
+        "UPDATE error_occurrence_state SET complete_from = 'infinity'",
+      );
+      await db.pool.query(
+        `UPDATE rollup_state SET from_trace = ${2n ** 63n - 1n}, covered_from = NULL`,
+      );
+      await db.pool.query("TRUNCATE trace_minutes, error_occurrences");
+      expect(await answers()).toEqual(minutes);
+      // The minutes were read, not the traces, when they were there.
+      await db.pool.query("UPDATE rollup_state SET from_trace = 0");
+      expect(await answers()).not.toEqual(minutes);
+    } finally {
+      vi.useRealTimers();
+      await db.pool.query(
+        "TRUNCATE rollup_state, rollup_queue, kind_minutes, class_own_minutes, call_minutes",
+      );
+      await fill(rollups());
       await server.close();
     }
   });

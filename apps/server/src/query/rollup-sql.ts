@@ -322,3 +322,64 @@ export async function traceRollups(
       })),
   };
 }
+
+export interface ReleaseRequests {
+  /** `null`: the traces without a release. */
+  release: string | null;
+  /** HTTP requests (to `route`, when given). */
+  requests: number;
+  /** When the first trace of the range started, Unix ms. */
+  firstMs: number;
+}
+
+/**
+ * The requests of each release between `from` and `to`: from `trace_minutes` (in whole minutes)
+ * with `stored`, else from every trace of the range.
+ */
+export async function releaseRequests(
+  db: pg.Pool,
+  q: {
+    from: Date;
+    to: Date;
+    scope: Scope;
+    route: string | undefined;
+    stored: boolean;
+  },
+): Promise<ReleaseRequests[]> {
+  const p = new Params();
+  const from = `${p.add(q.from)}::timestamptz`;
+  const to = p.add(q.to);
+  const scope = scopeSql(q.scope, p.add)
+    .map((c) => `AND ${c}`)
+    .join(" ");
+  const route = (column: string) =>
+    q.route === undefined ? "" : `AND ${column} = ${p.add(q.route)}`;
+  const { rows } = await db.query<{
+    release: string | null;
+    n: number;
+    first_ms: string;
+  }>(
+    q.stored
+      ? `SELECT r.release, r.n, (extract(epoch FROM coalesce(
+                (SELECT min(start_time) FROM traces
+                  WHERE release IS NOT DISTINCT FROM r.release AND start_time >= greatest(r.minute, ${from})
+                    AND start_time < r.minute + interval '1 minute' ${scope}),
+                r.minute)) * 1000)::bigint::text AS first_ms
+           FROM (SELECT release, min(minute) AS minute,
+                        coalesce(sum(traces) FILTER (WHERE method IS NOT NULL ${route("route")}), 0)::int AS n
+                   FROM trace_minutes
+                  WHERE traces > 0 AND minute >= date_trunc('minute', ${from}) AND minute <= ${to} ${scope}
+                  GROUP BY release) r`
+      : `SELECT release, (extract(epoch FROM min(start_time)) * 1000)::bigint::text AS first_ms,
+                count(*) FILTER (WHERE trace_type = 'http' ${route("http_route")})::int AS n
+           FROM traces
+          WHERE start_time >= ${from} AND start_time <= ${to} ${scope}
+          GROUP BY release`,
+    p.values,
+  );
+  return rows.map((r) => ({
+    release: r.release,
+    requests: r.n,
+    firstMs: Number(r.first_ms),
+  }));
+}
