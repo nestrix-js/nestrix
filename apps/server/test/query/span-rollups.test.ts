@@ -561,6 +561,17 @@ describe.skipIf(noDatabase)(`span rollups ${skipReason}`, () => {
     }
   });
 
+  it("does nothing more once it is stopped, also in the middle of a run", async () => {
+    const timer = rollups();
+    let over = false;
+    const run = timer.start().then(() => {
+      over = true;
+    });
+    await timer.stop();
+    expect(over).toBe(true);
+    await run;
+  });
+
   it("says so on the pages while a window is not filled", async () => {
     const server = await startQueryServer(db.url);
     // Some spans start later than now: with the clock running, the next minute's came in between.

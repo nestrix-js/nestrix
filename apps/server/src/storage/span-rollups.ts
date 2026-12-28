@@ -466,6 +466,7 @@ export class SpanRollups {
   /** When a page was last read, Unix ms. */
   private readAt = 0;
   private stopped = false;
+  private running: Promise<void> | undefined;
   private readonly draining = new Map<TraceRollup, Promise<void>>();
   private drainingErrors: Promise<void> | undefined;
 
@@ -476,7 +477,12 @@ export class SpanRollups {
   ) {}
 
   /** The first run (the newest traces, after an upgrade), then the timer. Never rejects. */
-  async start(): Promise<void> {
+  start(): Promise<void> {
+    this.running = this.run();
+    return this.running;
+  }
+
+  private async run(): Promise<void> {
     const startedAt = Date.now();
     let more = false;
     for (const run of [
@@ -493,6 +499,7 @@ export class SpanRollups {
       },
       () => this.addHour(),
     ]) {
+      if (this.stopped) return;
       try {
         more = (await run()) || more;
       } catch (error) {
@@ -511,9 +518,11 @@ export class SpanRollups {
     this.timer.unref();
   }
 
+  /** Waits for the step it is in: a later one would change tables behind the caller's back. */
   async stop(): Promise<void> {
     this.stopped = true;
     clearTimeout(this.timer);
+    await this.running;
     await Promise.allSettled(this.draining.values());
     await this.drainingErrors?.catch(() => undefined);
   }
