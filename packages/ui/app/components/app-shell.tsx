@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { notifyManager, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useRouterState } from "@tanstack/react-router";
 import {
   Bell,
@@ -24,24 +24,35 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import type * as React from "react";
-import { Fragment, useEffect, useRef, useState } from "react";
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 
 import { Chip } from "@/components/kit/chip";
 import { LogoMark } from "@/components/logo";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
-import {
-  getErrorGroups,
-  getMeta,
-  setActiveEnvironment,
-  signOut,
-} from "@/lib/api";
+import { getMeta, setActiveEnvironment, signOut } from "@/lib/api";
 import { readConfig } from "@/lib/config";
-import { lostConnectionText } from "@/lib/connection";
+import {
+  failedRefreshAt,
+  formatHm,
+  lostConnectionText,
+} from "@/lib/connection";
 import { useEnvironment } from "@/lib/environment";
 import { samplingNotice, showsSamplingNotice } from "@/lib/format";
 import { pollInterval, usePaused } from "@/lib/live";
 import { useMenuCollapsed } from "@/lib/menu";
+import {
+  DEFAULT_WINDOW,
+  errorGroupsQuery,
+  prefetchPage,
+} from "@/lib/page-queries";
 import { useService } from "@/lib/service";
 import { cn } from "@/lib/utils";
 
@@ -170,8 +181,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   setActiveEnvironment(selectedEnvironment);
   // The number beside "Errors". Read from stored traces, so not as often as the page's own data.
   const errorGroups = useQuery({
-    queryKey: ["menu", "errors", selected, selectedEnvironment],
-    queryFn: () => getErrorGroups({ service: selected }),
+    ...errorGroupsQuery({ windowMinutes: DEFAULT_WINDOW, service: selected }),
     refetchInterval: paused ? false : MENU_POLL_MS,
     refetchIntervalInBackground: false,
     retry: false,
@@ -180,6 +190,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     (g) => g.triage?.state !== "resolved" && g.triage?.state !== "ignored",
   ).length;
   const queryClient = useQueryClient();
+  const failedRefresh = useSyncExternalStore(
+    useCallback(
+      (changed) =>
+        queryClient
+          .getQueryCache()
+          .subscribe(notifyManager.batchCalls(changed)),
+      [queryClient],
+    ),
+    () => failedRefreshAt(queryClient.getQueryCache()),
+  );
   const firstEnvironment = useRef(true);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a change of environment is the trigger
   useEffect(() => {
@@ -299,6 +319,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       activeOptions={{ exact: item.to === "/" }}
                       title={collapsed ? item.label : undefined}
                       onClick={() => setOpen(false)}
+                      onPointerEnter={() =>
+                        prefetchPage(queryClient, item.to, selected)
+                      }
+                      onFocus={() =>
+                        prefetchPage(queryClient, item.to, selected)
+                      }
                       {...(((item.to === "/routes" && onRouteDetail) ||
                         (item.to === "/requests" && onTrace)) && {
                         "aria-current": "true" as const,
@@ -464,6 +490,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               >
                 <TriangleAlert aria-hidden className="size-4 shrink-0" />
                 {lostConnectionText(meta.dataUpdatedAt)}
+              </div>
+            )}
+            {!meta.isError && failedRefresh !== undefined && (
+              <div
+                role="alert"
+                data-testid="refresh-failed"
+                className="flex items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive-text"
+              >
+                <TriangleAlert aria-hidden className="size-4 shrink-0" />
+                The last refresh failed, showing data from{" "}
+                {formatHm(failedRefresh)}
               </div>
             )}
             {/* A switch of environment remounts the page: no list, store or cached answer of the old one stays. */}

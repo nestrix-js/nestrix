@@ -22,17 +22,17 @@ import { SourceLabel } from "@/components/kit/source-label";
 import { EmptyState, ErrorState } from "@/components/kit/states";
 import { TimeBand, TimeLegend, TimeStrip } from "@/components/kit/time-strip";
 import { Button, buttonVariants } from "@/components/ui/button";
-import {
-  getErrorGroups,
-  getMeta,
-  getOverview,
-  getQueries,
-  getRouteCompare,
-  getSlos,
-} from "@/lib/api";
+import { getMeta, getSlos } from "@/lib/api";
 import { useEnvironment } from "@/lib/environment";
 import { formatDuration } from "@/lib/format";
 import { pollInterval, usePaused } from "@/lib/live";
+import {
+  DEFAULT_WINDOW,
+  errorGroupsQuery,
+  overviewQuery,
+  queriesQuery,
+  routeCompareQuery,
+} from "@/lib/page-queries";
 import { routeWindowParser } from "@/lib/params";
 import { useService } from "@/lib/service";
 import { cn } from "@/lib/utils";
@@ -60,7 +60,6 @@ import {
 import { BudgetRing } from "@/views/slos/budget-ring";
 import { budgetState } from "@/views/slos/slo-format";
 
-const DEFAULT_WINDOW = 15;
 /** Errors and queries are read from stored traces, which costs more than the counters. */
 const SLOW_POLL_MS = 10_000;
 const SHOWN_FIXES = 5;
@@ -488,7 +487,7 @@ function RoutesTable({
 function SlosCard() {
   const [paused] = usePaused();
   const slos = useQuery({
-    queryKey: ["overview", "slos"],
+    queryKey: ["slos"],
     queryFn: getSlos,
     refetchInterval: pollInterval(paused),
     refetchIntervalInBackground: false,
@@ -547,23 +546,19 @@ export function OverviewPage() {
     refetchInterval: paused ? (false as const) : SLOW_POLL_MS,
   };
   const overview = useQuery({
-    queryKey: ["overview", windowMinutes, service],
-    queryFn: () => getOverview({ windowMinutes, service }),
+    ...overviewQuery({ windowMinutes, service }),
     ...live,
   });
   const compare = useQuery({
-    queryKey: ["routes", "compare", "window", windowMinutes, service],
-    queryFn: () => getRouteCompare({ windowMinutes, previous: 1, service }),
+    ...routeCompareQuery({ windowMinutes, service }),
     ...live,
   });
   const errors = useQuery({
-    queryKey: ["overview", "errors", windowMinutes, service],
-    queryFn: () => getErrorGroups({ windowMinutes, service }),
+    ...errorGroupsQuery({ windowMinutes, service }),
     ...slow,
   });
   const queries = useQuery({
-    queryKey: ["overview", "queries", windowMinutes, service],
-    queryFn: () => getQueries({ windowMinutes, service, sort: "count" }),
+    ...queriesQuery({ windowMinutes, service, sort: "count" }),
     ...slow,
   });
   const data = overview.data;

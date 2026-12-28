@@ -175,7 +175,7 @@ export class OverviewService {
       now,
       undefined,
       undefined,
-      { history: false },
+      { overview: true },
     );
   }
 

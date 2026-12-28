@@ -209,6 +209,44 @@ test("a failing meta keeps the tabs and the service picker, says when the data i
   await expect(page.getByRole("button", { name: "Pause live" })).toBeEnabled();
 });
 
+test("a page opened again shows its last answer at once, and says so when the refresh fails", async ({
+  page,
+}) => {
+  await page.goto(url("queries"));
+  const rows = page.getByTestId("query-row");
+  await expect(rows.first()).toBeVisible();
+  const menu = page.getByTestId("section-menu");
+  await menu.getByRole("link", { name: "Classes" }).click();
+  await expect(page).toHaveURL(/classes/);
+  mock.failing.add("queries");
+  await menu.getByRole("link", { name: "Queries" }).click();
+  await expect(rows.first()).toBeVisible();
+  const notice = page.getByTestId("refresh-failed");
+  await expect(notice).toContainText(
+    /The last refresh failed, showing data from \d\d:\d\d/,
+    POLL,
+  );
+  await expect(rows.first()).toBeVisible();
+  mock.failing.clear();
+  await expect(notice).toHaveCount(0, POLL);
+});
+
+test("the Overview, the menu and the Errors page share one request for the errors", async ({
+  page,
+}) => {
+  await page.goto(url(""));
+  const asked = (endpoint = "errors/groups") =>
+    mock.requests.filter((r) => r.startsWith(endpoint)).length;
+  await expect.poll(() => asked("queries")).toBe(1);
+  await expect.poll(() => asked()).toBe(1);
+  // Pointing at the link does not ask again so soon, and the page opens with the answer.
+  await page
+    .getByTestId("section-menu")
+    .getByRole("link", { name: "Errors" })
+    .hover();
+  expect(asked()).toBe(1);
+});
+
 test("one style for errors: the Overview and the request timeline use the kit state with Try again", async ({
   page,
 }) => {

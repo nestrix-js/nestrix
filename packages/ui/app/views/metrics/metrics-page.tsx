@@ -9,7 +9,7 @@ import {
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { parseAsStringLiteral, useQueryStates } from "nuqs";
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { Chip } from "@/components/kit/chip";
 import { Checkbox } from "@/components/kit/form";
 import { Chart } from "@/components/kit/line-chart";
@@ -115,24 +115,25 @@ export function MetricsPage() {
     url.toUnixMs > url.fromUnixMs;
   const windowMinutes = url.windowMinutes ?? DEFAULT_WINDOW;
 
-  // A moving window ends at the next whole minute and is re-anchored while the page is open.
-  const [anchor, setAnchor] = useState(minuteNow);
-  useEffect(() => {
-    if (custom || paused) return;
-    const timer = setInterval(() => setAnchor(minuteNow()), REFRESH_MS);
-    return () => clearInterval(timer);
-  }, [custom, paused]);
-  const range = custom
+  const exact = custom
     ? { fromUnixMs: url.fromUnixMs as number, toUnixMs: url.toUnixMs as number }
-    : {
-        fromUnixMs: anchor + MINUTE_MS - windowMinutes * MINUTE_MS,
-        toUnixMs: anchor + MINUTE_MS,
-      };
+    : undefined;
+  // A moving window ends at the next whole minute when it is asked for. Its key is its length: with
+  // its ends, each minute would be another request that starts from nothing.
+  const range: PanelRange = {
+    key: exact ?? windowMinutes,
+    now: () => {
+      const toUnixMs = minuteNow() + MINUTE_MS;
+      return (
+        exact ?? { fromUnixMs: toUnixMs - windowMinutes * MINUTE_MS, toUnixMs }
+      );
+    },
+  };
   const refetchInterval = custom || paused ? false : REFRESH_MS;
 
   const catalog = useQuery({
-    queryKey: ["metrics", "catalog", service, range],
-    queryFn: () => getMetricCatalog({ service, ...range }),
+    queryKey: ["metrics", "catalog", service, range.key],
+    queryFn: () => getMetricCatalog({ service, ...range.now() }),
     enabled: available,
     refetchInterval,
     refetchIntervalInBackground: false,
@@ -178,10 +179,10 @@ export function MetricsPage() {
         description={`${data?.metrics.some((m) => m.app) ? "Runtime and application" : "Runtime"} metrics over time, across replicas. Click a chart, or drag across it, to open the requests from that time`}
         source={SOURCE}
         controls={
-          custom ? (
+          exact ? (
             <>
               <Chip data-testid="metrics-range" tone="info">
-                {formatRange(range.fromUnixMs, range.toUnixMs)}
+                {formatRange(exact.fromUnixMs, exact.toUnixMs)}
               </Chip>
               <Button
                 data-testid="metrics-reset-range"
@@ -418,6 +419,11 @@ function IngestNotes({ data }: { data: MetricCatalogResponse | undefined }) {
   );
 }
 
+interface PanelRange {
+  key: number | { fromUnixMs: number; toUnixMs: number };
+  now: () => { fromUnixMs: number; toUnixMs: number };
+}
+
 function MetricPanel({
   definition,
   range,
@@ -429,7 +435,7 @@ function MetricPanel({
   onSelect,
 }: {
   definition: MetricDefinition;
-  range: { fromUnixMs: number; toUnixMs: number };
+  range: PanelRange;
   service: string | undefined;
   instance: string | undefined;
   aggregation: MetricAggregation | undefined;
@@ -458,7 +464,7 @@ function MetricPanel({
       instance,
       histogram ? undefined : aggregation,
       by,
-      range,
+      range.key,
     ],
     queryFn: () =>
       getMetricSeries({
@@ -467,7 +473,7 @@ function MetricPanel({
         instance,
         aggregation: histogram ? undefined : aggregation,
         by,
-        ...range,
+        ...range.now(),
       }),
     refetchInterval,
     refetchIntervalInBackground: false,

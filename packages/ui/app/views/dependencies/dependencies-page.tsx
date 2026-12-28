@@ -39,9 +39,10 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { getDependencies, getMeta } from "@/lib/api";
+import { getMeta } from "@/lib/api";
 import { formatDuration, STANDALONE_STATISTICS_NOTE } from "@/lib/format";
 import { pollInterval, usePaused } from "@/lib/live";
+import { DEFAULT_WINDOW, dependenciesQuery } from "@/lib/page-queries";
 import { routeWindowParser, stringParser } from "@/lib/params";
 import { useService } from "@/lib/service";
 import { cn } from "@/lib/utils";
@@ -60,7 +61,6 @@ import {
   healthTone,
 } from "@/views/dependencies/dependency-health";
 
-const DEFAULT_WINDOW = 15;
 const CARDS = 8;
 const CHART_TOP = 4;
 const parsers = {
@@ -228,8 +228,7 @@ export function DependenciesPage() {
   const standalone = meta.data?.mode === "standalone";
 
   const deps = useQuery({
-    queryKey: ["dependencies", windowMinutes, service],
-    queryFn: () => getDependencies({ windowMinutes, service }),
+    ...dependenciesQuery({ windowMinutes, service }),
     refetchInterval: pollInterval(paused),
     refetchIntervalInBackground: false,
     placeholderData: keepPreviousData,

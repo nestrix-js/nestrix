@@ -24,9 +24,10 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { getMeta, getQueries } from "@/lib/api";
+import { getMeta } from "@/lib/api";
 import { formatDuration } from "@/lib/format";
 import { pollInterval, usePaused } from "@/lib/live";
+import { DEFAULT_WINDOW, queriesQuery } from "@/lib/page-queries";
 import { routeWindowParser, stringParser } from "@/lib/params";
 import { useService } from "@/lib/service";
 import { cn } from "@/lib/utils";
@@ -46,7 +47,6 @@ import {
   topBy,
 } from "@/views/queries/queries";
 
-const DEFAULT_WINDOW = 15;
 const SOURCE = "from sampled traces";
 // The queries API compares with no previous window, so the tiles show an honest dash.
 const NO_PREVIOUS = "The queries API does not compare with a previous window.";
@@ -96,8 +96,7 @@ export function QueriesPage() {
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
 
   const stats = useQuery({
-    queryKey: ["queries", windowMinutes, service, sort],
-    queryFn: () => getQueries({ windowMinutes, service, sort }),
+    ...queriesQuery({ windowMinutes, service, sort }),
     refetchInterval: pollInterval(paused),
     refetchIntervalInBackground: false,
     placeholderData: keepPreviousData,

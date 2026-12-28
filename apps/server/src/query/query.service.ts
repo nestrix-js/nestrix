@@ -85,6 +85,7 @@ import {
   type ReleaseCount,
 } from "./error-insights.js";
 import {
+  countedOccurrencesSql,
   occurrenceSql,
   occurrencesSql,
   storedOccurrencesSql,
@@ -946,7 +947,7 @@ export class QueryService {
    * Error spans of the window grouped by (type, normalised message, route); the newest 5,000 are
    * read (20,000 for a window over 60 minutes, `truncated` when that cap is reached). The 7 days before the window (newest 20,000) give the groups their history: first seen
    * ever, state, releases (P15-02); when that cap is hit, the history starts at the oldest row read.
-   * `history: false` leaves it out (the Overview uses the groups' counts only).
+   * `overview` leaves it and the example traces out (the Overview uses the groups' counts only).
    */
   async errorGroups(
     windowMinutes: number,
@@ -954,7 +955,7 @@ export class QueryService {
     now: number = Date.now(),
     triage: TriageFilter = undefined,
     filters?: Values,
-    { history = true }: { history?: boolean } = {},
+    { overview = false }: { overview?: boolean } = {},
   ): Promise<ErrorGroupsResponse> {
     const empty = groupErrors([], windowMinutes, now);
     const windowCap = windowMinutes > 60 ? LONG_WINDOW_ROW_CAP : WINDOW_ROW_CAP;
@@ -971,25 +972,32 @@ export class QueryService {
         undefined,
         scope,
         windowCap,
-        { until: new Date(now + 1), attributes },
+        {
+          until: new Date(now + 1),
+          attributes,
+          ...(overview && { counted: { bucketMs: empty.bucketMs } }),
+        },
       ),
-      history
-        ? this.errorOccurrences(
+      overview
+        ? []
+        : this.errorOccurrences(
             new Date(historyStart),
             new Date(empty.fromUnixMs),
             scope,
             HISTORY_ROW_CAP,
-            { attributes },
-          )
-        : [],
+            { attributes, counted: {} },
+          ),
       loadTriaged(this.pool, scope),
     ]);
-    // Newest first (by start): a full page means older rows were left out.
-    const oldestRow = earlier[earlier.length - 1];
-    const oldestRead = oldestRow?.startUnixMs ?? oldestRow?.timeUnixMs;
+    const occurrences = (of: readonly ErrorOccurrence[]) =>
+      of.reduce((n, o) => n + (o.count ?? 1), 0);
+    // The newest are read: a full page means older rows were left out.
     const historyFrom =
-      earlier.length >= HISTORY_ROW_CAP && oldestRead !== undefined
-        ? oldestRead
+      occurrences(earlier) >= HISTORY_ROW_CAP
+        ? earlier.reduce(
+            (oldest, o) => Math.min(oldest, o.startUnixMs ?? o.timeUnixMs),
+            empty.fromUnixMs,
+          )
         : historyStart;
     // The stored triage state (issue #26, D-103): ignored groups are dropped before the list is
     // cut to 100, the rest carry their stored state beside the computed one.
@@ -1024,7 +1032,7 @@ export class QueryService {
     );
     for (const group of response.groups) view.annotate(group);
     response.ignoredCount = view.ignoredCount;
-    if (inWindow.length >= windowCap) response.truncated = true;
+    if (occurrences(inWindow) >= windowCap) response.truncated = true;
     return response;
   }
 
@@ -1050,6 +1058,11 @@ export class QueryService {
        * only rows with no `ingest_seq` or one at most this.
        */
       legacySeqUpTo?: string;
+      /**
+       * Only what grouping needs, when the table of occurrences is read: the first and the last of
+       * those alike (in each `bucketMs`), with how many there are (`count`). In no order.
+       */
+      counted?: { bucketMs?: number };
     } = {},
   ): Promise<ErrorOccurrence[]> {
     // D-138: from the table of occurrences, once it goes back that far. The sync's read is by
@@ -1088,13 +1101,18 @@ export class QueryService {
       );
     }
     const dir = options.ascending === true ? "ASC" : "DESC";
+    const rest = `${options.attributes === undefined ? "" : "JOIN traces t ON t.trace_id = s.trace_id"}
+          WHERE ${where.join(" AND ")}`;
+    const order = `s.start_time ${dir}, s.trace_id ${dir}, s.span_id ${dir}`;
+    if (stored && options.counted !== undefined) {
+      const counted = await this.rows<CountedRow>(
+        countedOccurrencesSql(rest, order, limit, options.counted.bucketMs),
+        params.values,
+      );
+      return counted.flatMap(countedOccurrencesOf);
+    }
     const rows = await this.rows<OccurrenceRow>(
-      (stored ? storedOccurrencesSql : occurrencesSql)(
-        `${options.attributes === undefined ? "" : "JOIN traces t ON t.trace_id = s.trace_id"}
-          WHERE ${where.join(" AND ")}`,
-        `s.start_time ${dir}, s.trace_id ${dir}, s.span_id ${dir}`,
-        limit,
-      ),
+      (stored ? storedOccurrencesSql : occurrencesSql)(rest, order, limit),
       params.values,
     );
     return rows.map(occurrenceOf);
@@ -2109,6 +2127,39 @@ function occurrenceOf(r: OccurrenceRow): ErrorOccurrence {
     startUnixMs: msOf(r.start_ns),
     startTime: r.start_text,
   };
+}
+
+interface CountedRow {
+  error_type: string | null;
+  message: string | null;
+  route: string | null;
+  service_name: string;
+  environment: string | null;
+  root_release: string | null;
+  n: number;
+  first_start: string;
+  last_start: string;
+  first_time: string;
+  last_time: string;
+}
+
+/** The first and the last occurrence of a row; the first stands for all but the last. */
+function countedOccurrencesOf(r: CountedRow): ErrorOccurrence[] {
+  const at = (start: string, time: string, count: number): ErrorOccurrence => ({
+    traceId: "",
+    spanId: "",
+    timeUnixMs: msOf(time),
+    startUnixMs: msOf(start),
+    errorType: r.error_type ?? undefined,
+    message: r.message ?? undefined,
+    route: r.route ?? undefined,
+    service: r.service_name,
+    release: r.root_release ?? undefined,
+    environment: r.environment ?? undefined,
+    count,
+  });
+  const last = at(r.last_start, r.last_time, 1);
+  return r.n === 1 ? [last] : [last, at(r.first_start, r.first_time, r.n - 1)];
 }
 
 function errorItemOf(

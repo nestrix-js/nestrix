@@ -19,6 +19,7 @@ import {
 import { getRouteCompare } from "@/lib/api";
 import { formatDuration } from "@/lib/format";
 import { pollInterval, usePaused } from "@/lib/live";
+import { routeCompareQuery } from "@/lib/page-queries";
 import { cn } from "@/lib/utils";
 import {
   type CompareSortKey,
@@ -160,8 +161,7 @@ export function ComparePanel({
     dir: "asc" | "desc";
   }>({ key: "p95Ms", dir: "desc" });
   const windowQuery = useQuery({
-    queryKey: ["routes", "compare", "window", windowMinutes, service],
-    queryFn: () => getRouteCompare({ windowMinutes, previous: 1, service }),
+    ...routeCompareQuery({ windowMinutes, service }),
     refetchInterval: pollInterval(paused),
     refetchIntervalInBackground: false,
     placeholderData: keepPreviousData,

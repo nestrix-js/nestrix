@@ -46,14 +46,10 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import {
-  getErrorGroups,
-  getErrorInsights,
-  getMeta,
-  triageErrorGroup,
-} from "@/lib/api";
+import { getErrorInsights, getMeta, triageErrorGroup } from "@/lib/api";
 import { useCanAdmin } from "@/lib/can-admin";
 import { pollInterval, usePaused } from "@/lib/live";
+import { DEFAULT_WINDOW, errorGroupsQuery } from "@/lib/page-queries";
 import { attributeFilterParsers, attributeParams } from "@/lib/params";
 import { useService } from "@/lib/service";
 import { windowChoices, windowLabel } from "@/lib/windows";
@@ -82,7 +78,6 @@ import {
 } from "@/views/errors/errors-stats";
 import { AttributeFilter } from "@/views/requests/attribute-filter";
 
-const DEFAULT_WINDOW = 15;
 const COLUMNS = 8;
 const SOURCE = "from sampled traces";
 const NO_PREVIOUS =
@@ -541,14 +536,12 @@ export function ErrorGroups({ viewToggle }: { viewToggle: React.ReactNode }) {
   const [attribute, setAttribute] = useQueryStates(attributeFilterParsers);
   const attrs = attributeParams(attribute.attrKey, attribute.attrValue);
   const groups = useQuery({
-    queryKey: ["errors", "groups", windowMinutes, service, triageView, attrs],
-    queryFn: () =>
-      getErrorGroups({
-        windowMinutes,
-        service,
-        triage: triageView === "active" ? undefined : triageView,
-        ...attrs,
-      }),
+    ...errorGroupsQuery({
+      windowMinutes,
+      service,
+      triage: triageView === "active" ? undefined : triageView,
+      ...attrs,
+    }),
     refetchInterval: pollInterval(paused),
     refetchIntervalInBackground: false,
     placeholderData: keepPreviousData,

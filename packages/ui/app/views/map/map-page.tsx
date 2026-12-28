@@ -36,9 +36,10 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { getMap, getMeta } from "@/lib/api";
+import { getMeta } from "@/lib/api";
 import { formatDuration, STANDALONE_STATISTICS_NOTE } from "@/lib/format";
 import { pollInterval, usePaused } from "@/lib/live";
+import { DEFAULT_WINDOW, mapQuery } from "@/lib/page-queries";
 import { routeWindowParser } from "@/lib/params";
 import { useService } from "@/lib/service";
 import { cn } from "@/lib/utils";
@@ -62,7 +63,6 @@ import {
   truncate,
 } from "@/views/map/map-layout";
 
-const DEFAULT_WINDOW = 15;
 const parsers = { windowMinutes: routeWindowParser };
 const SOURCE = "from sampled traces";
 
@@ -280,8 +280,7 @@ export function MapPage() {
   const standalone = meta.data?.mode === "standalone";
 
   const map = useQuery({
-    queryKey: ["map", windowMinutes, service],
-    queryFn: () => getMap({ windowMinutes, service }),
+    ...mapQuery({ windowMinutes, service }),
     refetchInterval: pollInterval(paused),
     refetchIntervalInBackground: false,
     placeholderData: keepPreviousData,
