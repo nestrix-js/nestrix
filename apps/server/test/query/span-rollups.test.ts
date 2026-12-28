@@ -110,7 +110,7 @@ function trace(): Sent[] {
               "exception.type": "Error",
               "exception.message": pick(["no stock", "no route"]),
               "exception.stacktrace": "Error: at a.ts:1",
-              ...pick([{}, {}, { "nestrix.exception.propagated": true }]),
+              ...(rnd() < 0.3 && { "nestrix.exception.propagated": true }),
             },
           },
         ];
@@ -338,7 +338,8 @@ describe.skipIf(noDatabase)(`span rollups ${skipReason}`, () => {
         const { groups } = await server.json<ErrorGroupsResponse>(
           "/api/v1/errors/groups?windowMinutes=60",
         );
-        return groups.map(({ buckets: _, ...group }) => group);
+        // `series` moves with the clock.
+        return groups.map(({ series: _, ...group }) => group);
       };
       await fill(rollups());
       const stored = await groups();
