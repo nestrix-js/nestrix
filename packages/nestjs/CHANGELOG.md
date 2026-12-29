@@ -1,5 +1,15 @@
 # @nestrix-js/nestjs
 
+## 0.18.6
+
+### Patch Changes
+
+- [#188](https://github.com/nestrix-js/nestrix/pull/188) [`eeaab09`](https://github.com/nestrix-js/nestrix/commit/eeaab09b8b50775525b6f20960a8af2e69b0fd75) Thanks [@lamberto15](https://github.com/lamberto15)! - Standalone server: a histogram's chart shows the same bounds after every refresh when two sets of bounds hold as many values.
+
+- [#186](https://github.com/nestrix-js/nestrix/pull/186) [`a7cffcd`](https://github.com/nestrix-js/nestrix/commit/a7cffcdd4c6ef6aa6340bc4ff281a252bfe1011c) Thanks [@lamberto15](https://github.com/lamberto15)! - The route page names its two windows as the picker does, "Last 24 h", not "Last 1439 min".
+- Updated dependencies [[`a7cffcd`](https://github.com/nestrix-js/nestrix/commit/a7cffcdd4c6ef6aa6340bc4ff281a252bfe1011c)]:
+  - @nestrix-js/ui@0.18.6
+
 ## 0.18.5
 
 ### Patch Changes

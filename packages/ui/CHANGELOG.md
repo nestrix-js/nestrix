@@ -1,5 +1,11 @@
 # @nestrix-js/ui
 
+## 0.18.6
+
+### Patch Changes
+
+- [#186](https://github.com/nestrix-js/nestrix/pull/186) [`a7cffcd`](https://github.com/nestrix-js/nestrix/commit/a7cffcdd4c6ef6aa6340bc4ff281a252bfe1011c) Thanks [@lamberto15](https://github.com/lamberto15)! - The route page names its two windows as the picker does, "Last 24 h", not "Last 1439 min".
+
 ## 0.18.5
 
 ### Patch Changes
