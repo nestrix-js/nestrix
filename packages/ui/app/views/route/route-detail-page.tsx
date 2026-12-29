@@ -45,7 +45,11 @@ import {
   WhatChangedCard,
 } from "@/views/route/route-detail-parts";
 import { RouteHistogram } from "@/views/routes/route-histogram";
-import { describeRoute, routeKey } from "@/views/routes/route-stats";
+import {
+  describeRoute,
+  OTHER_ROUTE,
+  routeKey,
+} from "@/views/routes/route-stats";
 
 // The route and the comparison are in the URL: a link or a reload keeps them.
 const parsers = {
@@ -315,19 +319,29 @@ export function RouteDetailPage() {
       {data !== undefined && noTraces(data) && (
         <EmptyState
           testId="no-traces"
-          title="No traces for this route."
+          title={
+            route === OTHER_ROUTE
+              ? "Not one route."
+              : "No traces for this route."
+          }
           action={
             <Link to="/routes" className="text-sm underline">
               Back to Routes
             </Link>
           }
         >
-          Nestrix has no sampled trace of {label} in{" "}
-          {data.mode === "release"
-            ? "these releases"
-            : `the last ${windowText(windowMinutes * 2)}`}
-          . The route may not exist, may be named differently, or may not have
-          been called since the traces were kept.
+          {route === OTHER_ROUTE ? (
+            "(other) adds up the routes past the 500 the statistics keep apart, so it has no traces of its own. The Requests page lists them under their own routes."
+          ) : (
+            <>
+              Nestrix has no sampled trace of {label} in{" "}
+              {data.mode === "release"
+                ? "these releases"
+                : `the last ${windowText(windowMinutes * 2)}`}
+              . The route may not exist, may be named differently, or may not
+              have been called since the traces were kept.
+            </>
+          )}
         </EmptyState>
       )}
 
