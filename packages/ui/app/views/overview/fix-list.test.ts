@@ -316,7 +316,7 @@ describe("buildFixList", () => {
       scope: { service: "orders", windowMinutes: 60 },
     });
     expect(items[0]?.action.href).toBe(
-      "/errors?view=all&route=%2Freports%2Farchive&service=orders",
+      "/errors?view=all&route=%2Freports%2Farchive&service=orders&windowMinutes=60",
     );
     expect(items[1]?.action.href).toBe(
       `/traces/${"a".repeat(32)}?service=orders`,
