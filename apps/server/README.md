@@ -19,8 +19,8 @@ Use it when you want history beyond one process's memory, several services in on
 Without cloning the repository:
 
 ```bash
-docker pull ghcr.io/nestrix-js/nestrix-server:0.18.7@sha256:b79ec96abda1d55ffb5aece528a53a6f650f42a4dec3760a4883b8bbc3001656
-docker run -p 4318:4318 -e DATABASE_URL=postgres://… -e NESTRIX_INGEST_KEYS=… -e NESTRIX_ADMIN_PASSWORD=… ghcr.io/nestrix-js/nestrix-server:0.18.7@sha256:b79ec96abda1d55ffb5aece528a53a6f650f42a4dec3760a4883b8bbc3001656
+docker pull ghcr.io/nestrix-js/nestrix-server:0.18.8@sha256:adc0daed30807399fbfeeecd341b5b92f86b89e35b0433e395c375db5f9dc601
+docker run -p 4318:4318 -e DATABASE_URL=postgres://… -e NESTRIX_INGEST_KEYS=… -e NESTRIX_ADMIN_PASSWORD=… ghcr.io/nestrix-js/nestrix-server:0.18.8@sha256:adc0daed30807399fbfeeecd341b5b92f86b89e35b0433e395c375db5f9dc601
 ```
 
 The image is pinned by version and digest so a re-pushed tag cannot change what runs; `:latest` also exists but moves. How to read the digest of a release, sizing, storage growth, backup and restore, upgrades and TLS are in [docs-site/guide/production.md](../../docs-site/guide/production.md); a Docker Swarm stack is in [`deploy/swarm/`](../../deploy/swarm/README.md) and a Helm chart in [`deploy/helm/nestrix-server/`](../../deploy/helm/nestrix-server/README.md).
@@ -70,7 +70,7 @@ Docker Compose (the image already has this check; the form is for another image 
 ```yaml
 services:
   nestrix:
-    image: ghcr.io/nestrix-js/nestrix-server:0.18.7@sha256:b79ec96abda1d55ffb5aece528a53a6f650f42a4dec3760a4883b8bbc3001656
+    image: ghcr.io/nestrix-js/nestrix-server:0.18.8@sha256:adc0daed30807399fbfeeecd341b5b92f86b89e35b0433e395c375db5f9dc601
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4318/readyz').then(r=>process.exit(r.status===200?0:1),()=>process.exit(1))"]
       interval: 5s
@@ -110,7 +110,7 @@ Docker Swarm secrets and Kubernetes secret volumes arrive as files. For `DATABAS
 ```yaml
 services:
   nestrix:
-    image: ghcr.io/nestrix-js/nestrix-server:0.18.7@sha256:b79ec96abda1d55ffb5aece528a53a6f650f42a4dec3760a4883b8bbc3001656
+    image: ghcr.io/nestrix-js/nestrix-server:0.18.8@sha256:adc0daed30807399fbfeeecd341b5b92f86b89e35b0433e395c375db5f9dc601
     environment:
       DATABASE_URL: postgres://nestrix@postgres:5432/nestrix
       DATABASE_PASSWORD_FILE: /run/secrets/db_password
@@ -584,7 +584,7 @@ Several server instances can share one PostgreSQL database behind a load balance
 # docker-compose.yml (excerpt): two replicas behind one proxy, one database
 services:
   nestrix-a: &nestrix
-    image: ghcr.io/nestrix-js/nestrix-server:0.18.7@sha256:b79ec96abda1d55ffb5aece528a53a6f650f42a4dec3760a4883b8bbc3001656
+    image: ghcr.io/nestrix-js/nestrix-server:0.18.8@sha256:adc0daed30807399fbfeeecd341b5b92f86b89e35b0433e395c375db5f9dc601
     environment:
       DATABASE_URL: postgres://nestrix:${PGPASSWORD}@postgres:5432/nestrix
       NESTRIX_INGEST_KEYS: ${NESTRIX_INGEST_KEYS}
