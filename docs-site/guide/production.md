@@ -9,17 +9,17 @@ Ready-made deployments: a [Docker Swarm stack](https://github.com/nestrix-js/nes
 `:latest` moves. Pin the version **and** the digest, so a re-pushed tag cannot change what runs:
 
 ```yaml
-image: ghcr.io/nestrix-js/nestrix-server:0.18.6@sha256:876ea32afe6fa71f79733318c7096df8bb18598fa7b15bfa1a44d9663a7738a2
+image: ghcr.io/nestrix-js/nestrix-server:0.18.7@sha256:b79ec96abda1d55ffb5aece528a53a6f650f42a4dec3760a4883b8bbc3001656
 ```
 
 To read the digest of a release (the digest of the multi-architecture index is the one to pin):
 
 ```bash
-docker buildx imagetools inspect ghcr.io/nestrix-js/nestrix-server:0.18.6
+docker buildx imagetools inspect ghcr.io/nestrix-js/nestrix-server:0.18.7
 # Digest: sha256:e111be56…
 ```
 
-`0.18.6` and its digest are what `:latest` pointed to on 2026-12-29. When you move to a newer release, change the tag and the digest together; the [release notes](https://github.com/nestrix-js/nestrix/releases) say whether it needs anything beyond a restart (see [Upgrades](#upgrades)). Pin PostgreSQL and the proxy the same way; the stack and the chart do.
+`0.18.7` and its digest are what `:latest` pointed to on 2026-12-29. When you move to a newer release, change the tag and the digest together; the [release notes](https://github.com/nestrix-js/nestrix/releases) say whether it needs anything beyond a restart (see [Upgrades](#upgrades)). Pin PostgreSQL and the proxy the same way; the stack and the chart do.
 
 ## Sizing
 
