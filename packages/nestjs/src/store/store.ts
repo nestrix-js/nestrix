@@ -135,6 +135,8 @@ export interface TraceListQuery {
 export type TraceFilter = Omit<TraceListQuery, "limit" | "before" | "after">;
 
 export interface ErrorListQuery {
+  /** Only the errors of the window of `groupErrors` this long; all of them when unset. */
+  readonly windowMinutes?: number | undefined;
   readonly limit: number;
   readonly before?: string | undefined;
   readonly after?: string | undefined;
@@ -212,6 +214,7 @@ export interface TraceStore {
     windowMinutes: number,
     now?: number,
     attributes?: ReadonlyArray<readonly [string, string]>,
+    route?: string,
   ): ErrorGroupsResponse;
   /**
    * Error events by weekday and hour (UTC) and per release over the last 7 days, as far as the
@@ -1391,7 +1394,14 @@ class Store implements TraceStore {
         query.attributes !== undefined && query.attributes.length > 0
           ? query.attributes
           : undefined;
+      const from =
+        query.windowMinutes === undefined
+          ? undefined
+          : groupErrors([], query.windowMinutes, Date.now()).fromUnixMs;
       const matches = (entry: ErrorEntry): boolean => {
+        if (from !== undefined && this.errorItem(entry).timeUnixMs < from) {
+          return false;
+        }
         if (
           !matchesAttributes(entry.trace.spans, entry.trace.root, attributes)
         ) {
@@ -1424,6 +1434,7 @@ class Store implements TraceStore {
     windowMinutes: number,
     now: number = Date.now(),
     attributes?: ReadonlyArray<readonly [string, string]>,
+    route?: string,
   ): ErrorGroupsResponse {
     try {
       const filters =
@@ -1434,6 +1445,12 @@ class Store implements TraceStore {
       for (const entry of this.errors) {
         if (entry.dead) continue;
         if (!matchesAttributes(entry.trace.spans, entry.trace.root, filters)) {
+          continue;
+        }
+        if (
+          route !== undefined &&
+          routeOf(entry.trace.root ?? entry.span) !== route
+        ) {
           continue;
         }
         const item = this.errorItem(entry);

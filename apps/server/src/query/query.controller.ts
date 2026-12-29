@@ -207,7 +207,12 @@ export class QueryController {
   @Get("errors")
   @Headers()
   errors(@Req() req: RequestLike) {
-    return this.query.listErrors(parse(req, errorListSpec, this.indexedKey));
+    const v = parse(req, errorListSpec, this.indexedKey);
+    // Without a window: every stored error, as before the parameter.
+    return this.query.listErrors(
+      v,
+      v.windowMinutes === undefined ? undefined : requestWindow(this.config, v),
+    );
   }
 
   @Get("errors/groups")

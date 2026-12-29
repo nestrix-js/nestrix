@@ -104,7 +104,9 @@ export const traceTimelineSpec: StandaloneParamsSpec<TraceTimelineParamsSpec> =
     environment: { kind: "string", maxLength: 256 },
   };
 
-export const errorListSpec: ErrorListParamsSpec = {
+export const errorListSpec: Omit<ErrorListParamsSpec, "windowMinutes"> &
+  Pick<typeof rangeParams, "windowMinutes"> = {
+  windowMinutes: rangeParams.windowMinutes,
   limit: { kind: "int", min: 1, max: 200, default: 50 },
   before: { kind: "cursor", maxLength: 256 },
   after: { kind: "cursor", maxLength: 256 },
@@ -115,6 +117,7 @@ export const errorListSpec: ErrorListParamsSpec = {
 
 export const errorGroupSpec: StandaloneParamsSpec<ErrorGroupParamsSpec> = {
   ...rangeParams,
+  route: { kind: "string", maxLength: 512 },
   service: { kind: "string", maxLength: 256 },
   triage: {
     kind: "enum",

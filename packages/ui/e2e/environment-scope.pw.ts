@@ -99,7 +99,9 @@ test("All Errors: a switch shows only the new environment's rows, and an idle on
   await expect(errorRows(page)).toHaveCount(2);
   await select(page, "idle");
   await expect(errorRows(page)).toHaveCount(0);
-  await expect(page.getByText("No errors yet.")).toBeVisible();
+  await expect(
+    page.getByText("No errors in the last 15 minutes."),
+  ).toBeVisible();
   const before = mock.requests.filter((r) => /^errors\?.*after=/.test(r));
   await expect
     .poll(

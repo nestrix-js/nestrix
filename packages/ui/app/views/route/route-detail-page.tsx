@@ -406,7 +406,16 @@ export function RouteDetailPage() {
           <div className="grid gap-4 lg:grid-cols-2">
             <ErrorsCard
               rows={data.errors}
-              errorsHref={`/errors?view=all&route=${encodeURIComponent(route)}`}
+              errorsHref={`/errors?${new URLSearchParams({
+                view: "all",
+                route,
+                // Two releases have no window: the longest one there is.
+                windowMinutes: String(
+                  data.mode === "release"
+                    ? Math.max(...choices.map((c) => c.value))
+                    : windowMinutes,
+                ),
+              })}`}
             />
             <SlowestCard
               traces={data.slowest}

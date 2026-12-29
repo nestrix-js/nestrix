@@ -89,7 +89,9 @@ test("a long message is one line and opens in full", async ({ page }) => {
 
 test("an empty store says so", async ({ page }) => {
   await page.goto(url());
-  await expect(page.getByText("No errors yet.")).toBeVisible();
+  await expect(
+    page.getByText("No errors in the last 15 minutes."),
+  ).toBeVisible();
 });
 
 test("a failed first load shows an error and can be retried", async ({
@@ -142,7 +144,7 @@ test("load older appends the next page until the store ends", async ({
   await page.getByRole("button", { name: "Load older" }).click();
   await expect(rows(page)).toHaveCount(120);
   await expect(
-    page.getByText("That is everything the store holds."),
+    page.getByText("That is every error of the last 15 minutes."),
   ).toBeVisible();
   const ids = await traceIds(page);
   expect(new Set(ids).size).toBe(120);
@@ -164,9 +166,10 @@ test("the route filter lives in the URL and filters the list", async ({
     .locator("td:nth-child(4)")
     .allTextContents())
     expect(cell).toBe("/orders");
-  // The unmatched and overflow keys are not offered: no error can carry them.
+  // The overflow key is not offered: it is many routes.
   await expect(page.getByLabel("Route").locator("option")).toHaveText([
     "All routes",
+    "(unmatched)",
     "/orders",
     "/orders/:id",
   ]);
@@ -184,7 +187,9 @@ test("the route filter lives in the URL and filters the list", async ({
 test("a route with no errors says so", async ({ page }) => {
   mock.errors.push(3);
   await page.goto(url("&route=%2Fnothing"));
-  await expect(page.getByText("No errors for this route.")).toBeVisible();
+  await expect(
+    page.getByText("No errors in the last 15 minutes."),
+  ).toBeVisible();
 });
 
 // ---- grouped view (P9-04) ---------------------------------------------------------------------
@@ -349,4 +354,51 @@ test("the All toggle shows the list and back; an empty window says so; a failure
   mock.errorGroups = twoGroups;
   await page.getByRole("button", { name: "Try again" }).click();
   await expect(groupRows(page)).toHaveCount(2);
+});
+
+test("switching the view moves no control and keeps the window and the filters", async ({
+  page,
+}) => {
+  mock.errors.push(6);
+  mock.errorGroups = twoGroups;
+  mock.routeStats = generatedRoutes;
+  await page.goto(groupsUrl());
+  const toolbar = page.getByTestId("errors-toolbar");
+  await toolbar.getByRole("button", { name: "60 min" }).click();
+  await toolbar.getByLabel("Route").selectOption("/orders");
+  const places = async () => {
+    const boxes = [];
+    for (const control of [
+      toolbar.getByRole("button", { name: "Every event" }),
+      toolbar.getByRole("button", { name: "15 min" }),
+      toolbar.getByLabel("Route"),
+      page.getByRole("button", { name: "Reload" }),
+    ])
+      boxes.push(await control.boundingBox());
+    return boxes;
+  };
+  await expect(groupRows(page)).toHaveCount(2);
+  const grouped = await places();
+
+  await toolbar.getByRole("button", { name: "Every event" }).click();
+  await expect(rows(page).first()).toBeVisible();
+  expect(await places()).toEqual(grouped);
+  await expect(toolbar.getByRole("button", { name: "60 min" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(toolbar.getByLabel("Route")).toHaveValue("/orders");
+  // Both asked for the same errors.
+  for (const path of ["errors", "errors/groups"])
+    expect(
+      mock.requests.some((r) => {
+        const [name, query] = r.split("?");
+        const asked = new URLSearchParams(query);
+        return (
+          name === path &&
+          asked.get("windowMinutes") === "60" &&
+          asked.get("route") === "/orders"
+        );
+      }),
+    ).toBe(true);
 });

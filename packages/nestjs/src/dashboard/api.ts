@@ -145,6 +145,7 @@ export const traceTimelineSpec: TraceTimelineParamsSpec = {
 };
 
 export const errorListSpec: ErrorListParamsSpec = {
+  windowMinutes: { kind: "int", min: 15, max: 60, oneOf: [15, 60] },
   limit: { kind: "int", min: 1, max: 200, default: 50 },
   before: { kind: "cursor", maxLength: 256 },
   after: { kind: "cursor", maxLength: 256 },
@@ -161,6 +162,7 @@ export const errorGroupSpec: ErrorGroupParamsSpec = {
     oneOf: [15, 60],
     default: 15,
   },
+  route: { kind: "string", maxLength: 512 },
   service: { kind: "string", maxLength: 256 },
   // Accepted and ignored: the embedded dashboard has no stored triage state.
   triage: {
@@ -692,6 +694,7 @@ export function errorsHandler(
     (otherService(v, sources)
       ? undefined
       : sources.store?.listErrors({
+          windowMinutes: v.windowMinutes as number | undefined,
           limit: v.limit as number,
           before: v.before as string | undefined,
           after: v.after as string | undefined,
@@ -716,6 +719,7 @@ export function errorGroupsHandler(
           windowMinutes,
           now,
           attributeFiltersOf(parsed.values),
+          parsed.values.route as string | undefined,
         )) ?? groupErrors([], windowMinutes, now ?? Date.now());
   return ok(body);
 }

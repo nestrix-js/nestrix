@@ -73,6 +73,7 @@ export class ErrorStore {
     for (const key of q.keys())
       if (
         ![
+          "windowMinutes",
           "limit",
           "before",
           "after",
@@ -95,8 +96,12 @@ export class ErrorStore {
       cursor === "bad" || (cursor !== null && cursor.epoch !== this.epoch());
     const route = q.get("route");
     const environment = q.get("environment");
+    const windowMinutes = q.get("windowMinutes");
+    const from =
+      windowMinutes === null ? 0 : Date.now() - Number(windowMinutes) * 60_000;
     const filtered = this.items.filter(
       (i) =>
+        i.timeUnixMs >= from &&
         (!route || i.route === route) &&
         (!environment || i.environment === environment),
     );

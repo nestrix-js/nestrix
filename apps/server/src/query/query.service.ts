@@ -142,6 +142,7 @@ import {
   bucketMsFor,
   DAY_MS,
   MINUTE_MS,
+  type ResolvedWindow,
   windowOf,
   windowOptionsFor,
 } from "./window.js";
@@ -822,10 +823,19 @@ export class QueryService {
 
   // ---- errors ----------------------------------------------------------------------------------
 
-  async listErrors(v: Values): Promise<ErrorListResponse> {
+  async listErrors(
+    v: Values,
+    window?: ResolvedWindow,
+  ): Promise<ErrorListResponse> {
     const limit = v.limit as number;
     const params = new Params();
     const where = scopeSql(scopeOf(v), params.add, "s");
+    if (window !== undefined) {
+      // From where the groups of that window start. No end: a poll goes on from its head, so an
+      // error whose app's clock is ahead would never be listed.
+      const { fromUnixMs } = groupErrors([], window.windowMinutes, window.now);
+      where.push(`s.start_time >= ${params.add(new Date(fromUnixMs))}`);
+    }
     const json = attributesJson(v);
     const attributes = json === undefined ? undefined : params.add(json);
     const position = (cursor: ErrorPosition, operator: "<" | ">"): string =>
@@ -935,11 +945,10 @@ export class QueryService {
       // position cursor the rows after it are the newest by start, so they are the first page;
       // after an ingest-order head they need not be, so answer the first page itself.
       if (afterSeq) {
-        const fresh = await this.listErrors({
-          ...v,
-          after: undefined,
-          before: undefined,
-        });
+        const fresh = await this.listErrors(
+          { ...v, after: undefined, before: undefined },
+          window,
+        );
         return { ...fresh, reset: true };
       }
       reset = true;
@@ -998,6 +1007,7 @@ export class QueryService {
     // D-102: the groups (and their history) of the traces with these attribute values only.
     const attributes =
       filters === undefined ? undefined : attributesJson(filters);
+    const route = filters?.route;
     const [inWindow, earlier, stored] = await Promise.all([
       // Both ends of the window in SQL, before the newest-first cap: newer errors cannot crowd out
       // a historical window's occurrences (audit, D-107).
@@ -1009,6 +1019,7 @@ export class QueryService {
         {
           until: new Date(now + 1),
           attributes,
+          route,
           ...(overview && { counted: { bucketMs: empty.bucketMs } }),
         },
       ),
@@ -1019,7 +1030,7 @@ export class QueryService {
             new Date(empty.fromUnixMs),
             scope,
             HISTORY_ROW_CAP,
-            { attributes, counted: {} },
+            { attributes, route, counted: {} },
           ),
       loadTriaged(this.pool, scope),
     ]);
@@ -1086,6 +1097,7 @@ export class QueryService {
       until?: Date;
       ascending?: boolean;
       attributes?: string | undefined;
+      route?: unknown;
       after?: { startTime: string; traceId: string; spanId: string };
       /**
        * The sync's start-time read of rows stored before its switch to ingest order (D-114):
@@ -1130,6 +1142,9 @@ export class QueryService {
     where.push(...scopeSql(scope, params.add, "s"));
     if (options.attributes !== undefined) {
       where.push(attributesSql(params.add(options.attributes), stored));
+    }
+    if (options.route !== undefined) {
+      where.push(errorRouteSql(options.route, params.add, stored));
     }
     const dir = options.ascending === true ? "ASC" : "DESC";
     const rest = `WHERE ${where.join(" AND ")}`;

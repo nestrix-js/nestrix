@@ -195,3 +195,35 @@ describe("hasErrors", () => {
     ).toEqual([traceId(9)]);
   });
 });
+
+describe("the views of the errors", () => {
+  it("the list and the groups have the same errors for a window and a route", () => {
+    const { store, end } = attached();
+    const now = Date.now();
+    const failed = (trace: number, route: string, minutesAgo: number) =>
+      fakeSpan({
+        trace,
+        id: spanId(),
+        kind: 1,
+        name: `GET ${route}`,
+        startMs: now - minutesAgo * 60_000,
+        attributes: { "http.request.method": "GET", "http.route": route },
+        status: ERROR,
+      });
+    end(
+      failed(1, "/orders", 50),
+      failed(2, "/users", 5),
+      failed(3, "/orders", 2),
+    );
+    const listed = (windowMinutes?: number, route?: string) =>
+      store.listErrors({ limit: 50, windowMinutes, route }).items.length;
+    const counted = (windowMinutes: number, route?: string) =>
+      store
+        .groupErrors(windowMinutes, now, undefined, route)
+        .groups.reduce((n, g) => n + g.count, 0);
+    expect([listed(15), counted(15)]).toEqual([2, 2]);
+    expect([listed(60), counted(60)]).toEqual([3, 3]);
+    expect([listed(15, "/orders"), counted(15, "/orders")]).toEqual([1, 1]);
+    expect(listed()).toBe(3);
+  });
+});

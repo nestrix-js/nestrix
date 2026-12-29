@@ -80,7 +80,7 @@ export function insightHref(link: InsightLink): string {
     slos: "/slos",
   };
   const query = new URLSearchParams({
-    // The grouped errors view does not read a route from its link; the full list does.
+    // The errors of one route are few enough to be listed one by one.
     ...(link.view === "errors" && link.params.route ? { view: "all" } : {}),
     ...link.params,
   }).toString();
