@@ -129,10 +129,14 @@ class Series {
   readonly errors = new Uint32Array(WINDOW_BUCKETS);
   readonly max = new Float64Array(WINDOW_BUCKETS);
   readonly hist = new Uint32Array(WINDOW_BUCKETS * HISTOGRAM_BUCKETS);
-  constructor(
-    readonly method: string,
-    readonly route: string,
-  ) {}
+  readonly method: string;
+  readonly route: string;
+
+  // Not parameter properties: tests run this source by Node itself, which only strips types.
+  constructor(method: string, route: string) {
+    this.method = method;
+    this.route = route;
+  }
 }
 
 export class RouteStatistics {
