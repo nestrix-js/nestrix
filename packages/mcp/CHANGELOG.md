@@ -1,5 +1,11 @@
 # @nestrix-js/mcp
 
+## 0.18.8
+
+### Patch Changes
+
+- [#198](https://github.com/nestrix-js/nestrix/pull/198) [`af5da5c`](https://github.com/nestrix-js/nestrix/commit/af5da5ca782b69bb5b711a78a1e1c87bc80779be) Thanks [@lamberto15](https://github.com/lamberto15)! - A request that no route took (a static file, a 404) is shown with its path, `GET /favicon.ico`, in the request list, on its page and in the MCP tools, instead of its method alone. The statistics keep `(unmatched)`.
+
 ## 0.18.7
 
 No changes in this release.
