@@ -33,6 +33,7 @@ export const matching: TraceListParamsSpec = {
 };
 
 export const matchingErrors: ErrorListParamsSpec = {
+  windowMinutes: { kind: "int", min: 15, max: 60, oneOf: [15, 60] },
   limit: { kind: "int", min: 1, max: 200, default: 50 },
   before: { kind: "cursor", maxLength: 256 },
   after: { kind: "cursor", maxLength: 256 },
