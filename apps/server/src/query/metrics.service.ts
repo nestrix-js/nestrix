@@ -602,7 +602,8 @@ export class MetricsService {
       | { bounds: number[]; sums: (number[] | undefined)[] }
       | undefined;
     let best = -1;
-    for (const g of byBounds.values()) {
+    // By name, as the rows come in any order: of two with as many values, always the same one.
+    for (const [, g] of [...byBounds].sort(([a], [b]) => (a < b ? -1 : 1))) {
       if (g.total > best) {
         best = g.total;
         chosen = g;

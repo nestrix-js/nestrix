@@ -316,7 +316,7 @@ async function tookFromMinutes(db: pg.Pool, q: Range, stepMs: number) {
   });
   const total = (of: number[][]) => of.flat().reduce((a, b) => a + b, 0);
   const [bounds, of] = [...sums].sort(
-    ([, a], [, b]) => total(b) - total(a),
+    ([x, a], [y, b]) => total(b) - total(a) || (x < y ? -1 : 1),
   )[0] ?? ["", []];
   return [0.5, 0.95, 0.99].map((p) =>
     Array.from({ length: steps }, (_, k) =>
@@ -576,6 +576,42 @@ describe.skipIf(noDatabase)(`hours ${skipReason}`, () => {
     // So from the second point of the widest step on.
     await compare({ fromMs: oldest(1) + 2 * HOUR, toMs: NOW, scope: {} });
     expect(errors).toEqual([]);
+  });
+
+  it("of two sets of bounds with as many values, the same one is shown whichever comes first", async () => {
+    const at = NOW - 20 * MIN;
+    for (const [service, sets] of [
+      [
+        "tie-1",
+        [
+          [1, 10],
+          [5, 50],
+        ],
+      ],
+      [
+        "tie-2",
+        [
+          [5, 50],
+          [1, 10],
+        ],
+      ],
+    ] as const) {
+      for (const [i, bounds] of sets.entries())
+        await db.pool.query(
+          `INSERT INTO metric_minutes (minute, service_name, instance_id, metric_name, series_key, attributes, kind, unit, temporality, time_ns, start_ns, bounds, buckets, hist_count, hist_sum)
+           VALUES (date_trunc('minute', $1::timestamptz), $2, 'i', 'tied', $3, '{}', 'histogram', 's', 'delta', $4, 1, $5, '{3,0,0}', 3, 1)`,
+          [new Date(at), service, `k${i}`, BigInt(at) * 1_000_000n, bounds],
+        );
+      const chart = await metrics.series({
+        metric: "tied",
+        service,
+        fromUnixMs: at - HOUR,
+        toUnixMs: NOW,
+        stepMs: HOUR,
+      });
+      const median = chart.series[0]?.values.filter((v) => v !== null);
+      expect(median, service).toEqual([0.5]);
+    }
   });
 
   it("an automatic step above 15 minutes is whole hours", async () => {
