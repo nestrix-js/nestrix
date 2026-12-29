@@ -89,7 +89,9 @@ test("a long message is one line and opens in full", async ({ page }) => {
 
 test("an empty store says so", async ({ page }) => {
   await page.goto(url());
-  await expect(page.getByText("No errors in the last 15 minutes.")).toBeVisible();
+  await expect(
+    page.getByText("No errors in the last 15 minutes."),
+  ).toBeVisible();
 });
 
 test("a failed first load shows an error and can be retried", async ({

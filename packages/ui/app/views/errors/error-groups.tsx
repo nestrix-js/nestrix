@@ -10,8 +10,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { ChevronDown, ChevronRight, RefreshCw } from "lucide-react";
-import type * as React from "react";
+import { ChevronDown, ChevronRight, } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import { DataTableSkeleton } from "@/components/data-table/data-table-skeleton";
