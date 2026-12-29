@@ -1,5 +1,15 @@
 # @nestrix-js/ui
 
+## 0.18.7
+
+### Patch Changes
+
+- [#193](https://github.com/nestrix-js/nestrix/pull/193) [`012b68e`](https://github.com/nestrix-js/nestrix/commit/012b68eaa8feaef7df7ba30d3de279dddd7ccf3b) Thanks [@lamberto15](https://github.com/lamberto15)! - The Errors page keeps the chosen groups (Active, Resolved, Ignored or All) when you switch between Grouped and Every event.
+
+- [#193](https://github.com/nestrix-js/nestrix/pull/193) [`012b68e`](https://github.com/nestrix-js/nestrix/commit/012b68eaa8feaef7df7ba30d3de279dddd7ccf3b) Thanks [@lamberto15](https://github.com/lamberto15)! - The page of `(other)`, which adds up the routes past the 500 the statistics keep apart, says that it is not one route instead of that it may not exist.
+
+- [#193](https://github.com/nestrix-js/nestrix/pull/193) [`012b68e`](https://github.com/nestrix-js/nestrix/commit/012b68eaa8feaef7df7ba30d3de279dddd7ccf3b) Thanks [@lamberto15](https://github.com/lamberto15)! - A grey bar under "Where the time went" says, on hover and to screen readers, that the time by kind of work is not available.
+
 ## 0.18.6
 
 ### Patch Changes
