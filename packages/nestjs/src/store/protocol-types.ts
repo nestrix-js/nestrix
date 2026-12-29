@@ -61,6 +61,7 @@ export interface TraceSummary {
   name: string;
   method?: string;
   route?: string;
+  path?: string;
   statusCode?: number;
   error: boolean;
   startTimeUnixMs: number;

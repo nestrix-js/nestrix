@@ -204,6 +204,20 @@ describe("traces", () => {
     });
   });
 
+  it("lists the path of a request that no route took, and of no other", () => {
+    const { store, end } = attached();
+    const attributes = {
+      "http.request.method": "GET",
+      "url.path": "/favicon.ico",
+    };
+    end(
+      serverRoot(1, { name: "GET", attributes }),
+      serverRoot(2, { attributes: { ...attributes, "http.route": "/:file" } }),
+    );
+    const { items } = store.listTraces({ limit: 10 });
+    expect(items.map((t) => t.path)).toEqual([undefined, "/favicon.ico"]);
+  });
+
   it("appends late child spans to a listed trace without moving it in the list", () => {
     const { store, end } = attached();
     const root = spanId();

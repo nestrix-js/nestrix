@@ -300,7 +300,9 @@ export function renderTrace(
   const routeRaw = str(root.attributes["http.route"]);
   const route = routeRaw === undefined ? undefined : clean(routeRaw, 160);
   const statusCode = root.attributes["http.response.status_code"];
-  const title = method && route ? `${method} ${route}` : clean(root.name, 160);
+  const target = route ?? clean(str(root.attributes["url.path"]) ?? "", 160);
+  const title =
+    method && target ? `${method} ${target}` : clean(root.name, 160);
   const head = [
     `${title}${typeof statusCode === "number" ? ` -> ${statusCode}` : ""}`,
     fmtMs(traceMs),

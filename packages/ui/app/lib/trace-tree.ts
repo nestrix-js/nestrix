@@ -6,6 +6,19 @@ import type { SpanRecord } from "@nestrix-js/protocol";
 export const isErrorSpan = (span: SpanRecord): boolean =>
   span.status.code === "error";
 
+/**
+ * A span's name to show. A request that no route took is named after its method alone (`GET`), as
+ * the conventions ask, so its recorded path is added: `GET /favicon.ico`.
+ */
+export function spanName(span: SpanRecord): string {
+  const path = span.attributes["url.path"];
+  return span.kind === "server" &&
+    span.name === span.attributes["http.request.method"] &&
+    typeof path === "string"
+    ? `${span.name} ${path}`
+    : span.name;
+}
+
 export interface TreeNode {
   span: SpanRecord;
   /** Children by start time. */

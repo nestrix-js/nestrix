@@ -328,6 +328,7 @@ interface Page<T> {
 
 const ATTR_METHOD = "http.request.method";
 const ATTR_ROUTE = "http.route";
+const ATTR_PATH = "url.path";
 const ATTR_STATUS = "http.response.status_code";
 const ATTR_USER_ID = "user.id";
 const ATTR_SERVICE_VERSION = "service.version";
@@ -1161,6 +1162,9 @@ class Store implements TraceStore {
     if (method !== undefined) item.method = method;
     const route = stringAttr(root, ATTR_ROUTE);
     if (route !== undefined) item.route = route;
+    const path = stringAttr(root, ATTR_PATH);
+    if (route === undefined && item.type === "http" && path !== undefined)
+      item.path = path;
     const statusCode = statusCodeOf(root);
     if (statusCode !== undefined) item.statusCode = statusCode;
     const release = releaseOf(entry);

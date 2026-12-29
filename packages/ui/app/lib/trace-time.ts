@@ -3,7 +3,7 @@
 import type { SpanRecord } from "@nestrix-js/protocol";
 
 import { isDbSpan } from "@/lib/trace-insights";
-import type { TraceTree, TreeNode } from "@/lib/trace-tree";
+import { spanName, type TraceTree, type TreeNode } from "@/lib/trace-tree";
 
 export type TimeCategory =
   | "database"
@@ -133,7 +133,7 @@ export function timeBreakdown(tree: TraceTree, topN = 5): TimeBreakdown {
     const key = cls !== undefined ? `class:${cls}` : `span:${span.spanId}`;
     const item = items.get(key) ?? {
       key,
-      label: cls ?? span.name,
+      label: cls ?? spanName(span),
       category,
       selfMs: 0,
       pct: 0,

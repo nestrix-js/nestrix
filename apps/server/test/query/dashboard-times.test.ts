@@ -34,6 +34,7 @@ const root = (
   startMs: number,
   durationMs: number,
   route: string | null = "/items/:id",
+  path = `/items/${trace}`,
 ) =>
   span({
     traceId: tid(trace),
@@ -43,6 +44,7 @@ const root = (
     durationMs,
     attributes: {
       "http.request.method": "GET",
+      "url.path": path,
       ...(route === null ? {} : { "http.route": route }),
     },
   });
@@ -129,6 +131,22 @@ describe.skipIf(noDatabase)(`dashboard times ${skipReason}`, () => {
     // A late span.
     await write("shop", [db(2, AT + 1002, 20)]);
     expect(await timeOf(2)).toEqual({ db: 30, other: 70 });
+  });
+
+  it("answers the path of a request that no route took, and of no other", async () => {
+    await write("files", [
+      root(40, AT, 5, null, "/favicon.ico"),
+      root(41, AT, 5),
+    ]);
+    const { items } = await server.json<TraceListResponse>(
+      "/api/v1/traces?service=files",
+    );
+    expect(new Map(items.map((i) => [i.traceId, i.path]))).toEqual(
+      new Map([
+        [tid(40), "/favicon.ico"],
+        [tid(41), undefined],
+      ]),
+    );
   });
 
   it("names the trace that repeated a statement the most, the newest of equals", async () => {

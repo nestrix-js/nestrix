@@ -165,6 +165,11 @@ export interface TraceSummary {
   name: string;
   method?: string;
   route?: string;
+  /**
+   * The request's path as recorded (`url.path`), when no route took it (a static file, a 404).
+   * Absent from older backends.
+   */
+  path?: string;
   statusCode?: number;
   /** True under the error definition (5xx, thrown handler, exception event or error status on the root). */
   error: boolean;
