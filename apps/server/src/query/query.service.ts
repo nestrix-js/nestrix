@@ -63,6 +63,7 @@ import {
   type TriageFilter,
   triageView,
 } from "../errors/triage.js";
+import { UNMATCHED_ROUTE } from "../storage/derive.js";
 import { primaryException } from "../storage/error-facts.js";
 import {
   addHistograms,
@@ -131,6 +132,7 @@ import {
 import { targetOf } from "./targets.js";
 import {
   durationWhere,
+  errorRouteSql,
   FactsFilter,
   kindWhere,
   tagsWhere,
@@ -857,7 +859,6 @@ export class QueryService {
     // which are read from the spans in the same statement: the head below covers them too. Not a
     // poll, which goes by `ingest_seq`, nor while the occurrences stored before are still copied.
     const stored = !afterSeq && (await this.rollups.freshErrors()) === 0;
-    const route = v.route === undefined ? undefined : params.add(v.route);
     const size = params.add(limit + 1);
     const read = (
       table: "spans" | "error_occurrences",
@@ -882,17 +883,17 @@ export class QueryService {
       read("spans", [
         occurrenceSql("s"),
         ...conditions,
-        ...(route === undefined
+        ...(v.route === undefined
           ? []
-          : [
-              `EXISTS (SELECT 1 FROM traces t WHERE t.trace_id = s.trace_id AND t.http_route = ${route})`,
-            ]),
+          : [errorRouteSql(v.route, params.add, false)]),
       ]);
     const queued = "(SELECT trace_id FROM error_occurrence_queue)";
     const pageSql = stored
       ? `${read("error_occurrences", [
           `s.trace_id NOT IN ${queued}`,
-          ...(route === undefined ? [] : [`s.root_route = ${route}`]),
+          ...(v.route === undefined
+            ? []
+            : [errorRouteSql(v.route, params.add, true)]),
         ])} UNION ALL ${fromSpans(`s.trace_id = ANY (ARRAY${queued})`)}`
       : fromSpans();
     // The page and the head in one statement, so one snapshot (audit): an error committed while
@@ -1192,10 +1193,7 @@ export class QueryService {
       `s.start_time <= ${ev.add(to)}`,
       ...scopeSql(scope, ev.add, "s"),
     ];
-    if (route !== undefined)
-      evWhere.push(
-        `${stored ? "s.root_route" : "t.http_route"} = ${ev.add(route)}`,
-      );
+    if (route !== undefined) evWhere.push(errorRouteSql(route, ev.add, stored));
     const events = await this.rows<{
       dow: number;
       hour: number;
@@ -1775,7 +1773,8 @@ export class QueryService {
         stored
           ? `sum(traces - server_errors - client_errors)::int AS ok,
               sum(client_errors)::int AS client_error, sum(server_errors)::int AS server_error
-         FROM (SELECT *, minute AS start_time, route AS http_route, method AS http_method FROM trace_minutes) t`
+         FROM (SELECT *, minute AS start_time, nullif(route, '${UNMATCHED_ROUTE}') AS http_route, method AS http_method,
+                      CASE WHEN method IS NOT NULL THEN 'http' END AS trace_type FROM trace_minutes) t`
           : `count(*) FILTER (WHERE NOT is_error AND coalesce(http_status, 0) < 400)::int AS ok,
               count(*) FILTER (WHERE NOT is_error AND http_status BETWEEN 400 AND 499)::int AS client_error,
               count(*) FILTER (WHERE is_error OR coalesce(http_status, 0) >= 500)::int AS server_error

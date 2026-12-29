@@ -15,7 +15,7 @@ import { KpiStrip, StatTile } from "@/components/kit/stat-tile";
 import { EmptyState, ErrorState } from "@/components/kit/states";
 import { Badge } from "@/components/ui/badge";
 import { Select } from "@/components/ui/select";
-import { getRouteExplain } from "@/lib/api";
+import { getMeta, getRouteExplain } from "@/lib/api";
 import { pollInterval, usePaused } from "@/lib/live";
 import {
   DEFAULT_WINDOW,
@@ -25,7 +25,7 @@ import {
 import { routeWindowParser, stringParser } from "@/lib/params";
 import { useService } from "@/lib/service";
 import { useNow } from "@/lib/use-now";
-import { windowText } from "@/lib/windows";
+import { windowChoices, windowLabel, windowText } from "@/lib/windows";
 import {
   explainParams,
   noTraces,
@@ -125,6 +125,11 @@ export function RouteDetailPage() {
     placeholderData: keepPreviousData,
   });
   const data = explain.data;
+  const meta = useQuery({ queryKey: ["meta"], queryFn: getMeta });
+  const choices = windowChoices(meta.data?.statistics.windowMinutesOptions);
+  // The window of the link that led here, until the answer lists it too.
+  if (!choices.some((c) => c.value === windowMinutes))
+    choices.push({ value: windowMinutes, label: windowLabel(windowMinutes) });
   // Six of the cards are sampled traces; the page says so once, and the exceptions (the counted
   // statistics) say so themselves.
   useRegisterPageSource(route === null ? undefined : "traces");
@@ -238,17 +243,22 @@ export function RouteDetailPage() {
             onChange={(e) => {
               const v = e.target.value;
               if (v === "release") void setQuery({ compare: "release" });
-              else
+              else {
+                const minutes = Number(v.slice("window-".length));
                 void setQuery({
                   compare: null,
                   releaseA: null,
                   releaseB: null,
-                  windowMinutes: v === "window-60" ? 60 : null,
+                  windowMinutes: minutes === DEFAULT_WINDOW ? null : minutes,
                 });
+              }
             }}
           >
-            <option value="window-15">Previous window, 15 min</option>
-            <option value="window-60">Previous window, 60 min</option>
+            {choices.map((c) => (
+              <option key={c.value} value={`window-${c.value}`}>
+                Previous window, {c.label}
+              </option>
+            ))}
             <option value="release" disabled={releases.length < 2}>
               Release against release
             </option>

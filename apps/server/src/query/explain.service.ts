@@ -20,6 +20,7 @@ import {
 import { timeKeyOf } from "./overview-compute.js";
 import { type Scope, scopeSql } from "./scope.js";
 import { TARGET_KEYS, targetOf } from "./targets.js";
+import { routeSql } from "./trace-filters.js";
 
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
@@ -216,7 +217,8 @@ export class ExplainService {
   ): Promise<{ rows: TraceSqlRow[]; total: number }> {
     const count = counted ? await this.count(filter, side) : undefined;
     const p = new Params();
-    const where = [`http_route = ${p.add(filter.route)}`];
+    const route = routeSql(filter.route, p.add);
+    const where = [route];
     if (filter.method !== undefined) {
       where.push(`http_method = ${p.add(filter.method)}`);
     }
@@ -257,7 +259,7 @@ export class ExplainService {
                               FROM generate_series(0, ${PARTS - 1}) part) part
         CROSS JOIN LATERAL (
          SELECT seq FROM traces
-          WHERE http_route = $1 AND seq >= ceil(part.since)::bigint AND seq < ceil(part.until)::bigint
+          WHERE ${route} AND seq >= ceil(part.since)::bigint AND seq < ceil(part.until)::bigint
             AND hashint8(seq) & ${HASHES - 1} < ${p.add(Math.ceil(picked))}::int
          OFFSET 0) i
         CROSS JOIN LATERAL (${select} AND seq = i.seq ORDER BY seq LIMIT 1) t

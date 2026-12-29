@@ -11,7 +11,12 @@ import { BUCKET_MS } from "../stats/route-stats.js";
 import { targetOf } from "../store/app-map.js";
 import type { MapNodeKind, SpanRecord } from "../store/protocol-types.js";
 import { statementOf } from "../store/queries.js";
-import { isErrorSpan, statusCodeOf, type TraceStore } from "../store/store.js";
+import {
+  isErrorSpan,
+  routeOf,
+  statusCodeOf,
+  type TraceStore,
+} from "../store/store.js";
 import {
   computeExplain,
   type ExplainSideInput,
@@ -124,7 +129,7 @@ export function buildEmbeddedExplain(
       store?.scanTraces(
         releaseMode ? 0 : prevFromMs,
         (root, spans, resource, traceId) => {
-          if (root.attributes["http.route"] !== req.route) return;
+          if (routeOf(root) !== req.route) return;
           const m = root.attributes["http.request.method"];
           if (method !== undefined && m !== method) return;
           const release = resource["service.version"];
