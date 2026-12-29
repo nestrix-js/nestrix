@@ -1,23 +1,18 @@
 import type { ErrorItem } from "@nestrix-js/protocol";
-import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { ChevronDown, ChevronRight, RefreshCw } from "lucide-react";
-import { useQueryState, useQueryStates } from "nuqs";
-import type * as React from "react";
+import { ChevronDown, ChevronRight } from "lucide-react";
+import { useQueryState } from "nuqs";
 import { useMemo, useState } from "react";
 
 import { DataTableSkeleton } from "@/components/data-table/data-table-skeleton";
 import { BarChart } from "@/components/kit/bar-chart";
 import { Chip } from "@/components/kit/chip";
-import { PageHeader } from "@/components/kit/page-header";
 import { Section } from "@/components/kit/section";
-import { SegmentedControl } from "@/components/kit/segmented-control";
 import { SkeletonKpiStrip } from "@/components/kit/skeletons";
 import { KpiStrip, StatTile } from "@/components/kit/stat-tile";
 import { EmptyState, ErrorState } from "@/components/kit/states";
 import { RelativeTimeCard } from "@/components/relative-time-card";
 import { Button } from "@/components/ui/button";
-import { Select } from "@/components/ui/select";
 import {
   Table,
   TableBody,
@@ -26,21 +21,21 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { getErrors, getRoutes } from "@/lib/api";
+import { getErrors } from "@/lib/api";
 import { formatRelative } from "@/lib/format";
-import {
-  attributeParams,
-  errorFilterParsers,
-  filterErrorsByType,
-  viewParser,
-} from "@/lib/params";
+import { attributeParams, filterErrorsByType, viewParser } from "@/lib/params";
 import { useService } from "@/lib/service";
 import { useCursorList } from "@/lib/use-cursor-list";
 import { useNow } from "@/lib/use-now";
+import { windowLabel, windowText } from "@/lib/windows";
 import { ErrorGroups } from "@/views/errors/error-groups";
+import {
+  ErrorsHeader,
+  isFiltered,
+  typeHref,
+  useErrorFilters,
+} from "@/views/errors/errors-header";
 import { NO_TYPE, typeCounts } from "@/views/errors/errors-stats";
-import { AttributeFilter } from "@/views/requests/attribute-filter";
-import { OTHER_ROUTE, UNMATCHED_ROUTE } from "@/views/routes/route-stats";
 
 const COLUMNS = 5;
 const SOURCE = "from sampled traces";
@@ -143,121 +138,33 @@ function ErrorRow({ item }: { item: ErrorItem }) {
   );
 }
 
-function AllErrors({ viewToggle }: { viewToggle: React.ReactNode }) {
-  const [filters, setFilters] = useQueryStates(errorFilterParsers);
+function AllErrors() {
+  const [filters] = useErrorFilters();
+  const { windowMinutes } = filters;
   const [service] = useService();
   const now = useNow();
   const params = useMemo(
     () => ({
+      windowMinutes,
       route: filters.route ?? undefined,
       service,
       ...attributeParams(filters.attrKey, filters.attrValue),
     }),
-    [filters.route, filters.attrKey, filters.attrValue, service],
+    [windowMinutes, filters.route, filters.attrKey, filters.attrValue, service],
   );
   const list = useCursorList({ name: "errors", params, fetchPage: getErrors });
-
-  // Route names for the filter; the same query the request list's facet uses.
-  const routeStats = useQuery({
-    queryKey: ["routes", "facet", service],
-    queryFn: () => getRoutes({ service }),
-    staleTime: 30_000,
-  });
-  const routeOptions = useMemo(() => {
-    const names = new Set(
-      (routeStats.data?.routes ?? [])
-        .map((r) => r.route)
-        .filter((r) => r !== UNMATCHED_ROUTE && r !== OTHER_ROUTE),
-    );
-    // A route from the URL stays selectable even when the statistics no longer list it.
-    if (filters.route) names.add(filters.route);
-    return [...names].sort();
-  }, [routeStats.data, filters.route]);
-
-  const filtered =
-    filters.route !== null ||
-    filters.type !== null ||
-    filters.attrValue !== null;
   const shown = useMemo(
     () => filterErrorsByType(list.items, filters.type),
     [list.items, filters.type],
   );
   const types = useMemo(() => typeCounts(shown), [shown]);
-  const routeQuery = filters.route
-    ? `&route=${encodeURIComponent(filters.route)}`
-    : "";
-
-  const toolbar = (
-    <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-muted/30 p-2">
-      <label className="flex items-center gap-2 text-sm">
-        <span className="text-muted-foreground">Route</span>
-        <Select
-          size="sm"
-          value={filters.route ?? ""}
-          onChange={(e) => void setFilters({ route: e.target.value || null })}
-        >
-          <option value="">All routes</option>
-          {routeOptions.map((route) => (
-            <option key={route} value={route}>
-              {route}
-            </option>
-          ))}
-        </Select>
-      </label>
-      <AttributeFilter
-        attrKey={filters.attrKey}
-        attrValue={filters.attrValue}
-        onChange={(next) => void setFilters(next)}
-      />
-      {filters.type !== null && (
-        <span
-          data-testid="type-filter"
-          className="flex items-center gap-2 text-sm"
-        >
-          <span className="text-muted-foreground">Type</span>
-          <code className="rounded bg-secondary px-2 py-0.5 text-xs">
-            {filters.type}
-          </code>
-          <Button
-            size="sm"
-            variant="outline"
-            data-testid="clear-type-filter"
-            onClick={() => void setFilters({ type: null })}
-          >
-            Clear
-          </Button>
-        </span>
-      )}
-      {filtered && (
-        <Button variant="ghost" size="sm" onClick={() => void setFilters(null)}>
-          Reset
-        </Button>
-      )}
-    </div>
-  );
 
   return (
     <div className="space-y-6" data-testid="errors-all">
-      <PageHeader
-        title="Errors"
-        description="Every error event in the store, newest first"
-        source="traces"
-        controls={
-          <>
-            {viewToggle}
-            <Button
-              variant="ghost"
-              size="sm"
-              aria-label="Reload"
-              onClick={list.reload}
-            >
-              <RefreshCw />
-              Reload
-            </Button>
-          </>
-        }
+      <ErrorsHeader
+        description="Every error event, newest first"
+        onReload={list.reload}
       />
-      {toolbar}
 
       {list.status === "loading" && (
         <>
@@ -280,7 +187,9 @@ function AllErrors({ viewToggle }: { viewToggle: React.ReactNode }) {
               label="Events loaded"
               value={shown.length.toLocaleString("en")}
               unit={
-                list.hasOlder ? "so far, older ones available" : "all stored"
+                list.hasOlder
+                  ? "so far, older ones available"
+                  : `in ${windowLabel(windowMinutes)}`
               }
               source={SOURCE}
             />
@@ -324,7 +233,7 @@ function AllErrors({ viewToggle }: { viewToggle: React.ReactNode }) {
                   ...(t.label === NO_TYPE
                     ? {}
                     : {
-                        to: `/errors?view=all&type=${encodeURIComponent(t.type ?? t.label)}${routeQuery}`,
+                        to: typeHref(t.type ?? t.label, filters),
                       }),
                 }))}
               />
@@ -363,14 +272,13 @@ function AllErrors({ viewToggle }: { viewToggle: React.ReactNode }) {
             <EmptyState title="No loaded errors of this type.">
               Load older events or clear the type filter.
             </EmptyState>
-          ) : filtered ? (
-            <EmptyState title="No errors for this route.">
-              Pick another route or reset the filter.
-            </EmptyState>
           ) : (
-            <EmptyState title="No errors yet.">
-              Failed requests and spans appear here. Send a failing request to
-              your app and it shows up within a few seconds.
+            <EmptyState
+              title={`No errors in the last ${windowText(windowMinutes)}.`}
+            >
+              {isFiltered(filters)
+                ? "Try a longer window, or reset the filters."
+                : "Failed requests and spans appear here. Try a longer window, or send a failing request to your app."}
             </EmptyState>
           )}
           <div className="flex flex-col items-center gap-2">
@@ -390,7 +298,7 @@ function AllErrors({ viewToggle }: { viewToggle: React.ReactNode }) {
             ) : (
               list.items.length > 0 && (
                 <p className="text-xs text-muted-foreground">
-                  That is everything the store holds.
+                  That is every error of the last {windowText(windowMinutes)}.
                 </p>
               )
             )}
@@ -401,28 +309,11 @@ function AllErrors({ viewToggle }: { viewToggle: React.ReactNode }) {
   );
 }
 
-const VIEWS = [
-  { value: "grouped", label: "Grouped" },
-  { value: "all", label: "Every event" },
-] as const;
-
 export function ErrorsPage() {
-  const [view, setView] = useQueryState("view", viewParser);
-  const viewToggle = (
-    <SegmentedControl
-      label="Error view"
-      options={VIEWS}
-      value={view}
-      onChange={(v) => void setView(v)}
-    />
-  );
+  const [view] = useQueryState("view", viewParser);
   return (
     <section className="space-y-6" aria-label="Errors">
-      {view === "grouped" ? (
-        <ErrorGroups viewToggle={viewToggle} />
-      ) : (
-        <AllErrors viewToggle={viewToggle} />
-      )}
+      {view === "grouped" ? <ErrorGroups /> : <AllErrors />}
     </section>
   );
 }

@@ -11,7 +11,6 @@ import {
 } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { ChevronDown, ChevronRight, RefreshCw } from "lucide-react";
-import { useQueryStates } from "nuqs";
 import type * as React from "react";
 import { useMemo, useState } from "react";
 
@@ -28,7 +27,6 @@ import {
 } from "@/components/kit/donut";
 import { donutSlices, releaseName } from "@/components/kit/format";
 import { Heatmap } from "@/components/kit/heatmap";
-import { PageHeader } from "@/components/kit/page-header";
 import { PageNote } from "@/components/kit/page-note";
 import { Section } from "@/components/kit/section";
 import { SegmentedControl } from "@/components/kit/segmented-control";
@@ -46,13 +44,19 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { getErrorInsights, getMeta, triageErrorGroup } from "@/lib/api";
+import { getErrorInsights, triageErrorGroup } from "@/lib/api";
 import { useCanAdmin } from "@/lib/can-admin";
 import { pollInterval, usePaused } from "@/lib/live";
-import { DEFAULT_WINDOW, errorGroupsQuery } from "@/lib/page-queries";
-import { attributeFilterParsers, attributeParams } from "@/lib/params";
+import { errorGroupsQuery } from "@/lib/page-queries";
+import { attributeParams, filterErrorsByType } from "@/lib/params";
 import { useService } from "@/lib/service";
-import { windowChoices, windowLabel, windowText } from "@/lib/windows";
+import { windowLabel, windowText } from "@/lib/windows";
+import {
+  type ErrorFilters,
+  ErrorsHeader,
+  typeHref,
+  useErrorFilters,
+} from "@/views/errors/errors-header";
 import {
   bucketTotals,
   type GroupState,
@@ -76,7 +80,6 @@ import {
   typeBreakdown,
   WEEKDAYS,
 } from "@/views/errors/errors-stats";
-import { AttributeFilter } from "@/views/requests/attribute-filter";
 
 const COLUMNS = 8;
 const SOURCE = "from sampled traces";
@@ -127,6 +130,7 @@ function GroupRow({
   color,
   max,
   windowMinutes,
+  filters,
   onTriage,
   triagePending,
 }: {
@@ -135,6 +139,7 @@ function GroupRow({
   color: string;
   max: number;
   windowMinutes: number;
+  filters: ErrorFilters;
   /** Absent on the embedded dashboard, which has no stored triage. */
   onTriage: ((action: TriageAction) => void) | undefined;
   triagePending: boolean;
@@ -255,9 +260,7 @@ function GroupRow({
               </span>
               {group.errorType !== undefined && (
                 <Link
-                  to={
-                    `/errors?view=all&type=${encodeURIComponent(group.errorType)}` as "/"
-                  }
+                  to={typeHref(group.errorType, filters) as "/"}
                   className="underline-offset-4 hover:underline"
                 >
                   Every event of this type
@@ -434,11 +437,17 @@ function coveredText(insights: ErrorInsightsResponse): string {
 }
 
 /** The weekday x hour grid and errors per release, over the last 7 days or what the backend holds. */
-function Insights({ service }: { service: string | undefined }) {
+function Insights({
+  service,
+  route,
+}: {
+  service: string | undefined;
+  route: string | undefined;
+}) {
   const [paused] = usePaused();
   const insights = useQuery({
-    queryKey: ["errors", "insights", service],
-    queryFn: () => getErrorInsights({ service }),
+    queryKey: ["errors", "insights", service, route],
+    queryFn: () => getErrorInsights({ service, route }),
     refetchInterval: pollInterval(paused),
     refetchIntervalInBackground: false,
     placeholderData: keepPreviousData,
@@ -524,29 +533,34 @@ function Insights({ service }: { service: string | undefined }) {
   );
 }
 
-/** The errors of the last 15 or 60 minutes grouped by type, normalised message and route. */
-export function ErrorGroups({ viewToggle }: { viewToggle: React.ReactNode }) {
-  const meta = useQuery({ queryKey: ["meta"], queryFn: getMeta });
-  const [windowMinutes, setWindowMinutes] = useState<number>(DEFAULT_WINDOW);
+/** The errors of the window grouped by type, normalised message and route. */
+export function ErrorGroups() {
+  const [filters] = useErrorFilters();
+  const { windowMinutes } = filters;
   const [service] = useService();
   const [paused] = usePaused();
   const [triageView, setTriageView] = useState<TriageView>("active");
   const queryClient = useQueryClient();
-  // D-102: shared with the "all errors" view through the URL.
-  const [attribute, setAttribute] = useQueryStates(attributeFilterParsers);
-  const attrs = attributeParams(attribute.attrKey, attribute.attrValue);
   const groups = useQuery({
     ...errorGroupsQuery({
       windowMinutes,
       service,
       triage: triageView === "active" ? undefined : triageView,
-      ...attrs,
+      route: filters.route ?? undefined,
+      ...attributeParams(filters.attrKey, filters.attrValue),
     }),
     refetchInterval: pollInterval(paused),
     refetchIntervalInBackground: false,
     placeholderData: keepPreviousData,
   });
-  const data = groups.data;
+  const data = useMemo(
+    () =>
+      groups.data && {
+        ...groups.data,
+        groups: filterErrorsByType(groups.data.groups, filters.type),
+      },
+    [groups.data, filters.type],
+  );
   const shownWindow = data?.windowMinutes ?? windowMinutes;
   // Only the standalone server stores triage; it also sends `ignoredCount`. Everyone may switch
   // the stored-state views; only an admin (issue #34, `useCanAdmin`) sees the triage buttons.
@@ -597,46 +611,19 @@ export function ErrorGroups({ viewToggle }: { viewToggle: React.ReactNode }) {
 
   return (
     <div className="space-y-6" data-testid="errors-grouped">
-      <PageHeader
-        title="Errors"
-        description="What is failing, grouped by exception type, message and route"
-        source="traces"
-        controls={
-          <>
-            {viewToggle}
-            {storesTriage && (
-              <SegmentedControl
-                label="Groups"
-                options={TRIAGE_VIEWS}
-                value={triageView}
-                onChange={setTriageView}
-              />
-            )}
-            <AttributeFilter
-              attrKey={attribute.attrKey}
-              attrValue={attribute.attrValue}
-              onChange={(next) => void setAttribute(next)}
-            />
-            <SegmentedControl
-              label="Time window"
-              options={windowChoices(
-                meta.data?.statistics.windowMinutesOptions,
-              )}
-              value={windowMinutes}
-              onChange={setWindowMinutes}
-            />
-            <Button
-              variant="ghost"
-              size="sm"
-              aria-label="Reload"
-              onClick={() => void groups.refetch()}
-            >
-              <RefreshCw />
-              Reload
-            </Button>
-          </>
-        }
-      />
+      <ErrorsHeader
+        description="What is failing, by exception type, message and route"
+        onReload={() => void groups.refetch()}
+      >
+        {storesTriage && (
+          <SegmentedControl
+            label="Groups"
+            options={TRIAGE_VIEWS}
+            value={triageView}
+            onChange={setTriageView}
+          />
+        )}
+      </ErrorsHeader>
       <PageNote testId="groups-note">
         Grouped from the stored traces, which are sampled: counts cover the
         errors in stored traces, last {windowText(shownWindow)}, not every error
@@ -720,7 +707,9 @@ export function ErrorGroups({ viewToggle }: { viewToggle: React.ReactNode }) {
             </p>
           )}
           {data.groups.length > 0 && <Charts data={data} />}
-          {data.groups.length > 0 && <Insights service={service} />}
+          {data.groups.length > 0 && (
+            <Insights service={service} route={filters.route ?? undefined} />
+          )}
           {data.groups.length > 0 ? (
             <Section
               title="Error groups"
@@ -777,6 +766,7 @@ export function ErrorGroups({ viewToggle }: { viewToggle: React.ReactNode }) {
                       color={derived.colorOf(g)}
                       max={derived.max}
                       windowMinutes={shownWindow}
+                      filters={filters}
                       onTriage={
                         canTriage
                           ? (action) => triage.mutate({ action, group: g })
@@ -798,7 +788,7 @@ export function ErrorGroups({ viewToggle }: { viewToggle: React.ReactNode }) {
               testId="error-groups"
             >
               Failed requests and thrown spans in stored traces appear here. Try
-              the 60 minute window, or send a failing request to your app.
+              a longer window, or send a failing request to your app.
               {(data.ignoredCount ?? 0) > 0 &&
                 ` ${data.ignoredCount} ignored ${data.ignoredCount === 1 ? "group is" : "groups are"} left out; choose Ignored to see ${data.ignoredCount === 1 ? "it" : "them"}.`}
             </EmptyState>

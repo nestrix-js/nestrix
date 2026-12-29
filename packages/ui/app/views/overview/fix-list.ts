@@ -93,13 +93,13 @@ function reasonOf(g: ErrorGroup): { why: string; code?: string } {
   return { why: known, ...(g.errorType ? { code: g.errorType } : {}) };
 }
 
-/** The list of every error of a route: the one errors view that reads the route from its link. */
+/** The errors of a route one by one, or all of them grouped. */
 const errorsHref = (route: string | undefined, scope: RouteDetailScope) =>
   withScope(
     route === undefined
       ? "/errors"
       : `/errors?${new URLSearchParams({ view: "all", route })}`,
-    { ...scope, windowMinutes: undefined },
+    scope,
   );
 
 /**
