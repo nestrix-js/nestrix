@@ -15,6 +15,7 @@ import {
   LogSearchService,
   likePattern,
 } from "../../src/query/log-search.service.js";
+import { ensurePartitions, utcDay } from "../../src/storage/partitions.js";
 import { PostgresIngestSink } from "../../src/storage/writer.js";
 import {
   createTestDb,
@@ -258,12 +259,15 @@ describe.skipIf(noDatabase)(`log search, all mode ${skipReason}`, () => {
 
   it("finds the lines of an environment behind many newer ones of others (D-151)", async () => {
     const count = 20_100;
+    const from = Date.now() - (count + 60) * 1000;
+    // Before 05:36 UTC the first lines are of the day before, which has no table yet.
+    await ensurePartitions(db.pool, [utcDay(from)]);
     await db.pool.query(
       `INSERT INTO logs (trace_id, time, time_ns, severity_number, severity_text, body, service_name, record_hash, environment)
        SELECT '', to_timestamp($1::float8 / 1000 + n), ($1::bigint + n * 1000) * 1000000, CASE WHEN n = 3 THEN 17 WHEN n % 2 = 0 THEN 13 ELSE 9 END,
               'x', 'line ' || n, CASE WHEN n % 3 = 0 THEN 'many' ELSE 'other' END, lpad(to_hex(n), 64, '0'), CASE WHEN n > 10 THEN 'busy' ELSE 'quiet' END
          FROM generate_series(1, $2::int) n`,
-      [Date.now() - (count + 60) * 1000, count],
+      [from, count],
     );
     const lines = async (q: string) => {
       const page = await search(q);
