@@ -702,14 +702,54 @@ export class QueryService {
       await client.query("ROLLBACK").catch(() => {});
       client.release();
     }
-    const page = {
-      items: await this.withTimeByKind(rows.slice(0, limit)),
-      head: traceCursor(head),
-    };
+    const shown = rows.slice(0, limit);
+    const [items, paths] = await Promise.all([
+      this.withTimeByKind(shown),
+      this.unmatchedPaths(shown),
+    ]);
+    for (const item of items) {
+      const path = paths.get(item.traceId);
+      if (path !== undefined) item.path = path;
+    }
+    const page = { items, head: traceCursor(head) };
     if (searchedTo !== undefined)
       return { ...page, older: traceCursor(end), searchedToUnixMs: searchedTo };
     const last = rows.length > limit ? rows[limit - 1] : undefined;
     return { ...page, older: last ? traceCursor(last.seq) : null };
+  }
+
+  /**
+   * The recorded path of the page's requests that no route took, by trace: `traces` keeps none.
+   * Optional like {@link withTimeByKind}. The root's own row, found by its key.
+   */
+  private async unmatchedPaths(
+    page: readonly SummaryRow[],
+  ): Promise<Map<string, string>> {
+    const roots = page.filter(
+      (r) => r.http_route === null && r.trace_type === "http",
+    );
+    if (roots.length === 0) return new Map();
+    const starts = roots.map((r) => msOf(r.start_ns));
+    try {
+      const rows = await this.rows<{ trace_id: string; path: string }>(
+        `SELECT trace_id, attributes->>'url.path' AS path FROM spans
+          WHERE trace_id = ANY($1::text[]) AND span_id = ANY($2::text[])
+            AND start_time BETWEEN $3 AND $4 AND kind = 'server'
+            AND jsonb_typeof(attributes->'url.path') = 'string'`,
+        [
+          roots.map((r) => r.trace_id),
+          roots.map((r) => r.root_span_id),
+          new Date(Math.min(...starts) - 1),
+          new Date(Math.max(...starts) + 1),
+        ],
+      );
+      return new Map(rows.map((r) => [r.trace_id, r.path]));
+    } catch (error) {
+      this.logger.warn(
+        `trace list answered without paths: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return new Map();
+    }
   }
 
   /**

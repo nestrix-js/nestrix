@@ -43,6 +43,24 @@ describe("summarizeTrace", () => {
     });
   });
 
+  it("titles a request that no route took by its path, when one was recorded", () => {
+    const t = trace();
+    const [root] = t.spans;
+    if (root) {
+      root.name = "GET";
+      root.attributes = {
+        "http.request.method": "GET",
+        "url.path": "/favicon.ico",
+      };
+    }
+    expect(summarizeTrace(t)).toMatchObject({
+      title: "GET /favicon.ico",
+      route: undefined,
+    });
+    if (root) root.attributes = { "http.request.method": "GET" };
+    expect(summarizeTrace(t).title).toBe("GET");
+  });
+
   it("prefers the root span's own service and leaves absent fields undefined", () => {
     const t = trace();
     t.resource = {};

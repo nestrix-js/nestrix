@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { getTrace } from "@/lib/api";
 import { formatClockTime } from "@/lib/clock-time";
 import { formatDuration } from "@/lib/format";
+import { spanName } from "@/lib/trace-tree";
 import { CopyButton } from "@/views/trace/copy-button";
 
 export const attributeText = (value: AttributeValue): string =>
@@ -196,7 +197,7 @@ export function SpanDetail({
           data-testid="detail-name"
           className="break-words text-sm font-semibold"
         >
-          {span.name}
+          {spanName(span)}
         </h3>
         <Button
           type="button"

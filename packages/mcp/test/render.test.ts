@@ -5,7 +5,11 @@ import {
 import { describe, expect, it } from "vitest";
 import { renderExplanation } from "../src/render/explain.js";
 import { fmtMs, fmtTime, truncate } from "../src/render/format.js";
-import { renderErrors, renderRoutes } from "../src/render/lists.js";
+import {
+  renderErrors,
+  renderRoutes,
+  renderTraceList,
+} from "../src/render/lists.js";
 import { renderLogs } from "../src/render/logs.js";
 import {
   buildTree,
@@ -24,6 +28,7 @@ import {
   span,
   T0,
   traceId,
+  traceList,
   wideTrace,
 } from "./fixtures.js";
 
@@ -371,6 +376,24 @@ describe("lists", () => {
 describe("times", () => {
   it("are UTC, whatever the local time zone", () => {
     expect(fmtTime(T0)).toBe("2026-11-11T12:26:40Z");
+  });
+});
+
+describe("a request that no route took", () => {
+  it("is named by its path, in the list and in the trace", () => {
+    const [first] = traceList.items;
+    const item = { ...first, method: "GET", name: "GET", path: "/favicon.ico" };
+    delete item.route;
+    expect(
+      renderTraceList({ ...traceList, items: [item as never] }, ""),
+    ).toContain("GET /favicon.ico");
+    const asset = span(1, undefined, "GET", 0, 5, {
+      "http.request.method": "GET",
+      "url.path": "/favicon.ico",
+    });
+    expect(
+      renderTrace({ ...errorTrace, rootSpanId: asset.spanId, spans: [asset] }),
+    ).toContain("GET /favicon.ico");
   });
 });
 

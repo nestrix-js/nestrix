@@ -1,6 +1,6 @@
 import type { SpanRecord, TraceResponse } from "@nestrix-js/protocol";
 
-import { buildTree, isErrorSpan } from "@/lib/trace-tree";
+import { buildTree, isErrorSpan, spanName } from "@/lib/trace-tree";
 
 export interface TraceSummary {
   /** The root's route and method, for the link to the route detail page. */
@@ -37,7 +37,9 @@ export function summarizeTrace(trace: TraceResponse): TraceSummary {
     title:
       route !== undefined
         ? `${method !== undefined ? `${method} ` : ""}${route}`
-        : (root?.name ?? "Trace"),
+        : root
+          ? spanName(root)
+          : "Trace",
     statusCode: typeof code === "number" ? code : undefined,
     error: root
       ? isErrorSpan(root) || (typeof code === "number" && code >= 500)

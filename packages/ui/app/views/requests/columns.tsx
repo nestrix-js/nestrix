@@ -44,10 +44,13 @@ const buildColumns = (maxDurationMs: number) =>
       enableHiding: false,
       cell: (info) => <RelativeTimeCard timeUnixMs={info.getValue()} />,
     }),
-    // A request no route matched is named after its method alone; "GET GET" would say nothing.
+    // A request no route matched is named after its method alone, and "GET GET" would say nothing:
+    // its path, when one was recorded.
     helper.accessor(
       (row) =>
-        row.route ?? (row.name === row.method ? UNMATCHED_ROUTE : row.name),
+        row.route ??
+        row.path ??
+        (row.name === row.method ? UNMATCHED_ROUTE : row.name),
       {
         id: "route",
         header: ({ column }) => (

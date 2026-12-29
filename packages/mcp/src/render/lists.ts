@@ -34,7 +34,8 @@ export function renderTraceList(
     return `No stored traces match${filters ? ` (${filters})` : ""}. Traces are sampled and the store is in memory, so older or unsampled requests are not here. ${statisticsCounting(mode)}`;
   }
   const rows = list.items.map((t) => {
-    const what = t.method && t.route ? `${t.method} ${t.route}` : t.name;
+    const target = t.route ?? t.path;
+    const what = t.method && target ? `${t.method} ${target}` : t.name;
     const tags = [
       t.error ? "ERROR" : t.hasErrors ? "errors inside" : "",
       t.hasJob ? "job" : "",

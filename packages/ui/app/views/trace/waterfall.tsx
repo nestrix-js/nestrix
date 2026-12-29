@@ -42,6 +42,7 @@ import {
   navigate,
   type Row,
   scaleTicks,
+  spanName,
 } from "@/lib/trace-tree";
 import { cn, SELECTED_ROW } from "@/lib/utils";
 import { LogsPanel } from "@/views/trace/logs-panel";
@@ -260,7 +261,7 @@ export function Waterfall({
     <div className="space-y-4">
       {failed && (
         <FailedBanner
-          spanName={failure?.span.name}
+          spanName={failure && spanName(failure.span)}
           message={failure?.message}
           onShow={failure && (() => showSpan(failure.span.spanId))}
         />
@@ -582,9 +583,9 @@ function WaterfallRow({
         <span
           data-testid="span-name"
           className={cn("truncate", error && "text-destructive-text")}
-          title={span.name}
+          title={spanName(span)}
         >
-          {span.name}
+          {spanName(span)}
         </span>
         <span data-testid="span-kind" className="sr-only">
           {span.kind}
