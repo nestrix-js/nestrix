@@ -13,6 +13,7 @@ import { DEFAULT_WINDOW, routesQuery } from "@/lib/page-queries";
 import {
   errorFilterParsers,
   routeWindowParser,
+  triageParser,
   viewParser,
 } from "@/lib/params";
 import { useService } from "@/lib/service";
@@ -28,6 +29,7 @@ const VIEWS = [
 const parsers = {
   ...errorFilterParsers,
   windowMinutes: routeWindowParser.withDefault(DEFAULT_WINDOW),
+  triage: triageParser,
 };
 
 /** The window and the filters of both views, in the URL: another view shows the same errors. */
@@ -178,4 +180,5 @@ export const typeHref = (type: string, f: ErrorFilters): string =>
     ...(f.windowMinutes !== DEFAULT_WINDOW && {
       windowMinutes: String(f.windowMinutes),
     }),
+    ...(f.triage !== "active" && { triage: f.triage }),
   })}`;

@@ -119,7 +119,6 @@ const TRIAGE_VIEWS = [
   { value: "ignored", label: "Ignored" },
   { value: "all", label: "All" },
 ] as const;
-type TriageView = (typeof TRIAGE_VIEWS)[number]["value"];
 
 const countText = (n: number) => n.toLocaleString("en");
 
@@ -534,11 +533,10 @@ function Insights({
 
 /** The errors of the window grouped by type, normalised message and route. */
 export function ErrorGroups() {
-  const [filters] = useErrorFilters();
-  const { windowMinutes } = filters;
+  const [filters, setFilters] = useErrorFilters();
+  const { windowMinutes, triage: triageView } = filters;
   const [service] = useService();
   const [paused] = usePaused();
-  const [triageView, setTriageView] = useState<TriageView>("active");
   const queryClient = useQueryClient();
   const groups = useQuery({
     ...errorGroupsQuery({
@@ -619,7 +617,7 @@ export function ErrorGroups() {
             label="Groups"
             options={TRIAGE_VIEWS}
             value={triageView}
-            onChange={setTriageView}
+            onChange={(triage) => void setFilters({ triage })}
           />
         )}
       </ErrorsHeader>

@@ -122,6 +122,14 @@ export const viewParser = parseAsStringLiteral([
   "all",
 ] as const).withDefault("grouped");
 
+/** Which stored triage states the groups show: `active` is everything but the ignored ones. */
+export const triageParser = parseAsStringLiteral([
+  "active",
+  "resolved",
+  "ignored",
+  "all",
+] as const).withDefault("active");
+
 /** The service the standalone server's views are narrowed to; absent means all services. */
 export const serviceParser = stringParser({ maxLength: 256 });
 
