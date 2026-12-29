@@ -252,6 +252,17 @@ describe("states", () => {
       ),
     ).toEqual({ before: "v1", after: "v2" });
   });
+  it("names a day a day, though its last minute has only begun", () => {
+    const now = 20_000 * 86_400_000 + 5_000;
+    const from = now - 5_000 - 1439 * 60_000;
+    expect(
+      sideNames({
+        mode: "window",
+        before: side({ fromUnixMs: from - 86_400_000, toUnixMs: from }),
+        after: side({ fromUnixMs: from, toUnixMs: now }),
+      }),
+    ).toEqual({ before: "Previous 24 h", after: "Last 24 h" });
+  });
 });
 
 describe("queriesPerRequest", () => {

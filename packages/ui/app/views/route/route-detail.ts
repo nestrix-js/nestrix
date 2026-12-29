@@ -390,8 +390,9 @@ export function sideNames(data: {
 }): { before: string; after: string } {
   if (data.mode === "release")
     return { before: data.before.label, after: data.after.label };
+  // The window before is whole; the current one ends within a minute, so it is a little shorter.
   const minutes = Math.round(
-    (data.after.toUnixMs - data.after.fromUnixMs) / 60_000,
+    (data.before.toUnixMs - data.before.fromUnixMs) / 60_000,
   );
   return minutes > 0
     ? {
