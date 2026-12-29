@@ -4,6 +4,7 @@
  * traces of its UTC day, so a filter is first turned into the ids that pass it.
  */
 import type pg from "pg";
+import { UNMATCHED_ROUTE } from "../storage/derive.js";
 import { TRACE_HAS_ERRORS_SQL } from "./error-sql.js";
 import { attributesJson, type Values } from "./params.js";
 import { type AddParam, adder, scopeOf, scopeSql } from "./scope.js";
@@ -18,6 +19,27 @@ const FEW_IDS = 100;
 /** Past every trace, in Unix ms that fit `start_ns`. */
 const MAX_TIME_MS = 9_000_000_000_000;
 
+/**
+ * The trace is a request of `route`. `(unmatched)`, as the statistics name the requests that no
+ * route took, is stored as no route (`traces_unmatched_seq_idx`). `t` is the table's prefix.
+ */
+export function routeSql(route: unknown, add: AddParam, t = ""): string {
+  return route === UNMATCHED_ROUTE
+    ? `(${t}http_route IS NULL AND ${t}trace_type = 'http' AND ${t}http_method IS NOT NULL)`
+    : `${t}http_route = ${add(route)}`;
+}
+
+/** The same of the trace of `s`, a span or a `stored` occurrence, which has its route beside it. */
+export function errorRouteSql(
+  route: unknown,
+  add: AddParam,
+  stored: boolean,
+): string {
+  if (stored && route !== UNMATCHED_ROUTE)
+    return `s.root_route = ${add(route)}`;
+  return `${stored ? "s.root_route IS NULL AND " : ""}EXISTS (SELECT 1 FROM traces t WHERE t.trace_id = s.trace_id AND ${routeSql(route, add, "t.")})`;
+}
+
 /** The conditions on what `trace_kinds` has too; `hasErrors` is that column of the table read. */
 export function kindWhere(
   v: Values,
@@ -25,7 +47,7 @@ export function kindWhere(
   hasErrors = "has_errors",
 ): string[] {
   const where: string[] = [];
-  if (v.route !== undefined) where.push(`http_route = ${add(v.route)}`);
+  if (v.route !== undefined) where.push(routeSql(v.route, add));
   // `job` means "has job processing" (any root); the other types are root-based.
   if (v.type === "job") where.push("has_job");
   else if (v.type !== undefined) where.push(`trace_type = ${add(v.type)}`);

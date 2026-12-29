@@ -497,6 +497,10 @@ Migrations follow expand/contract: they only add or relax, so the previous relea
 
 Pull or rebuild the image and restart (see also [Upgrades in the production guide](../../docs-site/guide/production.md#upgrades) for the rolling-upgrade policy). Migrations are applied at start, in order, under a PostgreSQL advisory lock, so several instances starting together are safe; each runs in a transaction, and a migration file changed after it was applied stops the start. There is no downgrade: back up the database before upgrading. With `NESTRIX_SESSION_SECRET` set, admins stay signed in across the restart (see "Admin login").
 
+### Upgrading to the page of the unmatched requests
+
+Rolling upgrade, no coordinated stop. Migration `0035_unmatched_requests.sql` builds a small partial index on `traces`, of the requests that no route took. Ingest waits while it builds (exports wait, or are answered 503 and retried), and the build reads `traces` once, not `spans`. On a large install build it first, as described for `0013` below, with the name and the condition of this file.
+
 ### Upgrading to the filters of the request list
 
 Rolling upgrade, no coordinated stop. Migration `0032_trace_facts.sql` creates empty tables and adds two triggers to `traces`. It rewrites nothing, so it commits at once; the triggers need a lock for which it waits until the running ingest transaction ends. The traces stored before are added after the start, in the background, newest first (1,000 a step, for which ingest waits about a tenth of a second on a small server; the pauses are those described under [the rollups of the stored spans](#upgrading-to-the-rollups-of-the-stored-spans-d-136)). Until then the filters of the request list and the timeline read `traces` for them, with the same answers and as slowly as before. Measured with PostgreSQL and the server on 1 CPU: 1.1 million traces in 6 minutes, for 300 MB beside 20 GB. `SELECT from_trace FROM trace_facts_state` shows how far it is: 0 at the end.

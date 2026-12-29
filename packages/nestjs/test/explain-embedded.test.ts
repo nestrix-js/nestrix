@@ -117,6 +117,33 @@ const ok = (src: ApiSources, query: string): RouteExplainResponse => {
 };
 
 describe("route explain handler (embedded)", () => {
+  it("finds the requests that no route took as (unmatched), as the statistics name them", () => {
+    const sources = seeded();
+    const store = sources.store;
+    if (store === undefined) throw new Error("no store");
+    const processor = createStoreProcessor(store as never);
+    for (const [trace, kind, attributes] of [
+      [101, 1, { "http.request.method": "GET" }],
+      [102, 1, { "http.request.method": "GET" }],
+      [103, 4, {}],
+    ] as const) {
+      processor.onEnd(
+        serverRoot(trace, {
+          kind,
+          startMs: NOW - 2 * MINUTE,
+          attributes,
+          status: { code: trace === 102 ? 0 : 2, message: "boom" },
+        }),
+      );
+    }
+    (store as unknown as { drainNow(): void }).drainNow();
+    const route = "(unmatched)";
+    expect(store.listTraces({ limit: 50, route }).items).toHaveLength(2);
+    expect(store.listErrors({ limit: 50, route }).items).toHaveLength(1);
+    const q = `method=get&route=${encodeURIComponent(route)}&windowMinutes=15`;
+    expect(ok(sources, q).after.traces).toBe(2);
+  });
+
   it("explains a window change from the stored traces of one route", () => {
     const r = ok(seeded(), "method=get&route=/orders&windowMinutes=15");
     expect(r.mode).toBe("window");

@@ -41,6 +41,7 @@ import { SUPPRESS_TRACING_KEY } from "../outbound/rules.js";
 import { timeByKindOf } from "../overview/compute.js";
 import { factsOf, ownTimes } from "../overview/facts.js";
 import { buildRedactedQueryKeys, scrubSpanAttributes } from "../privacy.js";
+import { UNMATCHED_ROUTE } from "../stats/route-stats.js";
 import { type CursorKind, decodeCursor, encodeCursor } from "./cursor.js";
 import { droppedSpansOf } from "./dropped-spans.js";
 import {
@@ -347,6 +348,16 @@ export function traceTypeOf(root: SpanRecord): TraceType {
   if (root.kind === "consumer" || entry === "job") return "job";
   if (entry === "scheduled") return "scheduled";
   return "other";
+}
+
+/** A request's route as the statistics name it: `(unmatched)` when no route took it. */
+export function routeOf(root: SpanRecord): string | undefined {
+  return (
+    stringAttr(root, ATTR_ROUTE) ??
+    (traceTypeOf(root) === "http" && stringAttr(root, ATTR_METHOD) !== undefined
+      ? UNMATCHED_ROUTE
+      : undefined)
+  );
 }
 
 function releaseOf(entry: { resource: Attributes }): string | undefined {
@@ -1182,7 +1193,8 @@ class Store implements TraceStore {
       ) {
         return false;
       }
-      if (query.route !== undefined && route !== query.route) return false;
+      if (query.route !== undefined && routeOf(root) !== query.route)
+        return false;
       if (query.type === "job") {
         if (!entry.hasJob) return false;
       } else if (query.type !== undefined && traceTypeOf(root) !== query.type) {
@@ -1386,8 +1398,7 @@ class Store implements TraceStore {
           return false;
         }
         if (query.route === undefined) return true;
-        const source = entry.trace.root ?? entry.span;
-        return stringAttr(source, ATTR_ROUTE) === query.route;
+        return routeOf(entry.trace.root ?? entry.span) === query.route;
       };
       const result = page(
         this.errors,
@@ -1479,8 +1490,7 @@ class Store implements TraceStore {
         const r = slot(release, root.startTimeUnixMs);
         if (
           traceTypeOf(root) === "http" &&
-          (query.route === undefined ||
-            stringAttr(root, ATTR_ROUTE) === query.route)
+          (query.route === undefined || routeOf(root) === query.route)
         )
           r.requests++;
       }
@@ -1488,7 +1498,11 @@ class Store implements TraceStore {
         if (entry.dead) continue;
         const item = this.errorItem(entry);
         if (item.timeUnixMs < from || item.timeUnixMs > now) continue;
-        if (query.route !== undefined && item.route !== query.route) continue;
+        if (
+          query.route !== undefined &&
+          routeOf(entry.trace.root ?? entry.span) !== query.route
+        )
+          continue;
         if (item.timeUnixMs < covered) covered = item.timeUnixMs;
         addToHeatmap(heatmap, item.timeUnixMs);
         const release = releaseOf(entry.trace);

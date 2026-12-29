@@ -226,6 +226,20 @@ test("the picker changes the window and sends it to the API", async ({
   expect(asked.at(-1)?.has("releaseA")).toBe(false);
 });
 
+test("the picker names the window of the link that led here", async ({
+  page,
+}) => {
+  await page.goto(url(`${ORDERS}&windowMinutes=1440`));
+  await expect(page.getByTestId("summary")).toBeVisible();
+  const picker = page.getByTestId("compare-picker");
+  await expect(picker).toHaveValue("window-1440");
+  await expect(picker.locator("option:checked")).toHaveText(
+    "Previous window, 24 h",
+  );
+  await picker.selectOption("window-15");
+  await expect(page).not.toHaveURL(/windowMinutes/);
+});
+
 test("release against release: the newest two, named sides, sampled KPIs, a picker", async ({
   page,
 }) => {

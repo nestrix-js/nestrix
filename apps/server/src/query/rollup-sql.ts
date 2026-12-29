@@ -15,6 +15,7 @@ import { ROLLUP_KINDS } from "../storage/span-rollups.js";
 import type { KindRow, RouteKinds, SpanFacts } from "./overview-compute.js";
 import { MAX_EXAMPLES, type StatementRow } from "./queries-sql.js";
 import { type Scope, scopeSql } from "./scope.js";
+import { routeSql } from "./trace-filters.js";
 
 /** `sum(hist[1]) AS h0, ...`: the histogram summed element by element ({@link histOf} reads it). */
 const HIST_SUMS = Array.from(
@@ -369,8 +370,6 @@ export async function releaseRequests(
   const scope = scopeSql(q.scope, p.add)
     .map((c) => `AND ${c}`)
     .join(" ");
-  const route = (column: string) =>
-    q.route === undefined ? "" : `AND ${column} = ${p.add(q.route)}`;
   const { rows } = await db.query<{
     release: string | null;
     n: number;
@@ -383,12 +382,12 @@ export async function releaseRequests(
                     AND start_time < r.minute + interval '1 minute' ${scope}),
                 r.minute)) * 1000)::bigint::text AS first_ms
            FROM (SELECT release, min(minute) AS minute,
-                        coalesce(sum(traces) FILTER (WHERE method IS NOT NULL ${route("route")}), 0)::int AS n
+                        coalesce(sum(traces) FILTER (WHERE method IS NOT NULL ${q.route === undefined ? "" : `AND route = ${p.add(q.route)}`}), 0)::int AS n
                    FROM trace_minutes
                   WHERE traces > 0 AND minute >= date_trunc('minute', ${from}) AND minute <= ${to} ${scope}
                   GROUP BY release) r`
       : `SELECT release, (extract(epoch FROM min(start_time)) * 1000)::bigint::text AS first_ms,
-                count(*) FILTER (WHERE trace_type = 'http' ${route("http_route")})::int AS n
+                count(*) FILTER (WHERE trace_type = 'http' ${q.route === undefined ? "" : `AND ${routeSql(q.route, p.add)}`})::int AS n
            FROM traces
           WHERE start_time >= ${from} AND start_time <= ${to} ${scope}
           GROUP BY release`,
