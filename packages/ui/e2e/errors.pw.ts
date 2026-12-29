@@ -402,3 +402,18 @@ test("switching the view moves no control and keeps the window and the filters",
       }),
     ).toBe(true);
 });
+
+test("switching the view keeps the chosen triage state", async ({ page }) => {
+  mock.errorGroups = (windowMinutes) => ({
+    ...twoGroups(windowMinutes),
+    ignoredCount: 0,
+  });
+  await page.goto(groupsUrl());
+  const toolbar = page.getByTestId("errors-toolbar");
+  const resolved = toolbar.getByRole("button", { name: "Resolved" });
+  await resolved.click();
+  await toolbar.getByRole("button", { name: "Every event" }).click();
+  await expect(resolved).toHaveCount(0);
+  await toolbar.getByRole("button", { name: "Grouped" }).click();
+  await expect(resolved).toHaveAttribute("aria-pressed", "true");
+});

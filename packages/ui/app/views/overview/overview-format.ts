@@ -1,8 +1,4 @@
-import type {
-  InsightLink,
-  OverviewResponse,
-  OverviewTimeShare,
-} from "@nestrix-js/protocol";
+import type { InsightLink, OverviewResponse } from "@nestrix-js/protocol";
 
 import {
   formatFraction,

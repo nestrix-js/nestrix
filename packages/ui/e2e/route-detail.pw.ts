@@ -494,3 +494,12 @@ test("at 390 px the tables keep their name and main figure; the rest sits under 
   }));
   expect(widths.scroll).toBeLessThanOrEqual(widths.inner);
 });
+
+test("the page of (other) says it is not one route", async ({ page }) => {
+  mock.routeExplain = emptyExplain;
+  await page.goto(url("route?route=(other)"));
+  await expect(page.getByTestId("no-traces")).toContainText("Not one route.");
+  await expect(page.getByTestId("no-traces")).not.toContainText(
+    "may be named differently",
+  );
+});
