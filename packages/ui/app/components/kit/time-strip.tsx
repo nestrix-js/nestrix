@@ -24,7 +24,7 @@ export function timeParts(
 
 /**
  * Where the time went, as one bar: its length is `value` over `max` (the slowest row), its
- * colours the shares of `times`. One neutral bar when the backend does not send the times.
+ * colours the shares of `times`. One neutral bar, which says so, when the backend does not send the times.
  */
 export function TimeStrip({
   times,
@@ -37,14 +37,15 @@ export function TimeStrip({
 }) {
   const parts = timeParts(times);
   const pct = max > 0 ? Math.min(100, Math.max(1, (value / max) * 100)) : 0;
-  const label = parts
-    .map(
-      (p) =>
-        `${CATEGORY_LABELS[p.category]} ${Math.round(p.share * 100) || "<1"}%`,
-    )
-    .join(", ");
+  const label =
+    parts
+      .map(
+        (p) =>
+          `${CATEGORY_LABELS[p.category]} ${Math.round(p.share * 100) || "<1"}%`,
+      )
+      .join(", ") || "Time by kind of work not available";
   return (
-    <span className="block w-full" title={label || undefined}>
+    <span className="block w-full" title={label}>
       <span
         data-testid="time-strip"
         data-pct={pct.toFixed(1)}
@@ -67,7 +68,7 @@ export function TimeStrip({
           ))
         )}
       </span>
-      {label && <span className="sr-only">{label}</span>}
+      <span className="sr-only">{label}</span>
     </span>
   );
 }
