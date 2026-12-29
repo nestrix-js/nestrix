@@ -1,5 +1,17 @@
 # @nestrix-js/ui
 
+## 0.18.5
+
+### Patch Changes
+
+- [#182](https://github.com/nestrix-js/nestrix/pull/182) [`fc13363`](https://github.com/nestrix-js/nestrix/commit/fc133637081c60fa009cdea880e5ed0d4ed9d5c8) Thanks [@lamberto15](https://github.com/lamberto15)! - Both views of the Errors page have the same controls in the same places, and switching between them keeps the time window, the route, the attribute and the type. Every event had no time window, so it listed old errors while Grouped, which looks at the last 15 minutes, said there were none.
+  
+  `GET errors` accepts `windowMinutes` (without it: every stored error, as before) and `GET errors/groups` accepts `route`. Links to the errors of a route carry the window of the page they are on.
+
+- [#179](https://github.com/nestrix-js/nestrix/pull/179) [`b34bc03`](https://github.com/nestrix-js/nestrix/commit/b34bc03f9ea032ae3c0bd33c0978ee7382678dde) Thanks [@lamberto15](https://github.com/lamberto15)! - The page of `(unmatched)`, the requests that no route took, shows them. The Routes page counted them, but their page, the request list, the timeline and the errors found none for `route=(unmatched)`, as they are stored without a route. On the standalone server, migration `0035` builds a small index for them; ingest waits for the seconds that takes.
+  
+  The route page's picker offers every window the other pages do, and names the one in use: opened from a day or a week it said 15 minutes.
+
 ## 0.18.4
 
 ### Patch Changes
