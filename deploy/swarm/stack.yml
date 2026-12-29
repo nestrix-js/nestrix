@@ -11,7 +11,7 @@
 # $NESTRIX_DOMAIN. To use your own PostgreSQL instead of the bundled one, see "External
 # PostgreSQL" in README.md (delete the `postgres` service and the db_password secret).
 
-x-server-image: &server-image ghcr.io/nestrix-js/nestrix-server:0.18.4@sha256:40e5463a6faeac58aa3d86692869adcc9e7290389107c4d8f5996878659e1a39
+x-server-image: &server-image ghcr.io/nestrix-js/nestrix-server:0.18.5@sha256:65f41f8bb7ad8a60cd6479e4f546448ad8bf14fba449164bbd699efc2445958a
 
 services:
   server:
